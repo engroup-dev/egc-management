@@ -33,6 +33,8 @@ import { useAddTeamMember, useRemoveTeamMember, useProjectRoles } from "../../ho
 import { usePermissionCatalog } from "../../hooks/permissions/usePermissionCatalog";
 import { permissionsDb } from "../../lib/permissionsDb";
 import type { GrantScope } from "../../types/permissions.types";
+import InventoryAccessSection from "./InventoryAccessSection";
+import { inventoryPermIds, isInventoryCustomized, planInventoryCopy } from "./inventoryAccess";
 
 interface Props {
   selectedUser: PermissionUserSummary | null;
@@ -294,6 +296,9 @@ export default function MobileBuilderPermissionsTab({
     }
     return map;
   }, [catalog]);
+
+  // null on a database without the inventory permissions: the section is hidden.
+  const inventoryIds = useMemo(() => inventoryPermIds(permMap), [permMap]);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -748,17 +753,56 @@ export default function MobileBuilderPermissionsTab({
         })
         .filter((r): r is NonNullable<typeof r> => Boolean(r));
 
-      if (rowsToCopy.length === 0) return;
+      // Inventory copies exactly: the source's own rows, and none where it
+      // has none, so a source that follows the role copies as "follows the role".
+      const inventoryRemoveIds: string[] = [];
+      if (inventoryIds) {
+        const plan = planInventoryCopy({
+          view: teamGrantMap.get(`${sourceProjectId}:${inventoryIds.view}`),
+          manage: teamGrantMap.get(`${sourceProjectId}:${inventoryIds.manage}`),
+        });
+        for (const { key, allowed } of plan.upsert) {
+          rowsToCopy.push({
+            project_id: activeProjectId,
+            user_id: activeUser.id,
+            permission_id: inventoryIds[key],
+            allowed,
+            granted_by: currentAuthUser?.id ?? null,
+            granted_at: new Date().toISOString(),
+          });
+        }
+        for (const key of plan.remove) inventoryRemoveIds.push(inventoryIds[key]);
+      }
 
-      const { error } = await permissionsDb
-        .from("team_member_permission_grants")
-        .upsert(rowsToCopy as never, { onConflict: "project_id,user_id,permission_id" });
+      if (rowsToCopy.length === 0 && inventoryRemoveIds.length === 0) return;
 
-      if (error) throw error;
+      // Upsert before delete: if the upsert fails nothing has changed, and
+      // if the delete fails the rows left are the target's own earlier
+      // ones, so a half-done copy never widens access.
+      try {
+        if (rowsToCopy.length > 0) {
+          const { error } = await permissionsDb
+            .from("team_member_permission_grants")
+            .upsert(rowsToCopy as never, { onConflict: "project_id,user_id,permission_id" });
+          if (error) throw error;
+        }
 
-      await refetchTeamGrants();
-      queryClient.invalidateQueries({ queryKey: ["matrix-tm-grants"] });
-      queryClient.invalidateQueries({ queryKey: ["effective-permissions"] });
+        if (inventoryRemoveIds.length > 0) {
+          const { error: removeError } = await permissionsDb
+            .from("team_member_permission_grants")
+            .delete()
+            .eq("project_id", activeProjectId)
+            .eq("user_id", activeUser.id)
+            .in("permission_id", inventoryRemoveIds);
+          if (removeError) throw removeError;
+        }
+      } finally {
+        // Refresh even after a failure, so the screen shows what was saved.
+        await refetchTeamGrants();
+        queryClient.invalidateQueries({ queryKey: ["matrix-tm-grants"] });
+        queryClient.invalidateQueries({ queryKey: ["effective-permissions"] });
+      }
+
       setIsCopyDropdownOpen(false);
 
       showToast(
@@ -780,14 +824,17 @@ export default function MobileBuilderPermissionsTab({
     );
     if (!confirmed) return;
 
+    // Every assignment this user holds on the project, not just the one
+    // whose role the header shows: someone with two roles has two rows,
+    // and unassigning the project must remove both.
+    const assignments = activeProjectObj.project.members.filter(
+      (m) => m.userId === activeUser.id,
+    );
+    if (assignments.length === 0) return;
+
     try {
-      // The mutation deletes one assignment ROW by its id; someone holding
-      // two roles on the project has two rows, so remove each of them.
-      // (It used to be called with { projectId, userId } — no
-      // assignmentId, so the delete matched id = undefined and failed.)
-      const rows = (activeProjectObj.project.members ?? []).filter((m) => m.userId === activeUser.id);
-      if (rows.length === 0) throw new Error("لا يوجد إسناد لهذا المستخدم في المشروع");
-      for (const m of rows) {
+      // One at a time, so a failure stops here and the grants below stay.
+      for (const m of assignments) {
         await removeTeamMember.mutateAsync({
           assignmentId: m.assignmentId,
           personType: m.personType,
@@ -797,15 +844,17 @@ export default function MobileBuilderPermissionsTab({
         });
       }
 
-      // Clean up grants
-      await permissionsDb
+      // Clean up grants, only once the user is off the project entirely.
+      const { error } = await permissionsDb
         .from("team_member_permission_grants")
         .delete()
         .eq("project_id", activeProjectId)
         .eq("user_id", activeUser.id);
+      if (error) throw error;
 
       await refetchTeamGrants();
-      queryClient.invalidateQueries({ queryKey: ["all-project-teams"] });
+      queryClient.invalidateQueries({ queryKey: ["matrix-tm-grants"] });
+      queryClient.invalidateQueries({ queryKey: ["effective-permissions"] });
 
       showToast("تم إلغاء إسناد المشروع بنجاح", activeProjectObj.project.projectName);
     } catch (err) {
@@ -1377,6 +1426,23 @@ export default function MobileBuilderPermissionsTab({
                   })}
                 </div>
               </div>
+
+              {/* =====================================================================
+                  PERMISSIONS SECTION 4: المخزون والمواد (three levels, not a switch)
+                 ===================================================================== */}
+              {inventoryIds && activeUser && activeProjectId && (
+                <InventoryAccessSection
+                  key={`${activeUser.id}:${activeProjectId}`}
+                  userId={activeUser.id}
+                  projectId={activeProjectId}
+                  ids={inventoryIds}
+                  customized={isInventoryCustomized(teamGrantMap, activeProjectId, inventoryIds)}
+                  grantedBy={currentAuthUser?.id ?? null}
+                  onToast={(message) =>
+                    showToast(message, activeProjectObj?.project.projectName || activeProjectId)
+                  }
+                />
+              )}
             </>
           ) : (
             /* Empty State: No active project */
