@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  Award,
   BarChart3,
   Building,
   DollarSign,
@@ -18,6 +19,7 @@ import type { PermissionCatalogRow } from "../../types/permissions.types";
 
 export type ModuleId =
   | "hr"
+  | "performance"
   | "finance"
   | "projects"
   | "execution-management"
@@ -49,6 +51,14 @@ export const MODULE_DEFINITIONS: ModuleDefinition[] = [
     subtitle: "ملفات الموظفين، التوظيف، المقابلات، وتقييم الأداء",
     icon: Users,
     gateNames: ["view_hr_section"],
+  },
+  {
+    // migration 20261123120000_performance_module.sql — admin by default
+    id: "performance",
+    label: "الأداء والغرامات",
+    subtitle: "تقييم المهندسين ونقاطهم، غرامات المقاولين، الخصومات، والقواعد",
+    icon: Award,
+    gateNames: ["view_performance_section"],
   },
   {
     id: "crm",
@@ -265,6 +275,11 @@ const EXPLICIT_MODULE_BY_PERMISSION: Record<string, ModuleId> = {
   view_job_requests: "hr",
   manage_job_requests: "hr",
 
+  // Performance & penalties
+  view_performance_section: "performance",
+  manage_performance: "performance",
+  manage_employee_deductions: "performance",
+
   // Settings & System Admin
   view_settings_section: "settings",
   manage_roles: "settings",
@@ -459,6 +474,10 @@ const SHORT_PERMISSION_LABELS: Record<string, string> = {
   reset_user_password: "إعادة ضبط كلمات المرور",
   manage_website: "إدارة محتوى الموقع الإلكتروني",
   manage_evaluation_settings: "إعدادات نماذج التقييم",
+  // Performance & penalties
+  view_performance_section: "دخول الأداء والغرامات ومشاهدتها",
+  manage_performance: "تعديل النقاط والخصومات والغرامات والقواعد",
+  manage_employee_deductions: "تعليم خصومات المهندسين «انخصم»",
 };
 
 export function getPermissionShortLabel(

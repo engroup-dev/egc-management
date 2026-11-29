@@ -13,7 +13,7 @@ import { topmostTaskIds, withDescendants } from "./bulkSelection";
 import { archiveTasks } from "./taskArchive";
 import { recordAssignees, recordTaskPatch, recordTaskPatches, recordTaskValue } from "./taskUndo";
 import { invalidateSchedule, saveTaskSchedule, type ScheduleChange } from "./useTaskSchedule";
-import { dueFromDays, workingDayOnOrAfterString } from "../../components/tasks/board/workingDays";
+import { dueFromDays, localToday, workingDayOnOrAfterString } from "../../components/tasks/board/workingDays";
 import { loadDependencyFlags, type DependencyFlags, type TaskLinks } from "./dependencyFlags";
 
 /** How many tasks a bulk status change updates at once. */
@@ -407,28 +407,129 @@ export function useTaskBoard(boardId: string | undefined) {
   // One task's status change plus its side effects — shared by the cell's
   // updateStatus and the bulk bar's bulkSetStatus.
   const applyStatus = async (taskId: string, statusId: string) => {
+    const targetStatus = query.data?.statuses.find((s) => s.id === statusId);
+    const isDone = targetStatus?.category === "done" || targetStatus?.category === "closed";
+    const today = localToday();
+    const isTemplate = query.data?.board.is_template ?? false;
+    const currentTask = query.data?.tasks.find((t) => t.id === taskId);
+
+    const updatePayload: Record<string, unknown> = { status_id: statusId };
+    if (isDone) {
+      updatePayload.completed_at = new Date().toISOString();
+      // If completed early while scheduled in the future, pull dates to today
+      if (currentTask?.due_date && currentTask.due_date > today) {
+        updatePayload.due_date = today;
+        if (currentTask.start_date && currentTask.start_date > today) {
+          updatePayload.start_date = today;
+        }
+      }
+    } else {
+      updatePayload.completed_at = null;
+    }
+
     const { error } = await tasksDb
       .from("tasks")
-      .update({ status_id: statusId })
+      .update(updatePayload)
       .eq("id", taskId);
     if (error) throw error;
 
-    // "The next task is ready" is sent by the database when this status
-    // change frees a dependent task (notify.task_unblocked).
+    // If the task was completed early, also update scheduler's calculation
+    if (isDone && currentTask?.due_date && currentTask.due_date > today) {
+      try {
+        const newStart = currentTask.start_date && currentTask.start_date <= today ? currentTask.start_date : today;
+        await tasksDb.rpc("update_task_schedule", {
+          p_task_id: taskId,
+          p_start_date: newStart,
+          p_due_date: today,
+        });
+      } catch (e) {
+        console.warn("Could not update schedule for completed task:", e);
+      }
+    }
 
-    // Any task that lists this one as a blocker has its own cached
-    // detail view keyed by ITS OWN taskId — invalidate those too, or
-    // an already-open dependent panel's dependency badge (amber/green)
-    // stays stale (see useTaskDetail.ts's updateField for the same fix).
+    // Check all dependent tasks that wait on this task
     const { data: dependents, error: dependentsError } = await tasksDb
       .from("task_dependencies")
       .select("blocked_task_id")
       .eq("blocking_task_id", taskId);
+
     if (dependentsError) {
       console.error("Failed to look up dependent tasks to invalidate", dependentsError);
-    } else {
-      for (const dep of dependents ?? []) {
+    } else if (dependents && dependents.length > 0) {
+      for (const dep of dependents) {
         queryClient.invalidateQueries({ queryKey: ["task-detail", dep.blocked_task_id] });
+
+        // If this task was marked DONE, check if ALL blockers of dep are now done!
+        if (isDone) {
+          try {
+            // Get all blockers of this dependent task
+            const { data: allBlockers } = await tasksDb
+              .from("task_dependencies")
+              .select("blocking_task_id")
+              .eq("blocked_task_id", dep.blocked_task_id);
+
+            const otherBlockerIds = (allBlockers ?? [])
+              .map((b) => b.blocking_task_id)
+              .filter((id) => id !== taskId);
+
+            let allBlockersFinished = true;
+            if (otherBlockerIds.length > 0) {
+              const { data: otherTasks } = await tasksDb
+                .from("tasks")
+                .select("id, status_id, is_archived")
+                .in("id", otherBlockerIds);
+
+              const statusCategoryMap = new Map((query.data?.statuses ?? []).map((s) => [s.id, s.category]));
+              for (const ob of otherTasks ?? []) {
+                if (ob.is_archived) continue;
+                const cat = statusCategoryMap.get(ob.status_id);
+                if (cat !== "done" && cat !== "closed") {
+                  allBlockersFinished = false;
+                  break;
+                }
+              }
+            }
+
+            if (allBlockersFinished) {
+              // This dependent task is now FULLY UNBLOCKED!
+              const depTask = query.data?.tasks.find((t) => t.id === dep.blocked_task_id);
+
+              const targetStartDate = workingDayOnOrAfterString(today, isTemplate);
+              const dur = depTask?.duration_days || 1;
+              const targetDueDate = dueFromDays(targetStartDate, dur, isTemplate);
+
+              const depUpdate: Record<string, unknown> = {
+                start_date: targetStartDate,
+                due_date: targetDueDate,
+              };
+
+              // Its status is left alone: it starts when someone starts it
+              // (an automatic "قيد التنفيذ" would stamp a start that didn't
+              // happen — the late-start count and the points read it). The
+              // old code looked for a category "in_progress" that doesn't
+              // exist, so it never ran; removed 2026-11-25.
+
+              await tasksDb
+                .from("tasks")
+                .update(depUpdate)
+                .eq("id", dep.blocked_task_id);
+
+              // Cascade date updates to downstream followers via scheduler
+              try {
+                await tasksDb.rpc("update_task_schedule", {
+                  p_task_id: dep.blocked_task_id,
+                  p_start_date: targetStartDate,
+                  p_due_date: targetDueDate,
+                  p_duration_days: dur,
+                });
+              } catch (cascadeErr) {
+                console.warn("Could not cascade schedule update for unblocked task:", cascadeErr);
+              }
+            }
+          } catch (unblockErr) {
+            console.error("Error unblocking dependent task:", unblockErr);
+          }
+        }
       }
     }
   };
@@ -661,6 +762,29 @@ export function useTaskBoard(boardId: string | undefined) {
   // database derives the due date from the days either way.
   const updateDuration = useMutation({
     mutationFn: ({ taskId, days }: { taskId: string; days: number }) => scheduleTask(taskId, { durationDays: days }),
+    onMutate: async ({ taskId, days }) => {
+      await queryClient.cancelQueries({ queryKey });
+      const previous = queryClient.getQueryData<TaskBoardData>(queryKey);
+      if (previous) {
+        const plain = previous.board.is_template;
+        queryClient.setQueryData<TaskBoardData>(queryKey, {
+          ...previous,
+          tasks: previous.tasks.map((t) => {
+            if (t.id !== taskId) return t;
+            const start = t.start_date;
+            return {
+              ...t,
+              duration_days: days,
+              due_date: start ? dueFromDays(start, days, plain) : t.due_date,
+            };
+          }),
+        });
+      }
+      return { previous };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previous) queryClient.setQueryData(queryKey, context.previous);
+    },
     onSettled: onScheduleSettled,
   });
 

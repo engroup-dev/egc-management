@@ -18,6 +18,7 @@ import RequirePermission from "../auth/RequirePermission";
 import PerformancePage from "../../pages/tasks/PerformancePage";
 import DashboardPage from "../../pages/tasks/DashboardPage";
 import TaskLogPage from "../../pages/tasks/TaskLogPage";
+import SiteWorkersPage from "../../pages/tasks/SiteWorkersPage";
 
 // App.tsx gates the whole /tasks/* mount point behind one section-level
 // permission (view_tasks_section: the menu entry). Inside it, access to
@@ -114,6 +115,8 @@ export default function TasksRoutes() {
             <Route path="task/:taskId" element={<TaskDetailPanel />} />
           </Route>
         </Route>
+        {/* عمال المواقع — the server shows each one what is his */}
+        <Route path="site-workers" element={<SiteWorkersPage />} />
         <Route path="task/:taskId" element={<TaskRedirect />} />
       </Route>
     </Routes>

@@ -12,6 +12,7 @@ import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import RequirePasswordChange from "./auth/RequirePasswordChange";
 import ChangePasswordPage from "./auth/ChangePasswordPage";
 import HRRoutes from "./pages/HRRoutes";
+import PerformanceRoutes from "./pages/PerformanceRoutes";
 import CRMRoutes from "./pages/CRMRoutes";
 import SupplyChainRoutes from "./pages/SupplyChainRoutes";
 import ProjectsRoutes from "./pages/ProjectsRoutes";
@@ -108,6 +109,11 @@ const AppRouter = () => {
               {/* HR */}
               <Route element={<RequirePermission permission="view_hr_section" />}>
                 <Route path="/hr/*" element={<HRRoutes />} />
+              </Route>
+
+              {/* الأداء والغرامات */}
+              <Route element={<RequirePermission permission="view_performance_section" />}>
+                <Route path="/performance/*" element={<PerformanceRoutes />} />
               </Route>
 
               {/* CRM */}

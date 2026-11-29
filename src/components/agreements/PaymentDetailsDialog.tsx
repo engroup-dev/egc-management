@@ -6,11 +6,13 @@ import LoadingSpinner from "../ui/LoadingSpinner";
 import ContractPaymentActionsCell from "../tables/actions/payments/ContractPaymentActionsCell";
 import { useAgreementDetail } from "../../hooks/agreements/useAgreements";
 import { useAgreementPdf } from "../../hooks/agreements/useAgreementPdf";
+import { useContractorPaymentsPdf } from "../../hooks/finance/payments/useContractorPaymentsPdf";
 import type { ContractPayment } from "../../types/contracts.type";
 import { currentItems, lineText, PAYMENT_STATUS } from "../../utils/agreements/versions";
 import { formatCurrency, formatDate } from "../../utils/helpper";
 import { translatePaymentMethod } from "../../utils/translations";
 import AgreementAttachments from "./AgreementAttachments";
+import PaymentEngineerFiles from "./PaymentEngineerFiles";
 
 // =====================================================================
 // One payment, everything the approver needs before accept / decline
@@ -18,7 +20,8 @@ import AgreementAttachments from "./AgreementAttachments";
 // Why the money is being paid (the reason typed in the field), what it's
 // paid against (the agreement: its total, what was paid before, what is
 // left after this one, and its items), which penalties come off and why,
-// and where the money goes. Accept / decline sit at the bottom.
+// and where the money goes. Accept / decline sit at the bottom. On top:
+// what the engineer sent with it (his note and chosen files).
 // =====================================================================
 
 type Props = {
@@ -32,6 +35,7 @@ export default function PaymentDetailsDialog({ payment, onClose, onOpenAgreement
   const agreementId = payment?.agreement_id ?? null;
   const { data: detail, isLoading } = useAgreementDetail(agreementId);
   const pdf = useAgreementPdf();
+  const paymentPdf = useContractorPaymentsPdf();
 
   if (!payment) return null;
 
@@ -55,8 +59,22 @@ export default function PaymentDetailsDialog({ payment, onClose, onOpenAgreement
               {contractorName} · {payment.project?.name ?? "—"}
             </p>
           </div>
-          <Badge label={status.label} variant={status.variant} />
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="primary-outline"
+              disabled={paymentPdf.loading}
+              onClick={() => paymentPdf.generate([payment])}
+            >
+              <Printer className="w-3.5 h-3.5 ml-1" />
+              {paymentPdf.loading ? "جاري التجهيز..." : "طباعة سند الصرف"}
+            </Button>
+            <Badge label={status.label} variant={status.variant} />
+          </div>
         </div>
+
+        <PaymentEngineerFiles paymentId={payment.id} />
 
         <Section title="سبب الدفعة">
           {payment.payments_reason ? (
@@ -72,16 +90,6 @@ export default function PaymentDetailsDialog({ payment, onClose, onOpenAgreement
             action={
               a && (
                 <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="primary-outline"
-                    disabled={!!pdf.loading}
-                    onClick={() => detail && pdf.print("agreement", detail)}
-                  >
-                    <Printer className="w-3.5 h-3.5 ml-1" />
-                    {pdf.loading === "agreement" ? "جاري التجهيز..." : "طباعة الاتفاقية"}
-                  </Button>
                   <Button
                     type="button"
                     size="xs"

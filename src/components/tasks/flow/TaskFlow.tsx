@@ -23,8 +23,10 @@ import {
   Move,
   Plus,
   Repeat,
+  Search,
   Trash2,
   Workflow,
+  X,
 } from "lucide-react";
 import type { DependencyPair, LinkType, StatusRow, TaskRow, TaskTypeLite } from "../../../hooks/tasks/useTaskBoard";
 import { externalWaitIds, type DependencyFlags } from "../../../hooks/tasks/dependencyFlags";
@@ -185,7 +187,68 @@ export default function TaskFlow({
   const adapter = useMemo(() => dayAdapter(isTemplate), [isTemplate]);
   const badges = useMemo(() => typeBadges(taskTypes), [taskTypes]);
   const statusById = useMemo(() => new Map(statuses.map((s) => [s.id, s])), [statuses]);
-  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+
+  // All open (unfinished) tasks
+  const allOpenTasks = useMemo(
+    () => tasks.filter((task) => !isFinished(statusById.get(task.status_id)?.category)),
+    [tasks, statusById],
+  );
+
+  // Time window filter: null (All), 7, 14, 21, 30 days
+  const [timeWindow, setTimeWindow] = useState<number | null>(null);
+  const [flowSearch, setFlowSearch] = useState("");
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Filter tasks by time window (e.g. 7, 14, 21, 30 days)
+  const openTasks = useMemo(() => {
+    if (timeWindow === null) return allOpenTasks;
+    const today = adapter.today ?? 0;
+    const windowEnd = today + timeWindow;
+
+    return allOpenTasks.filter((t) => {
+      const startDay = t.start_date ? adapter.toDay(t.start_date) : null;
+      const dueDay = t.due_date ? adapter.toDay(t.due_date) : null;
+
+      if (startDay === null && dueDay === null) return false;
+
+      if (!isTemplate) {
+        // Overdue and open: part of current active work
+        if (dueDay !== null && dueDay < today) return true;
+        // Starts within window and not ended before today
+        if (startDay !== null && startDay <= windowEnd && (dueDay === null || dueDay >= today)) {
+          return true;
+        }
+        // Spans across current window
+        if (startDay !== null && dueDay !== null && startDay <= windowEnd && dueDay >= today) {
+          return true;
+        }
+        return false;
+      } else {
+        // Template mode (day offsets from 0)
+        const effectiveStart = startDay ?? 0;
+        return effectiveStart <= timeWindow;
+      }
+    });
+  }, [allOpenTasks, timeWindow, adapter, isTemplate]);
+
+  // Search matches across all open tasks
+  const searchMatches = useMemo(() => {
+    const q = flowSearch.trim().toLowerCase();
+    if (!q) return [];
+    return allOpenTasks
+      .filter((t) => t.title.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [allOpenTasks, flowSearch]);
+  const openTaskIds = useMemo(() => new Set(openTasks.map((task) => task.id)), [openTasks]);
+  const visibleDependencies = useMemo(
+    () => dependencies.filter((dependency) =>
+      openTaskIds.has(dependency.blocking_task_id) && openTaskIds.has(dependency.blocked_task_id),
+    ),
+    [dependencies, openTaskIds],
+  );
+  const byId = useMemo(() => new Map(openTasks.map((t) => [t.id, t])), [openTasks]);
   const picking = !!selectMode;
   const editable = !readOnly && !picking;
   const mayEdit = (taskId: string) => editable && (canEditTask ? canEditTask(taskId) : true);
@@ -203,9 +266,9 @@ export default function TaskFlow({
     task.parent_task_id && byId.has(task.parent_task_id) ? task.parent_task_id : null;
   const childCount = useMemo(() => {
     const map = new Map<string, number>();
-    for (const t of tasks) if (t.parent_task_id && byId.has(t.parent_task_id)) map.set(t.parent_task_id, (map.get(t.parent_task_id) ?? 0) + 1);
+    for (const t of openTasks) if (t.parent_task_id && byId.has(t.parent_task_id)) map.set(t.parent_task_id, (map.get(t.parent_task_id) ?? 0) + 1);
     return map;
-  }, [tasks, byId]);
+  }, [openTasks, byId]);
   /** Titles from the main task down to this task's parent. */
   const ancestorsOf = (task: TaskRow): string[] => {
     const out: TaskRow[] = [];
@@ -226,7 +289,7 @@ export default function TaskFlow({
   // siblings by start date — and every link with both ends on this board.
   const { boxes, links } = useMemo(() => {
     const kids = new Map<string | null, { t: TaskRow; i: number }[]>();
-    tasks.forEach((t, i) => {
+    openTasks.forEach((t, i) => {
       const parent = parentOf(t);
       const list = kids.get(parent) ?? [];
       list.push({ t, i });
@@ -250,17 +313,17 @@ export default function TaskFlow({
     };
     visit(null);
     // A parent loop (refused on save, so only bad data) never reaches the top.
-    for (const t of tasks) {
+    for (const t of openTasks) {
       if (seen.has(t.id)) continue;
       seen.add(t.id);
       order.push(t.id);
       visit(t.id);
     }
-    const drawn = dependencies
+    const drawn = visibleDependencies
       .filter((d) => byId.has(d.blocking_task_id) && byId.has(d.blocked_task_id))
       .map((d) => ({ pair: d, from: d.blocking_task_id, to: d.blocked_task_id, ss: d.link_type === "ss" }));
     return { boxes: order, links: drawn };
-  }, [tasks, dependencies, byId, adapter]);
+  }, [openTasks, visibleDependencies, byId, adapter]);
 
   // The tidy layout (finish -> start links only; "starts with" links are
   // drawn on top) — the tidy mode, and where boxes start when a board turns free.
@@ -356,7 +419,7 @@ export default function TaskFlow({
   const critical = useMemo((): { ok: boolean; result: CriticalPathResult | null } | null => {
     if (!focus) return null;
     const outcome = criticalPath(
-      tasks.map((t) => ({
+      openTasks.map((t) => ({
         id: t.id,
         parent_task_id: t.parent_task_id,
         start_date: t.start_date,
@@ -364,11 +427,11 @@ export default function TaskFlow({
         start_lag_days: t.start_lag_days,
         frozen: isFinished(statusById.get(t.status_id)?.category),
       })),
-      dependencies,
+      visibleDependencies,
       { plain: isTemplate },
     );
     return outcome.ok ? { ok: true, result: outcome.result } : { ok: false, result: null };
-  }, [focus, tasks, dependencies, statusById, isTemplate]);
+  }, [focus, openTasks, visibleDependencies, statusById, isTemplate]);
   const criticalResult = critical?.result ?? null;
 
   // --- Hover: the whole chain ---------------------------------------------
@@ -380,7 +443,7 @@ export default function TaskFlow({
       const queue = [hoveredId];
       while (queue.length) {
         const id = queue.pop() as string;
-        for (const dep of dependencies) {
+        for (const dep of visibleDependencies) {
           if (dep[from] === id && !ids.has(dep[to])) {
             ids.add(dep[to]);
             queue.push(dep[to]);
@@ -391,7 +454,7 @@ export default function TaskFlow({
     walk("blocking_task_id", "blocked_task_id");
     walk("blocked_task_id", "blocking_task_id");
     return ids;
-  }, [hoveredId, dependencies, drag?.moved]);
+  }, [hoveredId, visibleDependencies, drag?.moved]);
 
   // --- Selection, paint ------------------------------------------------------
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -456,6 +519,61 @@ export default function TaskFlow({
     const el = viewportRef.current;
     if (el) zoomAt(factor, el.clientWidth / 2, el.clientHeight / 2);
   };
+
+  // Re-fit when time window filter changes
+  const prevTimeWindow = useRef(timeWindow);
+  useEffect(() => {
+    if (prevTimeWindow.current !== timeWindow) {
+      prevTimeWindow.current = timeWindow;
+      const timer = setTimeout(() => fit(), 50);
+      return () => clearTimeout(timer);
+    }
+  }, [timeWindow]);
+
+  // Navigate/focus camera onto a specific task box
+  const focusOnTask = (taskId: string) => {
+    if (timeWindow !== null) {
+      const isInCurrent = openTasks.some((t) => t.id === taskId);
+      if (!isInCurrent) {
+        setTimeWindow(null);
+      }
+    }
+
+    setTimeout(() => {
+      const p = positions.get(taskId);
+      const el = viewportRef.current;
+      if (!p || !el) return;
+
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      const cx = p.x + NODE_W / 2;
+      const cy = p.y + NODE_H / 2;
+      const targetK = Math.max(0.85, Math.min(1.2, view.k || 1));
+
+      setView({
+        x: w / 2 - cx * targetK,
+        y: h / 2 - cy * targetK,
+        k: targetK,
+      });
+
+      setSelected(new Set([taskId]));
+      setHighlightedTaskId(taskId);
+      setIsSearchOpen(false);
+      setFlowSearch("");
+
+      setTimeout(() => setHighlightedTaskId(null), 3500);
+    }, 60);
+  };
+
+  // Close search dropdown on click outside
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if ((e.target as HTMLElement).closest("[data-flow-control]")) return;
+      setIsSearchOpen(false);
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   // The wheel zooms around the cursor, like Construction Flow (panning is
   // dragging). Native, non-passive: React's onWheel can't preventDefault.
@@ -824,14 +942,14 @@ export default function TaskFlow({
   const summary = useMemo(() => {
     let s = Infinity;
     let e = -Infinity;
-    for (const t of tasks) {
+    for (const t of openTasks) {
       if (!t.start_date || !t.due_date) continue;
       s = Math.min(s, adapter.toDay(t.start_date));
       e = Math.max(e, adapter.toDay(t.due_date));
     }
     if (!Number.isFinite(s)) return null;
     return { days: workingDaysBetween(s, e, isTemplate), end: spanShort(e, e, adapter) };
-  }, [tasks, adapter, isTemplate]);
+  }, [openTasks, adapter, isTemplate]);
 
   const selectedTask = selected.size === 1 ? byId.get(Array.from(selected)[0]) ?? null : null;
   const selectedPair = selectedLink ? linkByKey.get(selectedLink) ?? null : null;
@@ -877,6 +995,137 @@ export default function TaskFlow({
               </button>
             </div>
           )}
+
+          {/* Time Window Filters (7, 14, 21, 30 days) */}
+          {!picking && (
+            <div className="flex items-center overflow-hidden rounded-md border border-gray-200 bg-gray-50/70 p-0.5 text-xs">
+              <button
+                onClick={() => setTimeWindow(null)}
+                className={`rounded px-2 py-0.5 font-medium transition-all ${
+                  timeWindow === null
+                    ? "bg-white text-gray-900 shadow-xs"
+                    : "text-gray-500 hover:text-gray-800"
+                }`}
+                title="عرض كل المهام والروابط"
+              >
+                الكل
+              </button>
+              <button
+                onClick={() => setTimeWindow(7)}
+                className={`rounded px-2 py-0.5 font-medium transition-all ${
+                  timeWindow === 7
+                    ? "bg-primary text-white shadow-xs"
+                    : "text-gray-600 hover:text-gray-900"
+                }`}
+                title="عرض سلسلة المهام في الـ 7 أيام الحالية"
+              >
+                7 أيام
+              </button>
+              <button
+                onClick={() => setTimeWindow(14)}
+                className={`rounded px-2 py-0.5 font-medium transition-all ${
+                  timeWindow === 14
+                    ? "bg-primary text-white shadow-xs"
+                    : "text-gray-600 hover:text-gray-900"
+                }`}
+                title="عرض سلسلة المهام في الـ 14 يوم القادمة"
+              >
+                14 يوم
+              </button>
+              <button
+                onClick={() => setTimeWindow(21)}
+                className={`rounded px-2 py-0.5 font-medium transition-all ${
+                  timeWindow === 21
+                    ? "bg-primary text-white shadow-xs"
+                    : "text-gray-600 hover:text-gray-900"
+                }`}
+                title="عرض سلسلة المهام في الـ 21 يوم القادمة"
+              >
+                21 يوم
+              </button>
+              <button
+                onClick={() => setTimeWindow(30)}
+                className={`rounded px-2 py-0.5 font-medium transition-all ${
+                  timeWindow === 30
+                    ? "bg-primary text-white shadow-xs"
+                    : "text-gray-600 hover:text-gray-900"
+                }`}
+                title="عرض سلسلة المهام في الـ 30 يوم القادمة"
+              >
+                30 يوم
+              </button>
+            </div>
+          )}
+
+          {/* Quick Search & Navigate to Task in Flow */}
+          <div className="relative" data-flow-control>
+            <div className="flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs shadow-xs focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
+              <Search className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={flowSearch}
+                onChange={(e) => {
+                  setFlowSearch(e.target.value);
+                  setIsSearchOpen(true);
+                }}
+                onFocus={() => setIsSearchOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && searchMatches.length > 0) {
+                    focusOnTask(searchMatches[0].id);
+                  } else if (e.key === "Escape") {
+                    setIsSearchOpen(false);
+                  }
+                }}
+                placeholder="ابحث عن مهمة للتوجه إليها..."
+                className="w-36 sm:w-48 bg-transparent text-xs outline-none placeholder:text-gray-400"
+              />
+              {flowSearch && (
+                <button
+                  onClick={() => {
+                    setFlowSearch("");
+                    setIsSearchOpen(false);
+                  }}
+                  className="text-gray-400 hover:text-gray-600"
+                  title="مسح"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            {/* Search Dropdown Results */}
+            {isSearchOpen && flowSearch.trim() && (
+              <div className="absolute right-0 top-full z-40 mt-1 max-h-64 w-64 overflow-y-auto rounded-lg border border-gray-200 bg-white p-1 shadow-xl">
+                {searchMatches.length === 0 ? (
+                  <div className="px-3 py-2 text-center text-xs text-gray-400">
+                    لا توجد مهمة مطابقة للبحث
+                  </div>
+                ) : (
+                  searchMatches.map((task) => (
+                    <button
+                      key={task.id}
+                      onClick={() => focusOnTask(task.id)}
+                      className="flex w-full items-center justify-between gap-1.5 rounded-md px-2.5 py-1.5 text-right text-xs hover:bg-primary-superLight/30 transition-colors"
+                    >
+                      <span className="truncate font-medium text-gray-800">
+                        {task.title}
+                      </span>
+                      <span
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                        style={{
+                          backgroundColor: `${statusById.get(task.status_id)?.color ?? "#9CA3AF"}20`,
+                          color: statusById.get(task.status_id)?.color ?? "#6B7280",
+                        }}
+                      >
+                        {statusById.get(task.status_id)?.name ?? "حالة"}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
           {flow && layoutEditable && (
             <label
               className="flex cursor-pointer items-center gap-1 text-xs text-gray-600"
@@ -966,7 +1215,7 @@ export default function TaskFlow({
               </span>
             ))}
           <span className="text-xs text-gray-500">
-            {tasksCount(tasks.length)} ·{" "}
+            {tasksCount(openTasks.length)} ·{" "}
             {arabicCount(links.length, { one: "رابط واحد", two: "رابطان", few: "روابط", many: "رابطاً" })}
             {summary && (
               <>
@@ -1025,10 +1274,10 @@ export default function TaskFlow({
           touchAction: "none",
         }}
       >
-        {tasks.length === 0 ? (
+        {openTasks.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-gray-400">
             <Workflow className="h-8 w-8 text-gray-300" />
-            لا توجد مهام في هذه اللوحة بعد
+            لا توجد مهام غير مكتملة في هذه اللوحة
           </div>
         ) : (
           <div
@@ -1128,6 +1377,7 @@ export default function TaskFlow({
                   task={task}
                   x={pos.x}
                   y={pos.y}
+                  highlighted={highlightedTaskId === id}
                   color={statusById.get(task.status_id)?.color ?? DEFAULT_STATUS_COLOR}
                   done={isFinished(statusById.get(task.status_id)?.category)}
                   fill={flow?.state.highlights.get(id) ? HIGHLIGHT_FILL[flow.state.highlights.get(id) as HighlightColor] : null}
@@ -1428,6 +1678,7 @@ function FlowBox({
   ancestors,
   subtasks,
   selected,
+  highlighted = false,
   picked,
   unavailable,
   dropTarget,
@@ -1462,6 +1713,7 @@ function FlowBox({
   ancestors: string[];
   subtasks: number;
   selected: boolean;
+  highlighted?: boolean;
   /** Chosen in the import picker. */
   picked: boolean;
   /** Can't be picked (already in the target zone). */
@@ -1485,17 +1737,19 @@ function FlowBox({
   note: string | null;
 }) {
   const [hovered, setHovered] = useState(false);
-  const ring = dropTarget
-    ? "ring-4 ring-orange-400"
-    : linkTarget
-      ? "ring-2 ring-blue-500 ring-offset-2"
-      : selected
-        ? "ring-2 ring-primary ring-offset-1"
-        : tone === "critical"
-          ? "ring-2 ring-red-600"
-          : task.is_overdue && !done
-            ? "ring-2 ring-red-300"
-            : "";
+  const ring = highlighted
+    ? "ring-4 ring-primary ring-offset-2 animate-pulse shadow-lg"
+    : dropTarget
+      ? "ring-4 ring-orange-400"
+      : linkTarget
+        ? "ring-2 ring-blue-500 ring-offset-2"
+        : selected
+          ? "ring-2 ring-primary ring-offset-1"
+          : tone === "critical"
+            ? "ring-2 ring-red-600"
+            : task.is_overdue && !done
+              ? "ring-2 ring-red-300"
+              : "";
   const edge = done ? "#9CA3AF" : color;
   const parentTitle = ancestors[ancestors.length - 1] ?? null;
   const doneItems = items.filter((i) => i.is_checked).length;

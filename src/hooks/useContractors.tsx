@@ -25,7 +25,66 @@ const fetchContractors = async (): Promise<
 
   if (error) throw new Error(error.message);
 
-  return (data ?? []) as unknown as contractorWithSpecializations[];
+  const contractorsList: contractorWithSpecializations[] = (data ?? []) as unknown as contractorWithSpecializations[];
+
+  // Auto-sync: Also fetch any employees registered with role 'مقاول' / 'Contractor'
+  // so they appear immediately in contractor dropdowns and lists!
+  try {
+    const { data: empData } = await supabase
+      .from("employees")
+      .select("*, users(roles!users_role_id_fkey(*))");
+
+    if (empData && empData.length > 0) {
+      for (const emp of empData as any[]) {
+        const roleName = emp.users?.roles?.name;
+        if (roleName === "مقاول" || roleName === "Contractor" || emp.job_title === "مقاول") {
+          const empPhone = emp.phone_number || emp.phone || emp.users?.phone || "";
+          const empEmail = emp.email || emp.users?.email || "";
+          
+          const alreadyExists = contractorsList.some(
+            (c) =>
+              c.id === emp.id ||
+              (empPhone && c.phone_number === empPhone) ||
+              (empEmail && c.email === empEmail)
+          );
+
+          if (!alreadyExists) {
+            const newContractor = {
+              id: emp.id,
+              first_name: emp.first_name || "مقاول",
+              last_name: emp.last_name || "",
+              email: empEmail || null,
+              phone_number: empPhone || "0900000000",
+              status: "active",
+              user_id: emp.users?.id || emp.id,
+              contractor_specialities: [],
+            } as unknown as contractorWithSpecializations;
+
+            // Attempt upsert into contractors table so foreign key constraints always succeed
+            supabase
+              .from("contractors")
+              .upsert({
+                id: newContractor.id,
+                first_name: newContractor.first_name,
+                last_name: newContractor.last_name,
+                email: newContractor.email,
+                phone_number: newContractor.phone_number,
+                status: "active",
+                user_id: newContractor.user_id,
+              }, { onConflict: "id" })
+              .then(() => {})
+              .catch(() => {});
+
+            contractorsList.push(newContractor);
+          }
+        }
+      }
+    }
+  } catch (syncErr) {
+    console.warn("Contractor auto-sync note:", syncErr);
+  }
+
+  return contractorsList;
 };
 
 // Exported for the background prefetcher (src/lib/prefetch).

@@ -22,6 +22,7 @@ import {
   Plus,
   AlertTriangle,
   X,
+  HardHat,
 } from "lucide-react";
 import { useSidebar } from "../../contexts/SidebarContext";
 import { supabase } from "../../lib/supabaseClient";
@@ -252,6 +253,11 @@ const TasksLayoutInner = () => {
               )}
             </Link>
           </Tooltip>
+          <Tooltip label="عمال المواقع" side="left">
+            <Link to="/tasks/site-workers" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
+              <HardHat className="h-5 w-5" />
+            </Link>
+          </Tooltip>
           <Tooltip label="حسب الموظف" side="left">
             <Link to="/tasks/by-assignee" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
               <UserCog className="h-5 w-5" />
@@ -444,6 +450,13 @@ const TasksLayoutInner = () => {
                   <Users className="h-4 w-4 shrink-0 text-gray-500" />
                   <span className="flex-1 truncate">أعمالي</span>
                   <CountBadge count={data?.myWorkCount ?? 0} />
+                </Link>
+                <Link
+                  to="/tasks/site-workers"
+                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-gray-600 hover:bg-gray-100"
+                >
+                  <HardHat className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                  <span className="flex-1 truncate">عمال المواقع</span>
                 </Link>
                 {canBrowse && (
                   <Link

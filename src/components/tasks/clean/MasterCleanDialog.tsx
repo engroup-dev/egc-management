@@ -702,7 +702,7 @@ export default function MasterCleanDialog({
                                 color: statusObj?.color ?? "#4B5563",
                               }}
                             >
-                              {statusObj?.name ?? "لم يبدأ"}
+                              {statusObj?.label_ar ?? statusObj?.label ?? "لم يبدأ"}
                             </span>
                           </td>
                         )}

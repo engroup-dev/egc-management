@@ -32,7 +32,7 @@ import {
   type DailyTaskItem,
   type DailyAnswer,
 } from "./dailyStandup";
-import { addWorkingDays, workingDayOnOrAfterString } from "../board/workingDays";
+import { dueFromDays, nextWorkingDayString } from "../board/workingDays";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../hooks/useAuth";
 import { useQueryClient } from "@tanstack/react-query";
@@ -189,7 +189,7 @@ export default function DailyStandupDialog({
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   const inProgressStatus = data.statuses.find(
-    (s) => s.category === "active" || s.category === "in_progress",
+    (s) => s.category === "active",
   );
   const doneStatus = data.statuses.find((s) => s.category === "done");
 
@@ -271,7 +271,8 @@ export default function DailyStandupDialog({
           }
 
           if (ans.remainingDays !== undefined && ans.remainingDays > 0) {
-            const newDue = addWorkingDays(today, ans.remainingDays);
+            // the remaining working days, from today
+            const newDue = dueFromDays(today, ans.remainingDays);
             onChangeTaskDates(taskId, {
               dueDate: newDue,
               durationDays: Math.max(1, ans.remainingDays),
@@ -283,11 +284,12 @@ export default function DailyStandupDialog({
             noteLines.push(`توقف العمل بسبب: ${ans.delayReason}`);
           }
           if (ans.postponeAction === "tomorrow") {
-            const nextDay = workingDayOnOrAfterString(addWorkingDays(today, 1));
+            const nextDay = nextWorkingDayString(today);
             onChangeTaskDates(taskId, { startDate: nextDay });
             noteLines.push(`الإجراء: تم تأجيل موعد البدء إلى الغد (${nextDay})`);
           } else if (ans.postponeAction === "next_week") {
-            const nextWeek = workingDayOnOrAfterString(addWorkingDays(today, 5));
+            // five working days on
+            const nextWeek = nextWorkingDayString(dueFromDays(today, 5));
             onChangeTaskDates(taskId, { startDate: nextWeek });
             noteLines.push(`الإجراء: تم تأجيل موعد البدء إلى الأسبوع القادم (${nextWeek})`);
           }

@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Link2, Camera, Paperclip, MessageSquare, AlignLeft } from "lucide-react";
+import { EngineerName } from "./SitePeopleTag";
 import DependencyBadges from "./DependencyBadges";
 import { RowDependencyIcons, RowLinkOverlays, useRowLinkMenu } from "./RowLinkMenu";
 import type { DependencyFlags, TaskLinks } from "../../../hooks/tasks/dependencyFlags";
@@ -44,19 +45,31 @@ export interface DirectoryColumnOptions {
   showSource?: boolean;
   /** Read-only completion time. */
   showCompleted?: boolean;
+  /** One more column at the end, e.g. "120px" (the space tour: today's workers). */
+  extraTrack?: string;
+  /** "المهندس": the responsible engineer of a site task (20261125230000). */
+  showEngineer?: boolean;
+  /** Narrower fixed tracks, never the saved widths (the space tour's dialog). */
+  compact?: boolean;
 }
 
 export function directoryRowGridStyle({
   showPriority = true,
   showSource = false,
   showCompleted = false,
+  extraTrack,
+  showEngineer = false,
+  compact = false,
 }: DirectoryColumnOptions = {}): CSSProperties {
-  const tracks = ["minmax(320px, 2fr)"]; // title
-  if (showSource) tracks.push("160px"); // zone
-  tracks.push("140px"); // status
-  if (showPriority) tracks.push("100px"); // priority
-  tracks.push("130px", "130px", "130px"); // team, start date, due date
-  if (showCompleted) tracks.push("135px");
+  const tracks = [compact ? "minmax(200px, 2fr)" : "minmax(320px, 2fr)"]; // title
+  if (showSource) tracks.push(compact ? "120px" : "160px"); // zone
+  tracks.push(compact ? "110px" : "140px"); // status
+  if (showPriority) tracks.push(compact ? "70px" : "100px"); // priority
+  const w = compact ? "105px" : "130px";
+  tracks.push(w, w, w); // team, start date, due date
+  if (showCompleted) tracks.push(compact ? "110px" : "135px");
+  if (showEngineer) tracks.push("150px");
+  if (extraTrack) tracks.push(extraTrack);
 
   return {
     display: "grid",
@@ -94,6 +107,12 @@ interface DirectoryTaskRowProps {
   /** Small extra marker right after the title (the space tour's "this
    * week" / "updated" pills). */
   titleBadge?: ReactNode;
+  /** The cell(s) of the extra last column(s) (see extraTrack — several
+   * tracks, e.g. "130px 120px", take a fragment of as many cells). */
+  extraCell?: ReactNode;
+  extraTrack?: string;
+  showEngineer?: boolean;
+  compact?: boolean;
   onOpenTask: (taskId: string) => void;
   onChangeStatus: (taskId: string, statusId: string) => void;
   onChangeTaskType: (taskId: string, taskTypeId: string) => void;
@@ -135,6 +154,10 @@ export default function DirectoryTaskRow({
   boardNamesById,
   spaceNameByBoardId,
   titleBadge,
+  extraCell,
+  extraTrack,
+  showEngineer = false,
+  compact = false,
   onOpenTask,
   onChangeStatus,
   onChangeTaskType,
@@ -167,9 +190,9 @@ export default function DirectoryTaskRow({
   const linkMenu = useRowLinkMenu();
   const flags = dependencyFlags.get(task.id);
   const dirColumns = useDirectoryColumns();
-  const rowGridStyle = dirColumns
-    ? dirColumns.getGridStyle({ showPriority, showSource, showCompleted })
-    : directoryRowGridStyle({ showPriority, showSource, showCompleted });
+  const rowGridStyle = dirColumns && !compact
+    ? dirColumns.getGridStyle({ showPriority, showSource, showCompleted, extraTrack, showEngineer })
+    : directoryRowGridStyle({ showPriority, showSource, showCompleted, extraTrack, showEngineer, compact });
 
   return (
     <>
@@ -302,6 +325,12 @@ export default function DirectoryTaskRow({
         isSummary={task.is_summary}
       />
       {showCompleted && <CompletedAtCell completedAt={task.completed_at} />}
+      {showEngineer && (
+        <div className="min-w-0">
+          <EngineerName taskId={task.id} boardId={task.board_id} />
+        </div>
+      )}
+      {extraTrack && extraCell}
     </div>
     {linkEditing && (
       <RowLinkOverlays

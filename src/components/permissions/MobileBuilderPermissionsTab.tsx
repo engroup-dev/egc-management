@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useRef, useEffect } from "react";
 import {
+  BarChart3,
   Building2,
   Check,
   CheckCircle2,
@@ -147,6 +148,17 @@ export const PROJECT_RIGHTS_CATALOG: ProjectRightItem[] = [
     icon: DollarSign,
     defaultAllowed: false, // مغلق افتراضياً
   },
+  {
+    // PDF project reports in the app (finance, tasks, agreements,
+    // progress) — migration 20261118130000_project_report.sql.
+    id: "project_reports",
+    permName: "generate_project_reports",
+    label: "تقارير المشروع (PDF)",
+    description: "إظهار أيقونة التقارير وإصدار تقرير المشروع ومشاركته",
+    category: "finance",
+    icon: BarChart3,
+    defaultAllowed: false, // مغلق افتراضياً
+  },
 ];
 
 const FINANCE_SUB_PERMISSIONS = [
@@ -154,6 +166,11 @@ const FINANCE_SUB_PERMISSIONS = [
   "view_project_finance_labor",
   "view_project_finance_materials",
   "view_project_finance_income",
+];
+
+const AGREEMENT_SUB_PERMISSIONS = [
+  "edit_project_agreements",
+  "view_all_project_agreements",
 ];
 
 export default function MobileBuilderPermissionsTab({
@@ -565,6 +582,22 @@ export default function MobileBuilderPermissionsTab({
       },
     ];
 
+    if (right.id === "view_agreements") {
+      for (const subName of AGREEMENT_SUB_PERMISSIONS) {
+        const subId = permMap.get(subName);
+        if (subId) {
+          rowsToUpsert.push({
+            project_id: activeProjectId,
+            user_id: activeUser.id,
+            permission_id: subId,
+            allowed: newVal,
+            granted_by: currentAuthUser?.id ?? null,
+            granted_at: new Date().toISOString(),
+          });
+        }
+      }
+    }
+
     if (right.id === "view_project_finance") {
       for (const subName of FINANCE_SUB_PERMISSIONS) {
         const subId = permMap.get(subName);
@@ -578,6 +611,32 @@ export default function MobileBuilderPermissionsTab({
             granted_at: new Date().toISOString(),
           });
         }
+      }
+    }
+
+    if (right.id === "add_task" || right.id === "view_tasks") {
+      try {
+        const { data: space } = await permissionsDb
+          .schema("tasks")
+          .from("spaces")
+          .select("id")
+          .eq("project_id", activeProjectId)
+          .maybeSingle();
+        if (space) {
+          await permissionsDb
+            .schema("tasks")
+            .from("space_members")
+            .upsert(
+              {
+                space_id: space.id,
+                user_id: activeUser.id,
+                access_level: newVal ? (right.id === "add_task" ? "full" : "view") : "view",
+              } as never,
+              { onConflict: "space_id,user_id" },
+            );
+        }
+      } catch (e) {
+        console.warn("Could not sync tasks.space_members:", e);
       }
     }
 
@@ -626,7 +685,7 @@ export default function MobileBuilderPermissionsTab({
         .filter((r): r is NonNullable<typeof r> => Boolean(r));
 
       if (category === "finance") {
-        for (const subName of FINANCE_SUB_PERMISSIONS) {
+        for (const subName of [...FINANCE_SUB_PERMISSIONS, ...AGREEMENT_SUB_PERMISSIONS]) {
           const subId = permMap.get(subName);
           if (subId) {
             rows.push({
@@ -722,10 +781,21 @@ export default function MobileBuilderPermissionsTab({
     if (!confirmed) return;
 
     try {
-      await removeTeamMember.mutateAsync({
-        projectId: activeProjectId,
-        userId: activeUser.id,
-      });
+      // The mutation deletes one assignment ROW by its id; someone holding
+      // two roles on the project has two rows, so remove each of them.
+      // (It used to be called with { projectId, userId } — no
+      // assignmentId, so the delete matched id = undefined and failed.)
+      const rows = (activeProjectObj.project.members ?? []).filter((m) => m.userId === activeUser.id);
+      if (rows.length === 0) throw new Error("لا يوجد إسناد لهذا المستخدم في المشروع");
+      for (const m of rows) {
+        await removeTeamMember.mutateAsync({
+          assignmentId: m.assignmentId,
+          personType: m.personType,
+          projectId: activeProjectId,
+          personId: m.personId,
+          projectRoleId: m.projectRoleId,
+        });
+      }
 
       // Clean up grants
       await permissionsDb
