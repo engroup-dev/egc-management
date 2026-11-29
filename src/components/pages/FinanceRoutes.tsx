@@ -14,6 +14,7 @@ import ContractorPaymentsPage from "../../pages/finance/payments/ContractorPayme
 import OrdersPage from "../../pages/finance/orders/OrdersPage";
 import FinanceTrackingPage from "../../pages/finance/FinanceTrackingPage";
 import UndistributedExpensePaymentsPage from "../../pages/finance/UndistributedExpensePaymentsPage";
+import DeductionsPage from "../../pages/performance/DeductionsPage";
 
 const FinanceRoutes = () => {
   return (
@@ -85,6 +86,11 @@ const FinanceRoutes = () => {
             path="pending-distribution"
             element={<UndistributedExpensePaymentsPage />}
           />
+        </Route>
+
+        {/* Engineers' money deductions — finance marks them taken. */}
+        <Route element={<RequirePermission permission="manage_employee_deductions" />}>
+          <Route path="employee-deductions" element={<DeductionsPage />} />
         </Route>
       </Route>
     </Routes>

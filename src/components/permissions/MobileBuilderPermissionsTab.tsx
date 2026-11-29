@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useRef, useEffect } from "react";
 import {
+  BarChart3,
   Building2,
   Check,
   CheckCircle2,
@@ -22,6 +23,8 @@ import {
   User,
   X,
   AlertTriangle,
+  Package,
+  PackagePlus,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../hooks/useAuth";
@@ -32,8 +35,6 @@ import { useAddTeamMember, useRemoveTeamMember, useProjectRoles } from "../../ho
 import { usePermissionCatalog } from "../../hooks/permissions/usePermissionCatalog";
 import { permissionsDb } from "../../lib/permissionsDb";
 import type { GrantScope } from "../../types/permissions.types";
-import InventoryAccessSection from "./InventoryAccessSection";
-import { inventoryPermIds, isInventoryCustomized, planInventoryCopy } from "./inventoryAccess";
 
 interface Props {
   selectedUser: PermissionUserSummary | null;
@@ -119,6 +120,27 @@ export const PROJECT_RIGHTS_CATALOG: ProjectRightItem[] = [
     icon: ShieldAlert,
     defaultAllowed: false, // مغلق افتراضياً
   },
+  // 2026-11-29: the project inventory as two switches like the rest (was a
+  // separate three-level box). "إدارة" also opens the screen — the app's
+  // inventory route and RLS let manage_inventory in on its own.
+  {
+    id: "view_inventory",
+    permName: "view_inventory",
+    label: "المخزون والمواد",
+    description: "إظهار أيقونة المخزون واستعراض المواد وسجل الحركات",
+    category: "procurement",
+    icon: Package,
+    defaultAllowed: false, // مغلق افتراضياً
+  },
+  {
+    id: "manage_inventory",
+    permName: "manage_inventory",
+    label: "إدارة المخزون",
+    description: "إضافة مواد للمخزون واستلامها وصرفها للمقاولين",
+    category: "procurement",
+    icon: PackagePlus,
+    defaultAllowed: false, // مغلق افتراضياً
+  },
 
   // 3. العقود والمالية (3)
   {
@@ -149,13 +171,36 @@ export const PROJECT_RIGHTS_CATALOG: ProjectRightItem[] = [
     icon: DollarSign,
     defaultAllowed: false, // مغلق افتراضياً
   },
+  {
+    // PDF project reports in the app (finance, tasks, agreements,
+    // progress) — migration 20261118130000_project_report.sql.
+    id: "project_reports",
+    permName: "generate_project_reports",
+    label: "تقارير المشروع (PDF)",
+    description: "إظهار أيقونة التقارير وإصدار تقرير المشروع ومشاركته",
+    category: "finance",
+    icon: BarChart3,
+    defaultAllowed: false, // مغلق افتراضياً
+  },
 ];
+
+/** How many switches each group has (its header shows n/size). */
+const CAT_SIZE = {
+  site: PROJECT_RIGHTS_CATALOG.filter((r) => r.category === "site").length,
+  procurement: PROJECT_RIGHTS_CATALOG.filter((r) => r.category === "procurement").length,
+  finance: PROJECT_RIGHTS_CATALOG.filter((r) => r.category === "finance").length,
+};
 
 const FINANCE_SUB_PERMISSIONS = [
   "view_project_finance_overview",
   "view_project_finance_labor",
   "view_project_finance_materials",
   "view_project_finance_income",
+];
+
+const AGREEMENT_SUB_PERMISSIONS = [
+  "edit_project_agreements",
+  "view_all_project_agreements",
 ];
 
 export default function MobileBuilderPermissionsTab({
@@ -280,8 +325,6 @@ export default function MobileBuilderPermissionsTab({
     return map;
   }, [catalog]);
 
-  // null on a database without the inventory permissions: the section is hidden.
-  const inventoryIds = useMemo(() => inventoryPermIds(permMap), [permMap]);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -570,6 +613,22 @@ export default function MobileBuilderPermissionsTab({
       },
     ];
 
+    if (right.id === "view_agreements") {
+      for (const subName of AGREEMENT_SUB_PERMISSIONS) {
+        const subId = permMap.get(subName);
+        if (subId) {
+          rowsToUpsert.push({
+            project_id: activeProjectId,
+            user_id: activeUser.id,
+            permission_id: subId,
+            allowed: newVal,
+            granted_by: currentAuthUser?.id ?? null,
+            granted_at: new Date().toISOString(),
+          });
+        }
+      }
+    }
+
     if (right.id === "view_project_finance") {
       for (const subName of FINANCE_SUB_PERMISSIONS) {
         const subId = permMap.get(subName);
@@ -583,6 +642,32 @@ export default function MobileBuilderPermissionsTab({
             granted_at: new Date().toISOString(),
           });
         }
+      }
+    }
+
+    if (right.id === "add_task" || right.id === "view_tasks") {
+      try {
+        const { data: space } = await permissionsDb
+          .schema("tasks")
+          .from("spaces")
+          .select("id")
+          .eq("project_id", activeProjectId)
+          .maybeSingle();
+        if (space) {
+          await permissionsDb
+            .schema("tasks")
+            .from("space_members")
+            .upsert(
+              {
+                space_id: space.id,
+                user_id: activeUser.id,
+                access_level: newVal ? (right.id === "add_task" ? "full" : "view") : "view",
+              } as never,
+              { onConflict: "space_id,user_id" },
+            );
+        }
+      } catch (e) {
+        console.warn("Could not sync tasks.space_members:", e);
       }
     }
 
@@ -631,7 +716,7 @@ export default function MobileBuilderPermissionsTab({
         .filter((r): r is NonNullable<typeof r> => Boolean(r));
 
       if (category === "finance") {
-        for (const subName of FINANCE_SUB_PERMISSIONS) {
+        for (const subName of [...FINANCE_SUB_PERMISSIONS, ...AGREEMENT_SUB_PERMISSIONS]) {
           const subId = permMap.get(subName);
           if (subId) {
             rows.push({
@@ -694,26 +779,9 @@ export default function MobileBuilderPermissionsTab({
         })
         .filter((r): r is NonNullable<typeof r> => Boolean(r));
 
-      // Inventory copies exactly: the source's own rows, and none where it
-      // has none, so a source that follows the role copies as "follows the role".
+      // Inventory is two ordinary switches now (2026-11-29): copied above
+      // with the rest, nothing to remove.
       const inventoryRemoveIds: string[] = [];
-      if (inventoryIds) {
-        const plan = planInventoryCopy({
-          view: teamGrantMap.get(`${sourceProjectId}:${inventoryIds.view}`),
-          manage: teamGrantMap.get(`${sourceProjectId}:${inventoryIds.manage}`),
-        });
-        for (const { key, allowed } of plan.upsert) {
-          rowsToCopy.push({
-            project_id: activeProjectId,
-            user_id: activeUser.id,
-            permission_id: inventoryIds[key],
-            allowed,
-            granted_by: currentAuthUser?.id ?? null,
-            granted_at: new Date().toISOString(),
-          });
-        }
-        for (const key of plan.remove) inventoryRemoveIds.push(inventoryIds[key]);
-      }
 
       if (rowsToCopy.length === 0 && inventoryRemoveIds.length === 0) return;
 
@@ -875,9 +943,9 @@ export default function MobileBuilderPermissionsTab({
     );
   }, [assignedProjects, projectSearchQuery]);
 
-  // Counts for active project (9 rights total)
+  // Counts for active project (every right in the catalog)
   const activeProjectCounts = useMemo(() => {
-    const total = 9;
+    const total = PROJECT_RIGHTS_CATALOG.length;
     if (!activeProjectId) return { total, allowed: 0, percent: 0, site: 0, proc: 0, fin: 0 };
     const allowed = getActiveCountForProject(activeProjectId);
     const site = PROJECT_RIGHTS_CATALOG.filter((r) => r.category === "site" && checkRight(activeProjectId, r)).length;
@@ -1141,7 +1209,7 @@ export default function MobileBuilderPermissionsTab({
                     <Building2 size={16} className="text-blue-600" />
                     <span className="font-bold text-xs text-slate-900">الميدان والخرائط والمهام</span>
                     <span className="bg-slate-200/70 text-slate-700 font-mono text-[11px] px-2 py-0.5 rounded-full font-semibold">
-                      {activeProjectCounts.site}/4
+                      {activeProjectCounts.site}/{CAT_SIZE.site}
                     </span>
                   </div>
 
@@ -1151,12 +1219,12 @@ export default function MobileBuilderPermissionsTab({
                     onClick={() =>
                       handleToggleCategory(
                         "site",
-                        activeProjectCounts.site !== 4,
+                        activeProjectCounts.site !== CAT_SIZE.site,
                       )
                     }
                     className="text-xs font-semibold text-blue-600 hover:text-blue-800 transition-colors cursor-pointer"
                   >
-                    {activeProjectCounts.site === 4 ? "إلغاء الكل" : "تفعيل الكل"}
+                    {activeProjectCounts.site === CAT_SIZE.site ? "إلغاء الكل" : "تفعيل الكل"}
                   </button>
                 </div>
 
@@ -1218,9 +1286,9 @@ export default function MobileBuilderPermissionsTab({
                   {/* Right Header */}
                   <div className="flex items-center gap-2">
                     <ShoppingCart size={16} className="text-blue-600" />
-                    <span className="font-bold text-xs text-slate-900">الطلبات والغرامات</span>
+                    <span className="font-bold text-xs text-slate-900">الطلبات والمخزون والغرامات</span>
                     <span className="bg-slate-200/70 text-slate-700 font-mono text-[11px] px-2 py-0.5 rounded-full font-semibold">
-                      {activeProjectCounts.proc}/2
+                      {activeProjectCounts.proc}/{CAT_SIZE.procurement}
                     </span>
                   </div>
 
@@ -1230,12 +1298,12 @@ export default function MobileBuilderPermissionsTab({
                     onClick={() =>
                       handleToggleCategory(
                         "procurement",
-                        activeProjectCounts.proc !== 2,
+                        activeProjectCounts.proc !== CAT_SIZE.procurement,
                       )
                     }
                     className="text-xs font-semibold text-blue-600 hover:text-blue-800 transition-colors cursor-pointer"
                   >
-                    {activeProjectCounts.proc === 2 ? "إلغاء الكل" : "تفعيل الكل"}
+                    {activeProjectCounts.proc === CAT_SIZE.procurement ? "إلغاء الكل" : "تفعيل الكل"}
                   </button>
                 </div>
 
@@ -1299,7 +1367,7 @@ export default function MobileBuilderPermissionsTab({
                     <DollarSign size={16} className="text-blue-600" />
                     <span className="font-bold text-xs text-slate-900">الاتفاقيات والمالية والمدفوعات</span>
                     <span className="bg-slate-200/70 text-slate-700 font-mono text-[11px] px-2 py-0.5 rounded-full font-semibold">
-                      {activeProjectCounts.fin}/3
+                      {activeProjectCounts.fin}/{CAT_SIZE.finance}
                     </span>
                   </div>
 
@@ -1309,12 +1377,12 @@ export default function MobileBuilderPermissionsTab({
                     onClick={() =>
                       handleToggleCategory(
                         "finance",
-                        activeProjectCounts.fin !== 3,
+                        activeProjectCounts.fin !== CAT_SIZE.finance,
                       )
                     }
                     className="text-xs font-semibold text-blue-600 hover:text-blue-800 transition-colors cursor-pointer"
                   >
-                    {activeProjectCounts.fin === 3 ? "إلغاء الكل" : "تفعيل الكل"}
+                    {activeProjectCounts.fin === CAT_SIZE.finance ? "إلغاء الكل" : "تفعيل الكل"}
                   </button>
                 </div>
 
@@ -1368,22 +1436,6 @@ export default function MobileBuilderPermissionsTab({
                 </div>
               </div>
 
-              {/* =====================================================================
-                  PERMISSIONS SECTION 4: المخزون والمواد (three levels, not a switch)
-                 ===================================================================== */}
-              {inventoryIds && activeUser && activeProjectId && (
-                <InventoryAccessSection
-                  key={`${activeUser.id}:${activeProjectId}`}
-                  userId={activeUser.id}
-                  projectId={activeProjectId}
-                  ids={inventoryIds}
-                  customized={isInventoryCustomized(teamGrantMap, activeProjectId, inventoryIds)}
-                  grantedBy={currentAuthUser?.id ?? null}
-                  onToast={(message) =>
-                    showToast(message, activeProjectObj?.project.projectName || activeProjectId)
-                  }
-                />
-              )}
             </>
           ) : (
             /* Empty State: No active project */

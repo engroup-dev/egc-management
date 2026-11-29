@@ -196,11 +196,12 @@ function cleanItems(items: AgreementItemInput[]): AgreementItemInput[] {
     unit_id: i.unit_id,
     unit_price: i.unit_price,
     note: i.note?.trim() || null,
+    ...(i.task_id !== undefined ? { task_id: i.task_id } : {}),
   }));
 }
 
 /** Uploads files to a record; returns how many failed (the record stays). */
-async function uploadFiles(entityType: "agreement" | "contractor_penalty", entityId: string, files: File[]) {
+export async function uploadFiles(entityType: "agreement" | "contractor_penalty", entityId: string, files: File[]) {
   let failed = 0;
   for (const file of files) {
     try {

@@ -5,6 +5,7 @@ import {
   CreditCard,
   PieChart,
   Vault,
+  Wallet,
 } from "lucide-react";
 import type { NavItem } from "./types";
 
@@ -62,5 +63,12 @@ export const FINANCE_ITEMS: NavItem[] = [
     // ["Admin","Manager"] gate this replaces (itself the issue #15
     // reconciliation of a prior ["Manager"] vs ["Admin","Manager"] drift).
     permission: "view_pending_distribution",
+  },
+  {
+    label: "خصومات المهندسين",
+    icon: Wallet,
+    path: "/finance/employee-deductions",
+    description: "خصومات مستحقة على مرتبات المهندسين — علّمها «انخصم»",
+    permission: "manage_employee_deductions",
   },
 ];

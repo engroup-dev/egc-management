@@ -19,6 +19,8 @@ export interface BoardColumnWidths {
   duration: number;
   dueDate: number;
   department: number;
+  /** the responsible engineer of a site task (20261125230000) */
+  engineer: number;
   [key: string]: number; // for custom columns: custom_{id}
 }
 
@@ -31,6 +33,7 @@ export const DEFAULT_BOARD_COLUMN_WIDTHS: BoardColumnWidths = {
   duration: 85,
   dueDate: 110,
   department: 110,
+  engineer: 130,
 };
 
 const MIN_COLUMN_WIDTHS: Record<string, number> = {
@@ -42,6 +45,7 @@ const MIN_COLUMN_WIDTHS: Record<string, number> = {
   duration: 65,
   dueDate: 80,
   department: 80,
+  engineer: 90,
 };
 
 const STORAGE_KEY = "egc_tasks_board_column_widths_v1";
@@ -50,7 +54,7 @@ interface BoardColumnContextValue {
   widths: BoardColumnWidths;
   setColumnWidth: (colKey: string, width: number) => void;
   resetWidths: () => void;
-  getGridStyle: (customColumnCount: number, showPriority?: boolean) => CSSProperties;
+  getGridStyle: (customColumnCount: number, showPriority?: boolean, showStatus?: boolean) => CSSProperties;
   isResizing: boolean;
 }
 
@@ -103,8 +107,9 @@ export function BoardColumnProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const getGridStyle = useCallback(
-    (customColumnCount: number, showPriority = true): CSSProperties => {
-      const tracks: string[] = [`${widths.title}px`, `${widths.status}px`];
+    (customColumnCount: number, showPriority = true, showStatus = true): CSSProperties => {
+      const tracks: string[] = [`${widths.title}px`];
+      if (showStatus) tracks.push(`${widths.status}px`);
       if (showPriority) tracks.push(`${widths.priority}px`);
       tracks.push(
         `${widths.team}px`,
@@ -112,6 +117,7 @@ export function BoardColumnProvider({ children }: { children: ReactNode }) {
         `${widths.duration}px`,
         `${widths.dueDate}px`,
         `${widths.department}px`,
+        `${widths.engineer ?? 130}px`,
       );
 
       for (let i = 0; i < customColumnCount; i++) {

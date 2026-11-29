@@ -217,7 +217,7 @@ export default function AssigneeViewPage() {
                 {!collapsed && (
                   <>
                     <div
-                      style={directoryRowGridStyle({ showSource: true, showCompleted })}
+                      style={directoryRowGridStyle({ showSource: true, showCompleted, showEngineer: true })}
                       className="border-b border-gray-100 bg-white px-2 py-1.5 text-xs font-semibold text-gray-500"
                     >
                       <div>عنوان المهمة</div>
@@ -228,10 +228,12 @@ export default function AssigneeViewPage() {
                       <div>تاريخ البدء</div>
                       <div>الاستحقاق</div>
                       {showCompleted && <div>وقت الإكمال</div>}
+                      <div>المهندس</div>
                     </div>
                     {group.tasks.map((task) => (
                       <DirectoryTaskRow
                         key={task.id}
+                        showEngineer
                         task={task}
                         spaceId={data.spaceIdByBoardId.get(task.board_id)}
                         statuses={data.statuses}

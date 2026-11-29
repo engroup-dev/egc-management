@@ -69,7 +69,8 @@ export default function ZonesTimeline({ spaceId, tasks, zones, statuses, depende
       const e = dayNumber(t.due_date);
       lo = Math.min(lo, s);
       hi = Math.max(hi, e);
-      const key = t.twin_key ?? t.id;
+      // the same task in two zones shares tasks.twin_key (not in the row type)
+      const key = (t as { twin_key?: string | null }).twin_key ?? t.id;
       let row = map.get(key);
       if (!row) {
         row = { key, title: t.title, depth, isParent: hasChildren.has(t.id), first: s, bars: [] };

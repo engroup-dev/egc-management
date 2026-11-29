@@ -2,6 +2,7 @@ import { useState, useMemo, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronDown, ChevronLeft, GripVertical, Plus, Link2, Camera, Paperclip, MessageSquare, AlignLeft, Pencil, Clock } from "lucide-react";
 import StatusCell from "./StatusCell";
+import { EngineerName } from "./SitePeopleTag";
 import PriorityCell from "./PriorityCell";
 import DateCell from "./DateCell";
 import StartDateCell from "./StartDateCell";
@@ -9,6 +10,8 @@ import DurationCell from "./DurationCell";
 import AssigneeCell from "./AssigneeCell";
 import RoleAssigneeCell from "./RoleAssigneeCell";
 import { useTemplateRoles } from "../TemplateRolesContext";
+import { useTemplateMode } from "../TemplateModeContext";
+import { dateToDayOffset, dayOffsetLabel } from "./templateDates";
 import { useRowCaps } from "../BoardAccessContext";
 import EditGuard from "../EditGuard";
 import CustomFieldCell from "./CustomFieldCell";
@@ -38,12 +41,21 @@ const FIXED_COLUMNS_NO_PRIORITY = "minmax(0,1fr) 120px 96px 92px 64px 92px 100px
 // stay in sync or cells drift out from under their header. showPriority
 // comes from the space's feature toggles (D9) — turning "priorities" off
 // used to save the setting without anything reading it back.
-export function rowGridStyle(customColumnCount: number, showPriority = true): CSSProperties {
-  const fixed = showPriority ? FIXED_COLUMNS_WITH_PRIORITY : FIXED_COLUMNS_NO_PRIORITY;
+export function rowGridStyle(
+  customColumnCount: number,
+  showPriority = true,
+  showStatus = true,
+): CSSProperties {
+  const parts = ["minmax(0,1fr)"];
+  if (showStatus) parts.push("120px");
+  if (showPriority) parts.push("84px");
+  parts.push("96px", "92px", "64px", "92px", "100px", "120px");
   const customCols = Array(customColumnCount).fill("120px").join(" ");
+  if (customCols) parts.push(customCols);
+  parts.push("64px");
   return {
     display: "grid",
-    gridTemplateColumns: `${fixed}${customCols ? ` ${customCols}` : ""} 64px`,
+    gridTemplateColumns: parts.join(" "),
     alignItems: "center",
     gap: "0.5rem",
   };
@@ -165,10 +177,15 @@ export default function TaskRow({
   const collapsed = collapsedIds.has(task.id);
   const siblings = childrenByParent.get(task.parent_task_id) ?? [];
 
-  const childrenTotalDuration = useMemo(() => {
-    if (!hasChildren) return 0;
+  const isTemplate = useTemplateMode();
+
+  const { childrenTotalDuration, stageStart, stageDue } = useMemo(() => {
+    if (!hasChildren) return { childrenTotalDuration: 0, stageStart: null, stageDue: null };
     let sum = 0;
+    let minStart: number | null = null;
+    let maxEnd: number | null = null;
     const visited = new Set<string>();
+
     const walk = (items: TaskRowType[]) => {
       for (const item of items) {
         if (!item || visited.has(item.id)) continue;
@@ -179,11 +196,46 @@ export default function TaskRow({
         } else {
           sum += item.duration_days ?? 0;
         }
+
+        if (item.start_date) {
+          const s = new Date(item.start_date).getTime();
+          if (!isNaN(s)) {
+            if (minStart === null || s < minStart) minStart = s;
+            if (maxEnd === null || s > maxEnd) maxEnd = s;
+          }
+        }
+        if (item.due_date) {
+          const e = new Date(item.due_date).getTime();
+          if (!isNaN(e)) {
+            if (maxEnd === null || e > maxEnd) maxEnd = e;
+            if (minStart === null || e < minStart) minStart = e;
+          }
+        }
       }
     };
+
     walk(children);
-    return sum;
+
+    if (minStart !== null && maxEnd !== null) {
+      const diffMs = maxEnd - minStart;
+      const days = Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)) + 1);
+      const startStr = new Date(minStart).toISOString().slice(0, 10);
+      const endStr = new Date(maxEnd).toISOString().slice(0, 10);
+      return { childrenTotalDuration: days, stageStart: startStr, stageDue: endStr };
+    }
+
+    return { childrenTotalDuration: sum, stageStart: null, stageDue: null };
   }, [hasChildren, children, childrenByParent]);
+
+  const stageStartDisplay = useMemo(() => {
+    if (!stageStart) return null;
+    return isTemplate ? dayOffsetLabel(dateToDayOffset(stageStart)) : stageStart;
+  }, [stageStart, isTemplate]);
+
+  const stageDueDisplay = useMemo(() => {
+    if (!stageDue) return null;
+    return isTemplate ? dayOffsetLabel(dateToDayOffset(stageDue)) : stageDue;
+  }, [stageDue, isTemplate]);
   // Only provided on template boards: roles sit next to the people.
   const templateRoles = useTemplateRoles();
   // What I may do on THIS task: the space's rights, plus an assignee's own.
@@ -224,10 +276,13 @@ export default function TaskRow({
   const statusCategory = statuses.find((s) => s.id === task.status_id)?.category;
   const flags = dependencyFlags.get(task.id);
   const openTask = () => navigate(`/tasks/board/${boardId}/task/${task.id}`);
+  const showStatusCol = !isTemplate;
+  const showPriorityCol = showPriority && !isTemplate;
+
   const boardColumns = useBoardColumns();
   const currentGridStyle = boardColumns
-    ? boardColumns.getGridStyle(customColumns.length, showPriority)
-    : rowGridStyle(customColumns.length, showPriority);
+    ? boardColumns.getGridStyle(customColumns.length, showPriorityCol, showStatusCol)
+    : rowGridStyle(customColumns.length, showPriorityCol, showStatusCol);
 
   return (
     <>
@@ -442,37 +497,39 @@ export default function TaskRow({
         </div>
 
         {/* Status Column */}
-        {isCategoryHeader ? (
-          <div className="flex items-center">
-            {progress && progress.total > 0 ? (
-              <span
-                className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-bold border ${
-                  progress.done === progress.total
-                    ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+        {showStatusCol && (
+          isCategoryHeader ? (
+            <div className="flex items-center">
+              {progress && progress.total > 0 ? (
+                <span
+                  className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-bold border ${
+                    progress.done === progress.total
+                      ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                      : progress.done > 0
+                        ? "bg-blue-50 text-blue-800 border-blue-200"
+                        : "bg-slate-100 text-slate-600 border-slate-200"
+                  }`}
+                >
+                  {progress.done === progress.total
+                    ? "مكتمل"
                     : progress.done > 0
-                      ? "bg-blue-50 text-blue-800 border-blue-200"
-                      : "bg-slate-100 text-slate-600 border-slate-200"
-                }`}
-              >
-                {progress.done === progress.total
-                  ? "مكتمل"
-                  : progress.done > 0
-                    ? `${progress.done}/${progress.total} منجز`
-                    : "لم يبدأ"}
-              </span>
-            ) : null}
-          </div>
-        ) : (
-          <StatusCell
-            statuses={statuses}
-            currentStatusId={task.status_id}
-            onChange={(statusId) => onChangeStatus(task.id, statusId)}
-            readOnly={!rowCaps.status}
-          />
+                      ? `${progress.done}/${progress.total} منجز`
+                      : "لم يبدأ"}
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <StatusCell
+              statuses={statuses}
+              currentStatusId={task.status_id}
+              onChange={(statusId) => onChangeStatus(task.id, statusId)}
+              readOnly={!rowCaps.status}
+            />
+          )
         )}
 
         {/* Priority Column */}
-        {showPriority && (
+        {showPriorityCol && (
           isCategoryHeader ? (
             <div />
           ) : (
@@ -522,10 +579,16 @@ export default function TaskRow({
           />
         )}
 
-        {/* Duration Column: shows sum of child tasks for category header! */}
+        {/* Duration Column: shows real calendar span for category header! */}
         {isCategoryHeader ? (
           childrenTotalDuration > 0 ? (
-            <Tooltip label={`إجمالي أيام العمل لجميع مهام «${task.title}»: ${childrenTotalDuration} يوم`}>
+            <Tooltip
+              label={
+                stageStartDisplay && stageDueDisplay
+                  ? `المدة الفعلية لمرحلة «${task.title}»: ${childrenTotalDuration} يوم (من ${stageStartDisplay} إلى ${stageDueDisplay})`
+                  : `المدة الفعلية لمرحلة «${task.title}»: ${childrenTotalDuration} يوم`
+              }
+            >
               <span className="inline-flex items-center justify-center rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-xs font-black text-blue-800 shadow-2xs cursor-default">
                 {childrenTotalDuration} يوم
               </span>
@@ -561,6 +624,10 @@ export default function TaskRow({
         {/* Department Column */}
         <div className="truncate text-xs font-bold text-slate-500">
           {isCategoryHeader ? "" : (department ?? "")}
+        </div>
+        {/* The responsible engineer (a site task) */}
+        <div className="min-w-0">
+          {isCategoryHeader ? null : <EngineerName taskId={task.id} boardId={task.board_id} />}
         </div>
         {customColumns.map((col) => (
           <EditGuard key={col.boardColumnId} disabled={!rowCaps.edit}>

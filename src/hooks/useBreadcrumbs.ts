@@ -81,6 +81,7 @@ export const SEGMENT_NAMES: Record<string, string> = {
   milestones: "مرحلة",
   monthly: "الرواتب الشهرية",
   "my-work": "أعمالي",
+  "site-workers": "عمال المواقع",
   new: "جديد",
   operations: "العمليات",
   orders: "الطلبات",

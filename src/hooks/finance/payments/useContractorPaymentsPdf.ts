@@ -1,6 +1,9 @@
 import { useState } from "react";
+import { PDFDocument } from "pdf-lib";
 import { agreementsDb } from "../../../lib/agreementsDb";
+import { supabase } from "../../../lib/supabaseClient";
 import { fetchManagementApi } from "../../../lib/managementApiClient";
+import { attachmentUrl } from "../../agreements/useAgreements";
 import type { AgreementDetail } from "../../../types/agreements.types";
 import { ContractPayment } from "../../../types/contracts.type";
 import { itemsAtVersion } from "../../../utils/agreements/versions";
@@ -143,10 +146,149 @@ export function contractPaymentToPdfItem(
   };
 }
 
-/** Loads each payment's agreement once, then builds the PDF rows. */
-export async function buildContractorPaymentPdfItems(
+async function convertImageToJpeg(blob: Blob): Promise<ArrayBuffer | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(null);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        canvas.toBlob(
+          async (b) => {
+            if (!b) return resolve(null);
+            resolve(await b.arrayBuffer());
+          },
+          "image/jpeg",
+          0.92,
+        );
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+export async function appendAttachmentsToPdf(
+  basePdfBytes: ArrayBuffer,
+  attachments: { file_path: string; file_name?: string | null; mime_type?: string | null }[],
+): Promise<Uint8Array> {
+  if (!attachments || attachments.length === 0) {
+    return new Uint8Array(basePdfBytes);
+  }
+
+  const pdfDoc = await PDFDocument.load(basePdfBytes);
+
+  for (const att of attachments) {
+    try {
+      const url = attachmentUrl(att.file_path);
+      const res = await fetch(url);
+      if (!res.ok) continue;
+
+      const fileBuffer = await res.arrayBuffer();
+      const bytes = new Uint8Array(fileBuffer);
+
+      // PNG magic number: 89 50 4E 47
+      const isPng =
+        bytes[0] === 0x89 &&
+        bytes[1] === 0x50 &&
+        bytes[2] === 0x4e &&
+        bytes[3] === 0x47;
+      // JPEG magic number: FF D8 FF
+      const isJpg =
+        bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+      // PDF magic number: %PDF (25 50 44 46)
+      const isPdf =
+        bytes[0] === 0x25 &&
+        bytes[1] === 0x50 &&
+        bytes[2] === 0x44 &&
+        bytes[3] === 0x46;
+
+      if (isPdf) {
+        const attachedPdf = await PDFDocument.load(fileBuffer);
+        const copiedPages = await pdfDoc.copyPages(
+          attachedPdf,
+          attachedPdf.getPageIndices(),
+        );
+        copiedPages.forEach((p) => pdfDoc.addPage(p));
+      } else {
+        let img;
+        if (isPng) {
+          try {
+            img = await pdfDoc.embedPng(fileBuffer);
+          } catch (e) {
+            console.warn("embedPng failed, fallback to canvas convert:", e);
+          }
+        } else if (isJpg) {
+          try {
+            img = await pdfDoc.embedJpg(fileBuffer);
+          } catch (e) {
+            console.warn("embedJpg failed, fallback to canvas convert:", e);
+          }
+        }
+
+        if (!img) {
+          const blob = new Blob([fileBuffer], { type: att.mime_type || "image/jpeg" });
+          const convertedBuffer = await convertImageToJpeg(blob);
+          if (convertedBuffer) {
+            try {
+              img = await pdfDoc.embedJpg(convertedBuffer);
+            } catch (embedErr) {
+              console.warn("Failed to embed converted JPEG:", embedErr);
+            }
+          }
+        }
+
+        if (img) {
+          const pageWidth = 595.28;
+          const pageHeight = 841.89;
+          const margin = 36;
+          const maxWidth = pageWidth - margin * 2;
+          const maxHeight = pageHeight - margin * 2;
+
+          const scale = Math.min(maxWidth / img.width, maxHeight / img.height, 1);
+          const drawWidth = img.width * scale;
+          const drawHeight = img.height * scale;
+          const x = (pageWidth - drawWidth) / 2;
+          const y = (pageHeight - drawHeight) / 2;
+
+          const page = pdfDoc.addPage([pageWidth, pageHeight]);
+          page.drawImage(img, {
+            x,
+            y,
+            width: drawWidth,
+            height: drawHeight,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn("Could not embed attachment in PDF:", att.file_name, err);
+    }
+  }
+
+  return pdfDoc.save();
+}
+
+/** Loads each payment's agreement once, builds PDF rows and gathers attachments. */
+export async function buildContractorPaymentPdfData(
   payments: ContractPayment[],
-): Promise<ContractorPaymentPdfItem[]> {
+): Promise<{
+  items: ContractorPaymentPdfItem[];
+  attachments: { file_path: string; file_name?: string | null; mime_type?: string | null }[];
+}> {
   const ids = [...new Set(payments.map((p) => p.agreement?.id).filter(Boolean))] as string[];
   const details = new Map(
     await Promise.all(
@@ -159,7 +301,95 @@ export async function buildContractorPaymentPdfItems(
       }),
     ),
   );
-  return payments.map((p) => contractPaymentToPdfItem(p, p.agreement ? details.get(p.agreement.id) : null));
+
+  // What the engineer chose to send with each payment ("موافق — صرف" on
+  // the phone): its own files (entity "payment") and his note.
+  const paymentIds = payments.map((p) => p.id).filter(Boolean);
+  const ownFiles = await loadPaymentFiles(paymentIds);
+  const notes = await loadPaymentNotes(paymentIds);
+
+  const items = payments.map((p) => {
+    const item = contractPaymentToPdfItem(p, p.agreement ? details.get(p.agreement.id) : null);
+    const note = notes.get(p.id);
+    // the voucher template prints the reason — the note goes under it
+    if (note) item.payments_reason = [item.payments_reason, `ملاحظة المهندس: ${note}`].filter(Boolean).join(" — ");
+    return item;
+  });
+
+  const seenPaths = new Set<string>();
+  const attachments: { file_path: string; file_name?: string | null; mime_type?: string | null }[] = [];
+  const push = (att: { file_path: string; file_name?: string | null; mime_type?: string | null }) => {
+    if (att.file_path && !seenPaths.has(att.file_path)) {
+      seenPaths.add(att.file_path);
+      attachments.push(att);
+    }
+  };
+
+  // 1. Each payment's own files — exactly what the engineer chose.
+  for (const p of payments) (ownFiles.get(p.id) ?? []).forEach(push);
+
+  // 2. A payment without its own files (older payments, or paid from the
+  //    agreement screen): its agreement's attachments, as before.
+  const fallbackAgreements = new Set(
+    payments.flatMap((p) => (p.agreement && !ownFiles.get(p.id)?.length ? [p.agreement.id] : [])),
+  );
+  for (const id of fallbackAgreements) details.get(id)?.attachments?.forEach(push);
+
+  return { items, attachments };
+}
+
+type FileRow = { file_path: string; file_name: string | null; mime_type: string | null; entity_id: string };
+
+/** Each payment's own attachments (entity "payment"), by payment id. */
+async function loadPaymentFiles(paymentIds: string[]) {
+  const byPayment = new Map<string, FileRow[]>();
+  if (paymentIds.length === 0) return byPayment;
+  try {
+    const { data } = await supabase
+      .from("attachments")
+      .select("file_path, file_name, mime_type, entity_id")
+      .eq("entity_type", "payment")
+      .in("entity_id", paymentIds)
+      .order("created_at", { ascending: true });
+    for (const f of (data ?? []) as FileRow[]) {
+      byPayment.set(f.entity_id, [...(byPayment.get(f.entity_id) ?? []), f]);
+    }
+  } catch (e) {
+    console.warn("Could not load payment attachments:", e);
+  }
+  return byPayment;
+}
+
+/** The engineer's note on each payment (contracts.payments.engineer_note). */
+async function loadPaymentNotes(paymentIds: string[]) {
+  const notes = new Map<string, string>();
+  if (paymentIds.length === 0) return notes;
+  try {
+    const { data } = await (
+      agreementsDb.schema("contracts") as unknown as {
+        from: (t: string) => {
+          select: (c: string) => { in: (col: string, v: string[]) => PromiseLike<{ data: unknown }> };
+        };
+      }
+    )
+      .from("payments")
+      .select("id, engineer_note")
+      .in("id", paymentIds);
+    for (const r of (data ?? []) as { id: string; engineer_note: string | null }[]) {
+      if (r.engineer_note) notes.set(r.id, r.engineer_note);
+    }
+  } catch (e) {
+    console.warn("Could not load payment notes:", e);
+  }
+  return notes;
+}
+
+/** Backwards-compatible function for external callers. */
+export async function buildContractorPaymentPdfItems(
+  payments: ContractPayment[],
+): Promise<ContractorPaymentPdfItem[]> {
+  const { items } = await buildContractorPaymentPdfData(payments);
+  return items;
 }
 
 export function useContractorPaymentsPdf() {
@@ -170,7 +400,8 @@ export function useContractorPaymentsPdf() {
     setLoading(true);
     setError(null);
     try {
-      const payload = { payments: await buildContractorPaymentPdfItems(payments) };
+      const { items, attachments } = await buildContractorPaymentPdfData(payments);
+      const payload = { payments: items };
 
       const res = await fetchManagementApi(
         "/api/v1/egc/management/contractor-payment/pdf",
@@ -185,7 +416,15 @@ export function useContractorPaymentsPdf() {
         throw new Error(`${res.status} ${res.statusText}`);
       }
 
-      const blob = await res.blob();
+      let blob: Blob;
+      if (attachments && attachments.length > 0) {
+        const baseBuffer = await res.arrayBuffer();
+        const mergedBytes = await appendAttachmentsToPdf(baseBuffer, attachments);
+        blob = new Blob([mergedBytes as BlobPart], { type: "application/pdf" });
+      } else {
+        blob = await res.blob();
+      }
+
       const url = URL.createObjectURL(blob);
 
       window.open(url, "_blank");

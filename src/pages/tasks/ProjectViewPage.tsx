@@ -195,7 +195,7 @@ export default function ProjectViewPage() {
                 {!collapsed && (
                   <>
                     <div
-                      style={directoryRowGridStyle()}
+                      style={directoryRowGridStyle({ showEngineer: true })}
                       className="border-b border-gray-100 bg-white px-2 py-1.5 text-xs font-semibold text-gray-500"
                     >
                       <div>عنوان المهمة</div>
@@ -204,6 +204,7 @@ export default function ProjectViewPage() {
                       <div>الفريق</div>
                       <div>تاريخ البدء</div>
                       <div>الاستحقاق</div>
+                      <div>المهندس</div>
                     </div>
                     {group.zoneGroups.map((zoneGroup) => (
                       <div key={zoneGroup.key}>
@@ -213,6 +214,7 @@ export default function ProjectViewPage() {
                         {zoneGroup.tasks.map((task) => (
                           <DirectoryTaskRow
                             key={task.id}
+                            showEngineer
                             task={task}
                         spaceId={data.spaceIdByBoardId.get(task.board_id)}
                             statuses={data.statuses}

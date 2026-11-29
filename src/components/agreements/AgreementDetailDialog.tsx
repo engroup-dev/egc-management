@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { AlertTriangle, FileText, Pencil, Printer, Wallet } from "lucide-react";
 import Dialog from "../ui/Dialog";
 import Button from "../ui/Button";
@@ -20,6 +20,7 @@ import AgreementFormDialog from "./AgreementFormDialog";
 import AgreementPaymentDialog from "./AgreementPaymentDialog";
 import PenaltyFormDialog from "./PenaltyFormDialog";
 import AgreementAttachments from "./AgreementAttachments";
+import PaymentEngineerFiles from "./PaymentEngineerFiles";
 import HistoryTimeline from "../logs/HistoryTimeline";
 import { useCanViewLogs } from "../../hooks/logs/useActivityLog";
 
@@ -339,6 +340,8 @@ function VersionsView({ detail }: { detail: AgreementDetail }) {
 }
 
 function PaymentsView({ detail }: { detail: AgreementDetail }) {
+  // one payment open at a time: what the engineer sent with it
+  const [openId, setOpenId] = useState<string | null>(null);
   if (detail.payments.length === 0) {
     return <p className="text-center text-sm text-gray-500 py-6">لا توجد دفعات بعد</p>;
   }
@@ -352,13 +355,15 @@ function PaymentsView({ detail }: { detail: AgreementDetail }) {
           <th className="py-2 text-right">الصافي</th>
           <th className="py-2 text-right">الحالة</th>
           <th className="py-2 text-right">بواسطة</th>
+          <th className="py-2 text-right"></th>
         </tr>
       </thead>
       <tbody>
         {detail.payments.map((p) => {
           const status = PAYMENT_STATUS[p.status] ?? { label: p.status, variant: "default" as const };
           return (
-            <tr key={p.id} className="border-t border-gray-100">
+            <Fragment key={p.id}>
+            <tr className="border-t border-gray-100">
               <td className="py-2 font-mono">{p.payments_number}</td>
               <td className="py-2">{formatCurrency(p.amount)}</td>
               <td className="py-2" title={p.penalty_reason ?? undefined}>
@@ -371,7 +376,24 @@ function PaymentsView({ detail }: { detail: AgreementDetail }) {
               <td className="py-2 text-gray-600">
                 {p.created_by_name ?? "—"} · {formatDate(p.created_at)}
               </td>
+              <td className="py-2">
+                <button
+                  type="button"
+                  className="rounded-md border border-emerald-200 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+                  onClick={() => setOpenId(openId === p.id ? null : p.id)}
+                >
+                  {openId === p.id ? "خبّي" : "من المهندس"}
+                </button>
+              </td>
             </tr>
+            {openId === p.id && (
+              <tr>
+                <td colSpan={7} className="pb-3">
+                  <PaymentEngineerFiles paymentId={p.id} showEmpty />
+                </td>
+              </tr>
+            )}
+            </Fragment>
           );
         })}
       </tbody>

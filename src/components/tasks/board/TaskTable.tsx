@@ -7,6 +7,8 @@ import { useBoardAccess } from "../BoardAccessContext";
 import { taskRowCaps } from "../../../hooks/tasks/useTaskAccess";
 import { withDescendants } from "../../../hooks/tasks/bulkSelection";
 import ColumnEditorModal from "./ColumnEditorModal";
+import { useTemplateMode } from "../TemplateModeContext";
+import { dateToDayOffset, dayOffsetLabel } from "./templateDates";
 import { useClickOutside } from "../../../hooks/tasks/useClickOutside";
 import { sortTasks, taskSortOption, TASK_SORT_OPTIONS, type SortDirection, type TaskSortKey } from "./directoryFilters";
 import type {
@@ -195,15 +197,59 @@ function TaskTableInner({
     );
   }, [tasks, statusById, showCompleted]);
 
-  const totalDurationDays = useMemo(() => {
+  // Calculate real calendar span (taking into account parallel/overlapping tasks)
+  const { totalDurationDays, earliestStart, latestDue } = useMemo(() => {
+    let minStart: number | null = null;
+    let maxEnd: number | null = null;
+
+    for (const t of visibleTasks) {
+      if (t.start_date) {
+        const start = new Date(t.start_date).getTime();
+        if (!isNaN(start)) {
+          if (minStart === null || start < minStart) minStart = start;
+        }
+      }
+      const due = t.due_date || t.start_date;
+      if (due) {
+        const end = new Date(due).getTime();
+        if (!isNaN(end)) {
+          if (maxEnd === null || end > maxEnd) maxEnd = end;
+        }
+      }
+    }
+
+    if (minStart !== null && maxEnd !== null) {
+      const diffMs = maxEnd - minStart;
+      const days = Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)) + 1);
+      const startStr = new Date(minStart).toISOString().slice(0, 10);
+      const endStr = new Date(maxEnd).toISOString().slice(0, 10);
+      return { totalDurationDays: days, earliestStart: startStr, latestDue: endStr };
+    }
+
+    // Fallback if no dates exist: sum of duration_days for non-summary tasks
     const tasksToCount = visibleTasks.filter((t) => !t.is_summary);
-    return tasksToCount.reduce((sum, t) => sum + (t.duration_days ?? 0), 0);
+    const sum = tasksToCount.reduce((s, t) => s + (t.duration_days ?? 0), 0);
+    return { totalDurationDays: sum, earliestStart: null, latestDue: null };
   }, [visibleTasks]);
+
+  const isTemplate = useTemplateMode();
+  const showStatusCol = !isTemplate;
+  const showPriorityCol = featureSettings.priorities && !isTemplate;
+
+  const startDisplay = useMemo(() => {
+    if (!earliestStart) return null;
+    return isTemplate ? dayOffsetLabel(dateToDayOffset(earliestStart)) : earliestStart;
+  }, [earliestStart, isTemplate]);
+
+  const endDisplay = useMemo(() => {
+    if (!latestDue) return null;
+    return isTemplate ? dayOffsetLabel(dateToDayOffset(latestDue)) : latestDue;
+  }, [latestDue, isTemplate]);
 
   const boardColumns = useBoardColumns();
   const currentGridStyle = boardColumns
-    ? boardColumns.getGridStyle(customColumns.length, featureSettings.priorities)
-    : rowGridStyle(customColumns.length, featureSettings.priorities);
+    ? boardColumns.getGridStyle(customColumns.length, showPriorityCol, showStatusCol)
+    : rowGridStyle(customColumns.length, showPriorityCol, showStatusCol);
 
   // Drop selected ids whose task is gone (deleted here or elsewhere,
   // archived) or no longer on screen (completed and hidden) so counts and
@@ -448,11 +494,19 @@ function TaskTableInner({
               ))}
           </select>
 
-          {/* Total Duration Badge */}
-          <div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-1.5 text-xs font-bold text-blue-800 shadow-2xs">
+          {/* Total Duration Badge (Real Calendar Span) & End Date */}
+          <div
+            className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-1.5 text-xs font-bold text-blue-800 shadow-2xs"
+            title={startDisplay && endDisplay ? `المدة الفعلية: من ${startDisplay} إلى ${endDisplay}` : undefined}
+          >
             <Clock className="h-4 w-4 text-blue-600 shrink-0" />
-            <span>المدة الإجمالية للمهام:</span>
+            <span>المدة الفعلية:</span>
             <span className="text-sm font-black text-blue-900">{totalDurationDays} يوم</span>
+            {endDisplay && (
+              <span className="text-[11px] font-semibold text-blue-700 border-r border-blue-200 pr-2 mr-1">
+                تاريخ الانتهاء: <span className="font-bold text-blue-950">{endDisplay}</span>
+              </span>
+            )}
           </div>
 
           <button
@@ -563,8 +617,10 @@ function TaskTableInner({
             </div>
           </ResizableBoardHeaderCell>
 
-          <ResizableBoardHeaderCell columnKey="status">الحالة</ResizableBoardHeaderCell>
-          {featureSettings.priorities && (
+          {showStatusCol && (
+            <ResizableBoardHeaderCell columnKey="status">الحالة</ResizableBoardHeaderCell>
+          )}
+          {showPriorityCol && (
             <ResizableBoardHeaderCell columnKey="priority">الأولوية</ResizableBoardHeaderCell>
           )}
           <ResizableBoardHeaderCell columnKey="team">الفريق</ResizableBoardHeaderCell>
@@ -576,6 +632,7 @@ function TaskTableInner({
           </ResizableBoardHeaderCell>
           <ResizableBoardHeaderCell columnKey="dueDate">الاستحقاق</ResizableBoardHeaderCell>
           <ResizableBoardHeaderCell columnKey="department">القسم</ResizableBoardHeaderCell>
+          <ResizableBoardHeaderCell columnKey="engineer">المهندس</ResizableBoardHeaderCell>
 
           {customColumns.map((col, idx) => (
             <ResizableBoardHeaderCell key={col.boardColumnId} columnKey={`custom_${idx}`}>
@@ -706,19 +763,15 @@ function TaskTableInner({
                   onKeyDown={async (e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      if (!inlineTitle.trim() || submittingInline) return;
-                      setSubmittingInline(true);
-                      try {
-                        if (onCreateTaskInline) {
-                          await onCreateTaskInline(inlineTitle.trim());
-                        } else {
-                          onCreateTask(inlineTitle.trim(), null);
-                        }
-                        setInlineTitle("");
-                        setTimeout(() => inlineInputRef.current?.focus(), 50);
-                      } finally {
-                        setSubmittingInline(false);
+                      const titleToCreate = inlineTitle.trim();
+                      if (!titleToCreate) return;
+                      setInlineTitle("");
+                      if (onCreateTaskInline) {
+                        onCreateTaskInline(titleToCreate);
+                      } else {
+                        onCreateTask(titleToCreate, null);
                       }
+                      setTimeout(() => inlineInputRef.current?.focus(), 20);
                     } else if (e.key === "Escape") {
                       setIsInlineAdding(false);
                       setInlineTitle("");
@@ -754,8 +807,8 @@ function TaskTableInner({
                 </button>
               </div>
 
-              <div className="text-xs text-slate-400 pr-1">لم يبدأ</div>
-              {featureSettings.priorities && <div className="text-xs text-slate-300">-</div>}
+              {showStatusCol && <div className="text-xs text-slate-400 pr-1">لم يبدأ</div>}
+              {showPriorityCol && <div className="text-xs text-slate-300">-</div>}
               <div className="text-xs text-slate-300">-</div>
               <div className="text-xs text-slate-300">-</div>
               <div className="text-xs text-slate-300">-</div>
@@ -790,14 +843,27 @@ function TaskTableInner({
             <span>الإجمالي:</span>
             <span className="text-slate-500 font-medium">({visibleTasks.length} مهام)</span>
           </div>
+          {showStatusCol && <div />}
+          {showPriorityCol && <div />}
           <div />
-          {featureSettings.priorities && <div />}
-          <div />
-          <div />
+          {/* Start Date */}
+          <div
+            className="flex items-center justify-center font-semibold text-slate-600 text-xs truncate"
+            title={startDisplay ? `تاريخ البدء: ${startDisplay}` : undefined}
+          >
+            {startDisplay ? `البدء: ${startDisplay}` : "—"}
+          </div>
+          {/* Duration */}
           <div className="flex items-center justify-center font-black text-blue-700 bg-blue-100/90 border border-blue-200 rounded-md py-1 px-1.5 text-xs shadow-2xs">
             {totalDurationDays} يوم
           </div>
-          <div />
+          {/* Due date / End Date */}
+          <div
+            className="flex items-center justify-center font-black text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md py-1 px-1.5 text-xs shadow-2xs truncate"
+            title={endDisplay ? `تاريخ الانتهاء: ${endDisplay}` : undefined}
+          >
+            {endDisplay ? `الانتهاء: ${endDisplay}` : "—"}
+          </div>
           <div />
           {customColumns.map((col) => (
             <div key={col.boardColumnId} />
