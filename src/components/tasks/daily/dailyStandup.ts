@@ -1,6 +1,6 @@
 import type { TaskDirectoryData } from "../../../hooks/tasks/useTaskDirectory";
 import type { TaskRow } from "../../../hooks/tasks/useTaskBoard";
-import { workingDaysBetween } from "../board/workingDays";
+import { dayNumber, workingDaysBetween } from "../board/workingDays";
 
 export type DailyTaskUrgency = "overdue_start" | "should_start_today" | "ready_to_start" | "in_progress" | "due_today";
 
@@ -153,7 +153,7 @@ export function filterDailyTasks(data: TaskDirectoryData): DailyTaskItem[] {
     if (cat === "not_started") {
       // 2a. Overdue start: start_date was before today
       if (task.start_date && task.start_date < today) {
-        const days = workingDaysBetween(task.start_date, today);
+        const days = workingDaysBetween(dayNumber(task.start_date.slice(0, 10)), dayNumber(today));
         result.push({
           task,
           urgency: "overdue_start",

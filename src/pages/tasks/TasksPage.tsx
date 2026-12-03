@@ -21,6 +21,7 @@ import {
   ChevronLeft,
   Filter,
   Check,
+  Flame,
 } from "lucide-react";
 import {
   useTasksSidebar,
@@ -29,13 +30,14 @@ import {
   type SpaceType,
 } from "../../hooks/tasks/useTasksSidebar";
 import { useTaskDirectory } from "../../hooks/tasks/useTaskDirectory";
+import DirectoryTaskRow, { directoryRowGridStyle } from "../../components/tasks/board/DirectoryTaskRow";
 import { matchSpaceNode, searchSidebarEntities } from "../../hooks/tasks/tasksSidebarSearch";
 import { useMyTaskAccess, useSpaceCaps } from "../../hooks/tasks/useTaskAccess";
 import NewBoardModal from "../../components/sidebar/NewBoardModal";
 import { SpaceCardsPageSkeleton } from "../../components/tasks/TasksSkeletons";
 
 type SpacesLayout = "cards" | "list";
-type FilterMode = "all" | "overdue" | "active" | "completed";
+type FilterMode = "all" | "urgent" | "overdue" | "active" | "completed";
 
 const LAYOUT_STORAGE_KEY = "tasks.spacesLayout";
 
@@ -478,10 +480,10 @@ function SpaceTableView({ nodes }: { nodes: SpaceNode[] }) {
 }
 
 export default function TasksPage() {
+  const navigate = useNavigate();
   const { data, loading } = useTasksSidebar();
   const { access } = useMyTaskAccess();
-  // Pre-warm directory views in the background
-  useTaskDirectory();
+  const { data: dirData, loading: dirLoading, ...dirMutations } = useTaskDirectory();
 
   const [search, setSearch] = useState("");
   const searching = search.trim().length > 0;
@@ -510,6 +512,65 @@ export default function TasksPage() {
   }, []);
 
   const onlyOwnTasks = !!access && !access.view_all && Object.keys(access.spaces).length === 0;
+
+  // Set of space IDs that belong to project spaces (مساحات المشاريع فقط)
+  const projectSpaceIds = useMemo(() => {
+    if (!data?.spacesByType?.project) return new Set<string>();
+    return new Set(data.spacesByType.project.map((n) => n.space.id));
+  }, [data]);
+
+  // Open urgent tasks across all project spaces
+  const urgentTasks = useMemo(() => {
+    if (!dirData?.tasks) return [];
+    const closedStatusIds = new Set(
+      dirData.statuses
+        .filter((s) => s.category === "done" || s.category === "closed")
+        .map((s) => s.id)
+    );
+    return dirData.tasks.filter((t) => {
+      if (t.is_archived) return false;
+      if (t.priority !== "urgent") return false;
+      if (closedStatusIds.has(t.status_id)) return false;
+      // يقتصر فقط على مهام المشاريع (مساحات المشاريع أو المهام المرتبطة بمشروع)
+      const spaceId = dirData.spaceIdByBoardId.get(t.board_id);
+      const isProjectTask = !!t.project_id || (!!spaceId && projectSpaceIds.has(spaceId));
+      return isProjectTask;
+    });
+  }, [dirData, projectSpaceIds]);
+
+  // Urgent tasks grouped by project
+  const urgentGroups = useMemo(() => {
+    if (!dirData || urgentTasks.length === 0) return [];
+    const map = new Map<
+      string,
+      {
+        projectId: string;
+        projectName: string;
+        spaceId?: string;
+        tasks: typeof urgentTasks;
+      }
+    >();
+
+    for (const task of urgentTasks) {
+      const spaceId = dirData.spaceIdByBoardId.get(task.board_id);
+      const projectId = task.project_id || spaceId || "__no_project__";
+      const projectName =
+        (task.project_id && dirData.projectNamesById.get(task.project_id)) ||
+        (task.board_id && dirData.spaceNameByBoardId.get(task.board_id)) ||
+        "مشروع غير محدد";
+
+      const existing = map.get(projectId) || {
+        projectId,
+        projectName,
+        spaceId,
+        tasks: [],
+      };
+      existing.tasks.push(task);
+      map.set(projectId, existing);
+    }
+
+    return Array.from(map.values());
+  }, [urgentTasks, dirData]);
 
   // Real-time Autocomplete suggestions
   const autocompleteResults = useMemo(() => {
@@ -561,7 +622,7 @@ export default function TasksPage() {
 
   // Aggregate stats across all visible spaces for quick filter counts
   const filterCounts = useMemo(() => {
-    if (!data) return { all: 0, overdue: 0, active: 0, completed: 0 };
+    if (!data) return { all: 0, urgent: 0, overdue: 0, active: 0, completed: 0 };
     const allVisible = Object.values(data.spacesByType)
       .flat()
       .filter((n) => !!access?.spaces[n.space.id]);
@@ -578,11 +639,12 @@ export default function TasksPage() {
 
     return {
       all: allVisible.length,
+      urgent: urgentTasks.length,
       overdue,
       active,
       completed,
     };
-  }, [data, access]);
+  }, [data, access, urgentTasks.length]);
 
   if (onlyOwnTasks) return <Navigate to="/tasks/my-work" replace />;
   if (loading) {
@@ -753,6 +815,19 @@ export default function TasksPage() {
             كل المشاريع ({filterCounts.all})
           </button>
           <button
+            onClick={() => setFilterMode("urgent")}
+            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+              filterMode === "urgent"
+                ? "bg-red-600 text-white shadow-xs"
+                : filterCounts.urgent > 0
+                ? "bg-red-50 text-red-700 hover:bg-red-100 border border-red-200/80"
+                : "bg-gray-100 text-gray-400"
+            }`}
+          >
+            <Flame className="h-3.5 w-3.5 fill-current" />
+            <span>عاجل ({filterCounts.urgent})</span>
+          </button>
+          <button
             onClick={() => setFilterMode("overdue")}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
               filterMode === "overdue"
@@ -789,6 +864,115 @@ export default function TasksPage() {
         </div>
       )}
 
+      {/* Urgent Tasks Across All Projects View */}
+      {!searching && filterMode === "urgent" && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-red-50/90 border border-red-200 rounded-xl p-4">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white shadow-xs">
+                <Flame className="h-5 w-5 fill-current" />
+              </span>
+              <div>
+                <h2 className="text-sm font-bold text-red-950">
+                  المهام العاجلة عبر جميع المشاريع
+                </h2>
+                <p className="text-xs text-red-700 mt-0.5">
+                  عرض كل المهام ذات الأولوية العاجلة عبر جميع مشاريع الشركة ({urgentTasks.length} مهمة)
+                </p>
+              </div>
+            </div>
+            {urgentTasks.length > 0 && (
+              <span className="self-start sm:self-auto rounded-lg bg-red-600 px-3 py-1 text-xs font-bold text-white shadow-xs">
+                {urgentTasks.length} مهمة تتطلب متابعة فورية
+              </span>
+            )}
+          </div>
+
+          {dirLoading ? (
+            <div className="rounded-xl border border-gray-200 bg-white p-12 text-center text-sm text-gray-400">
+              جاري تحميل المهام العاجلة...
+            </div>
+          ) : urgentTasks.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-gray-200 p-12 text-center text-sm text-gray-400 bg-white">
+              لا توجد أي مهام ذات أولوية عاجلة حالياً عبر جميع المشاريع ✨
+            </div>
+          ) : (
+            urgentGroups.map((group) => (
+              <div
+                key={group.projectId}
+                className="overflow-hidden rounded-xl border border-gray-200/90 bg-white shadow-xs transition-shadow hover:shadow-md"
+              >
+                {/* Project Header Bar */}
+                <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50/90 px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <FolderKanban className="h-4 w-4 text-red-600" />
+                    <span className="font-bold text-sm text-gray-900">
+                      {group.projectName}
+                    </span>
+                    <span className="rounded-full bg-red-100 text-red-700 px-2 py-0.5 text-xs font-semibold">
+                      {group.tasks.length} {group.tasks.length === 1 ? "مهمة عاجلة" : "مهام عاجلة"}
+                    </span>
+                  </div>
+                  {group.spaceId && (
+                    <Link
+                      to={`/tasks/space/${group.spaceId}`}
+                      className="text-xs font-semibold text-primary hover:text-primary-dark flex items-center gap-1 transition-colors"
+                    >
+                      فتح المشروع
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </Link>
+                  )}
+                </div>
+
+                {/* Table Header */}
+                <div
+                  style={directoryRowGridStyle({ showSource: true, showEngineer: true })}
+                  className="border-b border-gray-100 bg-gray-50/40 px-3 py-2 text-xs font-semibold text-gray-500 overflow-x-auto"
+                >
+                  <div>عنوان المهمة</div>
+                  <div>اللوحة / المنطقة</div>
+                  <div>الحالة</div>
+                  <div>الأولوية</div>
+                  <div>الفريق</div>
+                  <div>تاريخ البدء</div>
+                  <div>الاستحقاق</div>
+                  <div>المهندس</div>
+                </div>
+
+                {/* Task Rows */}
+                <div className="divide-y divide-gray-100 bg-white">
+                  {group.tasks.map((task) => (
+                    <DirectoryTaskRow
+                      key={task.id}
+                      showEngineer
+                      task={task}
+                      spaceId={dirData?.spaceIdByBoardId.get(task.board_id)}
+                      statuses={dirData?.statuses ?? []}
+                      employeesById={dirData?.employeesById ?? new Map()}
+                      allEmployees={dirData?.allEmployees ?? []}
+                      assigneesByTask={dirData?.assigneesByTask ?? new Map()}
+                      taskTypes={dirData?.taskTypes ?? new Map()}
+                      tagsByTask={dirData?.tagsByTask ?? new Map()}
+                      parentTitle={dirData?.parentTitleByTask.get(task.id)}
+                      linkedTaskIds={dirData?.linkedTaskIds ?? new Set()}
+                      dependencyFlags={dirData?.dependencyFlags ?? new Map()}
+                      unmetRequirementTaskIds={dirData?.unmetRequirementTaskIds ?? new Set()}
+                      attachedTaskIds={dirData?.attachedTaskIds ?? new Set()}
+                      commentedTaskIds={dirData?.commentedTaskIds ?? new Set()}
+                      showSource={true}
+                      boardNamesById={dirData?.boardNamesById}
+                      spaceNameByBoardId={dirData?.spaceNameByBoardId}
+                      onOpenTask={(taskId) => navigate(`/tasks/by-project/task/${taskId}`)}
+                      {...dirMutations}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
       {/* Search results view */}
       {searching && (
         <>
@@ -819,7 +1003,7 @@ export default function TasksPage() {
       )}
 
       {/* Default Browsing by Space Groups */}
-      {!searching && (
+      {!searching && filterMode !== "urgent" && (
         <>
           {spaceGroups.length === 0 ? (
             <div className="rounded-xl border border-dashed border-gray-200 p-12 text-center text-sm text-gray-400 bg-white">

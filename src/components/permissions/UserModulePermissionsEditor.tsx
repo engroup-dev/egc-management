@@ -101,6 +101,10 @@ export default function UserModulePermissionsEditor({
 }: Props) {
   const { user: currentAdmin } = useAuth();
   const userId = selectedUser.id;
+  // The database refuses changes to your own permissions (RLS:
+  // user_id <> auth.uid()). Say so up front instead of a save that
+  // silently does nothing (2026-11-28).
+  const isSelf = !!currentAdmin?.id && currentAdmin.id === userId;
 
   const { data: catalog, isLoading: catalogLoading } = usePermissionCatalog();
   const { data: savedGrants, isLoading: grantsLoading } = useGrants(
@@ -351,6 +355,10 @@ export default function UserModulePermissionsEditor({
 
   const handleSaveClick = () => {
     setSaveError(null);
+    if (isSelf) {
+      setSaveError("ما تقدرش تعدّل صلاحياتك أنت. ادخل بحساب أدمن ثاني وعدّلها من هناك.");
+      return;
+    }
     if (problems.length > 0) {
       setShowProblems(true);
       return;
@@ -506,6 +514,12 @@ export default function UserModulePermissionsEditor({
           </Button>
         </div>
       </div>
+
+      {isSelf && (
+        <div className="border border-amber-200 bg-amber-50 text-amber-800 rounded-xl px-4 py-2.5 text-xs">
+          هذا حسابك أنت — الصلاحيات متاعك ما تتعدلش منك. ادخل بحساب أدمن ثاني باش تعدّلها.
+        </div>
+      )}
 
       {saveSuccessBanner && diff.isEmpty && (
         <div className="border border-green-200 bg-green-50 text-green-800 rounded-xl px-4 py-2.5 text-xs flex items-center justify-between">

@@ -129,8 +129,8 @@ function ResetColumnsButton() {
 function SpaceMasterTableHeader({ showSource }: { showSource: boolean }) {
   const dirColumns = useDirectoryColumns();
   const headerGridStyle = dirColumns
-    ? dirColumns.getGridStyle({ showSource, showPriority: true })
-    : directoryRowGridStyle({ showSource });
+    ? dirColumns.getGridStyle({ showSource, showPriority: true, showEngineer: true })
+    : directoryRowGridStyle({ showSource, showEngineer: true });
 
   return (
     <div
@@ -146,6 +146,7 @@ function SpaceMasterTableHeader({ showSource }: { showSource: boolean }) {
       <ResizableColumnHeader columnKey="team">الفريق</ResizableColumnHeader>
       <ResizableColumnHeader columnKey="startDate">تاريخ البدء</ResizableColumnHeader>
       <ResizableColumnHeader columnKey="dueDate">الاستحقاق</ResizableColumnHeader>
+      <div>المهندس</div>
     </div>
   );
 }
@@ -669,10 +670,11 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
                     {displayedTasks.map((task) => (
                       <DirectoryTaskRow
                         key={task.id}
+                        showEngineer
                         task={task}
                         spaceId={data.spaceIdByBoardId.get(task.board_id)}
                         showSource={showSourceColumn}
-                        spaceNameByBoardId={data.spaceNamesById}
+                        spaceNameByBoardId={data.spaceNameByBoardId}
                         boardNamesById={data.boardNamesById}
                         statuses={data.statuses}
                         employeesById={data.employeesById}
@@ -693,7 +695,6 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
                             childrenByBoard.get(task.board_id) ?? new Map(),
                           onLink: (pair) => link(pair),
                           onUnlink: (pairs) => unlink(pairs),
-                          onReverseLink: (pair) => reverse(pair),
                         }}
                         {...mutations}
                       />
@@ -750,9 +751,12 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
       )}
 
       {showTour && (
+        // its own column widths (the same saved ones as the table): drag to widen
+        <DirectoryColumnProvider>
         <SpaceTourDialog
           data={data}
           spaceName={projectName}
+          projectId={spaceNode?.space.project_id ?? null}
           spaceColor={spaceColor}
           panelOpen={!!taskId}
           onClose={closeTour}
@@ -764,6 +768,7 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
           onChangeDueDate={mutations.onChangeDueDate}
           onChangeAssignees={mutations.onChangeAssignees}
         />
+        </DirectoryColumnProvider>
       )}
 
       {showMasterClean && (

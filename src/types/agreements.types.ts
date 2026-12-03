@@ -77,6 +77,48 @@ export type AgreementItem = {
   added_in_version: number;
   removed_in_version: number | null;
   replaces_item_id: string | null;
+  /** The (sub)task this item pays for — paid once its completion is approved. */
+  task_id: string | null;
+  task_title: string | null;
+  /** Has a payment that wasn't declined: locked against edit and removal. */
+  is_paid: boolean;
+  /** The latest completion request's status, if any. */
+  request_status: CompletionRequestStatus | null;
+};
+
+export type CompletionRequestStatus = "pending" | "approved" | "rejected";
+
+/** contracts.task_item_payment_info() — one row per linked task. */
+export type TaskItemPaymentInfo = {
+  task_id: string;
+  item_id: string;
+  description: string;
+  quantity: number;
+  unit_name: string | null;
+  unit_price: number;
+  price: number;
+  agreement_id: string;
+  agreement_title: string;
+  engineer_id: string | null;
+  contractor_id: string;
+  contractor_name: string | null;
+  request: {
+    id: string;
+    status: CompletionRequestStatus;
+    requested_at: string;
+    note: string | null;
+    reject_reason: string | null;
+    decided_at: string | null;
+  } | null;
+  payment: {
+    id: string;
+    payments_number: string;
+    amount: number;
+    penalty_amount: number;
+    grand_total: number | null;
+    status: PaymentStatus;
+    created_at: string;
+  } | null;
 };
 
 export type AgreementPayment = {
@@ -226,6 +268,9 @@ export type AgreementItemInput = {
   unit_id: string;
   unit_price: number;
   note?: string | null;
+  /** The (sub)task this item pays for; null unlinks. Left out, the
+   * database keeps whatever link the item already has. */
+  task_id?: string | null;
 };
 
 export type ContractPaymentListRow = {
@@ -364,8 +409,34 @@ export type AgreementsDatabase = {
           p_bank_name: string | null;
           p_bank_number: string | null;
           p_bank_holder_name: string | null;
+          p_deduct_penalties?: boolean;
         };
         Returns: string;
+      };
+      /** Contractor (or engineer for them): "this item's task is done". */
+      request_item_completion: {
+        Args: { p_task_id: string; p_note?: string | null };
+        Returns: string;
+      };
+      /** Engineer: pays the item (approved payment) and closes the task. */
+      approve_item_completion: {
+        Args: {
+          p_request_id: string;
+          p_deduct_penalties: boolean;
+          p_method?: PaymentMethod;
+          p_bank_name?: string | null;
+          p_bank_number?: string | null;
+          p_bank_holder_name?: string | null;
+        };
+        Returns: string;
+      };
+      reject_item_completion: {
+        Args: { p_request_id: string; p_reason: string };
+        Returns: undefined;
+      };
+      task_item_payment_info: {
+        Args: { p_task_ids: string[] };
+        Returns: TaskItemPaymentInfo[];
       };
       create_penalty: {
         Args: {

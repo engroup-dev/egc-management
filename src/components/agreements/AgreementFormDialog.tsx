@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Plus, Trash2, Undo2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Plus, Trash2, Undo2, X, Lock } from "lucide-react";
 import Dialog from "../ui/Dialog";
 import Button from "../ui/Button";
 import { SearchableSelectField } from "../ui/inputs/SearchableSelectField";
@@ -16,6 +16,7 @@ import LimitedField, { inputClass } from "./LimitedField";
 import type { AgreementDetail, AgreementItem } from "../../types/agreements.types";
 import { currentItems } from "../../utils/agreements/versions";
 import { formatCurrency } from "../../utils/helpper";
+import { useProjectTaskTree } from "../../hooks/agreements/useItemCompletion";
 
 // =====================================================================
 // New agreement / edit agreement — one dialog
@@ -32,6 +33,8 @@ import { formatCurrency } from "../../utils/helpper";
 type Row = {
   key: string;
   id?: string;
+  /** The (sub)task this item pays for (milestone payment). */
+  taskId: string | null;
   description: string;
   quantity: string;
   /** null = the default unit (مقطوعية) */
@@ -39,6 +42,8 @@ type Row = {
   unitPrice: string;
   note: string;
   removed: boolean;
+  /** Already paid: the database refuses to change or remove it. */
+  paid: boolean;
   original?: {
     description: string;
     quantity: number;
@@ -46,6 +51,7 @@ type Row = {
     unitPrice: number;
     price: number;
     note: string;
+    taskId: string | null;
   };
 };
 
@@ -66,23 +72,27 @@ export function parseAmount(text: string): number {
 let keySeq = 0;
 const emptyRow = (): Row => ({
   key: `row-${++keySeq}`,
+  taskId: null,
   description: "",
   quantity: "1",
   unitId: null,
   unitPrice: "",
   note: "",
   removed: false,
+  paid: false,
 });
 
 const rowFromItem = (item: AgreementItem): Row => ({
   key: item.id,
   id: item.id,
+  taskId: item.task_id ?? null,
   description: item.description,
   quantity: String(item.quantity),
   unitId: item.unit_id,
   unitPrice: String(item.unit_price),
   note: item.note ?? "",
   removed: false,
+  paid: !!item.is_paid,
   original: {
     description: item.description,
     quantity: Number(item.quantity),
@@ -90,6 +100,7 @@ const rowFromItem = (item: AgreementItem): Row => ({
     unitPrice: Number(item.unit_price),
     price: Number(item.price),
     note: item.note ?? "",
+    taskId: item.task_id ?? null,
   },
 });
 
@@ -101,7 +112,8 @@ const isEdited = (r: Row) =>
     parseAmount(r.quantity) !== r.original.quantity ||
     (r.unitId ?? null) !== r.original.unitId ||
     parseAmount(r.unitPrice) !== r.original.unitPrice ||
-    r.note.trim() !== r.original.note);
+    r.note.trim() !== r.original.note ||
+    r.taskId !== r.original.taskId);
 
 type Props = {
   projectId: string;
@@ -149,10 +161,20 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
   );
   const [error, setError] = useState<string | null>(null);
 
+  // ── Milestone links ──────────────────────────────────────────────────
+  // The agreement covers one main task of the project; each item pays
+  // for one of its subtasks (or for the main task itself when it has
+  // none). Approving a subtask's completion pays exactly its item.
+  const { data: tree } = useProjectTaskTree(projectId);
+  const projectTasks = useMemo(() => tree?.tasks ?? [], [tree]);
+  const taskById = useMemo(() => new Map(projectTasks.map((t) => [t.id, t])), [projectTasks]);
   const update = (key: string, patch: Partial<Row>) =>
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
-  const removeRow = (row: Row) =>
-    row.id ? update(row.key, { removed: true }) : setRows((rs) => rs.filter((r) => r.key !== row.key));
+  const removeRow = (row: Row) => {
+    if (row.paid) return;
+    if (row.id) update(row.key, { removed: true });
+    else setRows((rs) => rs.filter((r) => r.key !== row.key));
+  };
 
   const activeRows = rows.filter((r) => !r.removed);
   const total = activeRows.reduce((sum, r) => sum + lineTotal(r), 0);
@@ -200,6 +222,8 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
         unit_id: unitOf(r) as string,
         unit_price: parseAmount(r.unitPrice),
         note: r.note,
+        // always sent: null unlinks
+        task_id: r.taskId,
       })),
     };
     const onError = (err: unknown) => setError(agreementErrorMessage(err));
@@ -211,6 +235,7 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
         {
           onSuccess: ({ agreementId, failedFiles }) => {
             if (failedFiles > 0) window.alert(`تم حفظ الاتفاقية، لكن تعذر رفع ${failedFiles} من المرفقات`);
+
             onSaved?.(agreementId);
             onClose();
           },
@@ -258,13 +283,36 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
               onChange={setContractorId}
             />
           )}
-          <LimitedField
-            limit="title"
-            label="عنوان الاتفاقية"
-            value={title}
-            onChange={setTitle}
-            placeholder={(openingPaid > 0 && m?.title_hint) || "مثال: أعمال لياسة الدور الأول"}
-          />
+          <div className="relative flex flex-col gap-1">
+            <label className="text-sm font-medium text-gray-700 flex items-center justify-between">
+              {/* 2026-11-25: an agreement is not tied to tasks any more — its own
+                  title and items named as agreed with the contractor. */}
+              <span>عنوان الاتفاقية *</span>
+            </label>
+            <div className="relative">
+              <input
+                className={`${inputClass} pl-16 pr-3`}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={(openingPaid > 0 && m?.title_hint) || "مثلاً: أعمال الطلاء — الدور الأول"}
+              />
+              <div className="absolute left-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                {title && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTitle("");
+                    }}
+                    className="p-0.5 text-gray-400 hover:text-gray-600 rounded"
+                    title="مسح"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+          </div>
         </div>
 
         {openingPaid > 0 && m && (
@@ -298,7 +346,9 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
         />
 
         <div className="space-y-2">
-          <h3 className="text-sm font-semibold text-gray-800">البنود</h3>
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-gray-800">البنود</h3>
+          </div>
           <div className="rounded-lg border border-gray-200 overflow-hidden">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 text-gray-500">
@@ -338,6 +388,31 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
                       </tr>
                     );
                   }
+                  if (row.paid) {
+                    return (
+                      <tr key={row.key} className="border-t border-gray-100 bg-gray-50 text-gray-600">
+                        <td className="p-2 text-center text-gray-500">{numberOf.get(row.key)}</td>
+                        <td className="p-2">
+                          <div className="font-medium">{row.description}</div>
+                          {row.taskId && (
+                            <div className="text-xs text-gray-500">
+                              المهمة: {taskById.get(row.taskId)?.title ?? "—"}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2">{row.quantity}</td>
+                        <td className="p-2">{unitName(unitOf(row))}</td>
+                        <td className="p-2">{formatCurrency(parseAmount(row.unitPrice))}</td>
+                        <td className="p-2 font-semibold whitespace-nowrap">{formatCurrency(lineTotal(row))}</td>
+                        <td className="p-2 text-xs">{row.note}</td>
+                        <td className="p-2" title="تم دفع هذا البند، لا يمكن تعديله أو حذفه">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                            <Lock className="w-3 h-3" /> مدفوع
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  }
                   const edited = isEdited(row);
                   const isNew = isEdit && !row.id;
                   return (
@@ -347,12 +422,19 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
                     >
                       <td className="p-2 text-center text-gray-500">{numberOf.get(row.key)}</td>
                       <td className="p-2">
-                        <LimitedField
-                          limit="item"
-                          value={row.description}
-                          onChange={(v) => update(row.key, { description: v })}
-                          placeholder="وصف البند"
-                        />
+                        <div className="space-y-1">
+                          {row.taskId && (
+                            <div className="text-xs text-gray-500">
+                              المهمة: {taskById.get(row.taskId)?.title ?? "—"}
+                            </div>
+                          )}
+                          <LimitedField
+                            limit="item"
+                            value={row.description}
+                            onChange={(v) => update(row.key, { description: v })}
+                            placeholder="وصف البند"
+                          />
+                        </div>
                       </td>
                       <td className="p-2">
                         <input

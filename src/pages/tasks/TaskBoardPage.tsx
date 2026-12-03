@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
 import { invalidateSchedule } from "../../hooks/tasks/useTaskSchedule";
 import { FileStack, ChevronRight, List, ChartGantt, Workflow, SquareKanban, Download, Link2, ArrowLeftRight } from "lucide-react";
-import { useTaskBoard } from "../../hooks/tasks/useTaskBoard";
+import { useTaskBoard, type TaskBoardData, type TaskRow } from "../../hooks/tasks/useTaskBoard";
 import TaskTable from "../../components/tasks/board/TaskTable";
 import BoardSwitcher from "../../components/tasks/board/BoardSwitcher";
 import TaskGantt from "../../components/tasks/gantt/TaskGantt";
@@ -147,7 +147,8 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
   const queryClient = useQueryClient();
 
   const createTaskInline = async (title: string) => {
-    if (!title.trim() || !userId) return;
+    const trimmed = title.trim();
+    if (!trimmed || !userId) return;
     const firstOpenStatus =
       data.statuses.find((s) => s.category === "not_started") ?? data.statuses[0];
     if (!firstOpenStatus) return;
@@ -156,18 +157,80 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
       .filter((t) => !t.parent_task_id)
       .reduce((max, t) => Math.max(max, t.sort_order), -1);
 
-    const { error } = await supabase.schema("tasks").from("tasks").insert({
+    const tempId = `temp-${Date.now()}`;
+    const newTask: TaskRow = {
+      id: tempId,
       board_id: data.board.id,
       parent_task_id: null,
-      title: title.trim(),
+      title: trimmed,
       status_id: firstOpenStatus.id,
       project_id: data.projectId,
       created_by: userId,
       sort_order: maxSort + 1,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      priority: null,
+      start_date: null,
+      due_date: null,
+      duration_days: 1,
+      start_lag_days: 0,
+      task_type_id: null,
+      department_id: null,
+      zone_id: null,
+      is_summary: false,
+      description: null,
+    };
+
+    // Optimistically update cache immediately for 0ms delay
+    queryClient.setQueryData<TaskBoardData>(["task-board", data.board.id], (prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        tasks: [...prev.tasks, newTask],
+      };
     });
-    if (error) throw error;
-    invalidateSchedule(queryClient, data.board.id);
-    await queryClient.invalidateQueries({ queryKey: ["task-board", data.board.id] });
+
+    try {
+      const { data: inserted, error } = await supabase
+        .schema("tasks")
+        .from("tasks")
+        .insert({
+          board_id: data.board.id,
+          parent_task_id: null,
+          title: trimmed,
+          status_id: firstOpenStatus.id,
+          project_id: data.projectId,
+          created_by: userId,
+          sort_order: maxSort + 1,
+          duration_days: 1,
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      if (inserted) {
+        queryClient.setQueryData<TaskBoardData>(["task-board", data.board.id], (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            tasks: prev.tasks.map((t) => (t.id === tempId ? (inserted as TaskRow) : t)),
+          };
+        });
+      }
+    } catch (err) {
+      console.error("Failed to insert task:", err);
+      queryClient.setQueryData<TaskBoardData>(["task-board", data.board.id], (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          tasks: prev.tasks.filter((t) => t.id !== tempId),
+        };
+      });
+    } finally {
+      invalidateSchedule(queryClient, data.board.id);
+      queryClient.invalidateQueries({ queryKey: ["task-board", data.board.id] });
+    }
   };
 
   // Without a view on the whole space (an assignee reaching the board from

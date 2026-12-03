@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   AlarmClock,
   CalendarClock,
@@ -14,9 +14,18 @@ import {
   Presentation,
   RefreshCw,
   UserX,
+  Users,
   X,
 } from "lucide-react";
 import DirectoryTaskRow, { directoryRowGridStyle } from "../board/DirectoryTaskRow";
+import { EngineerName } from "../board/SitePeopleTag";
+import { ResizableColumnHeader, useDirectoryColumns } from "../board/DirectoryColumnContext";
+import { useProjectWorkersToday } from "../../../hooks/tasks/useSiteWorkers";
+import { localToday } from "../board/workingDays";
+
+// the last columns: the responsible engineer, and today's workers he
+// wrote (2026-11-24 / 25)
+const WORKERS_TRACK = "130px"; // the engineer (workers are per project since 2026-11-26)
 import type { TaskDirectoryData } from "../../../hooks/tasks/useTaskDirectory";
 import type { Priority, TaskRow } from "../../../hooks/tasks/useTaskBoard";
 import {
@@ -67,6 +76,8 @@ interface Props {
   data: TaskDirectoryData;
   spaceName: string;
   spaceColor: string | null;
+  /** The space's project — its workers today sit under the header (2026-11-28). */
+  projectId?: string | null;
   /** True while the task detail panel is open on top — arrow keys / Esc belong to it then. */
   panelOpen: boolean;
   onClose: () => void;
@@ -269,6 +280,7 @@ function TaskSlide({
   }, [meta.key, selectedBoardId, inProgressFilter, tasks, data, now]);
 
   const groups = useMemo(() => groupByBoard(displayedTasks, data), [displayedTasks, data]);
+  const dirColumns = useDirectoryColumns();
   const showCompleted = meta.key === "recent_done";
   const Icon = SLIDE_ICONS[meta.key];
 
@@ -423,23 +435,29 @@ function TaskSlide({
       ) : (
         <div className="space-y-4">
           {groups.map((group) => (
-            <div key={group.boardId} className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+            <div key={group.boardId} className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
               <div className="flex items-center gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2 text-sm font-semibold text-gray-800">
                 <Layers className="h-3.5 w-3.5 text-gray-400" />
                 <span className="truncate">{group.label}</span>
                 <span className="text-xs font-normal text-gray-400">({group.tasks.length})</span>
               </div>
               <div
-                style={directoryRowGridStyle({ showCompleted })}
-                className="border-b border-gray-100 px-2 py-1.5 text-xs font-semibold text-gray-500"
+                style={
+                  dirColumns
+                    ? dirColumns.getGridStyle({ showCompleted, extraTrack: WORKERS_TRACK })
+                    : directoryRowGridStyle({ showCompleted, extraTrack: WORKERS_TRACK })
+                }
+                className="border-b border-gray-100 px-2 py-1.5 text-xs font-semibold text-gray-500 select-none"
               >
-                <div>عنوان المهمة</div>
-                <div>الحالة</div>
-                <div>الأولوية</div>
-                <div>الفريق</div>
-                <div>تاريخ البدء</div>
-                <div>الاستحقاق</div>
-                {showCompleted && <div>تاريخ الإنجاز</div>}
+                {/* drag a column's edge to widen it, as in the other tables */}
+                <ResizableColumnHeader columnKey="title">عنوان المهمة</ResizableColumnHeader>
+                <ResizableColumnHeader columnKey="status">الحالة</ResizableColumnHeader>
+                <ResizableColumnHeader columnKey="priority">الأولوية</ResizableColumnHeader>
+                <ResizableColumnHeader columnKey="team">الفريق</ResizableColumnHeader>
+                <ResizableColumnHeader columnKey="startDate">تاريخ البدء</ResizableColumnHeader>
+                <ResizableColumnHeader columnKey="dueDate">الاستحقاق</ResizableColumnHeader>
+                {showCompleted && <ResizableColumnHeader columnKey="completed">تاريخ الإنجاز</ResizableColumnHeader>}
+                <div>المهندس</div>
               </div>
               {group.tasks.map((task) => {
                 // Edited since the tour opened and no longer fits this slide:
@@ -514,6 +532,14 @@ function TaskSlide({
                       commentedTaskIds={data.commentedTaskIds}
                       showCompleted={showCompleted}
                       titleBadge={badge}
+                      extraTrack={WORKERS_TRACK}
+                      extraCell={
+                        <>
+                          <div className="min-w-0">
+                            <EngineerName taskId={task.id} boardId={task.board_id} />
+                          </div>
+                        </>
+                      }
                       {...handlers}
                     />
                   </div>
@@ -527,14 +553,69 @@ function TaskSlide({
   );
 }
 
+
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
+/** Today's workers on the project, on every slide: the total, yesterday,
+ *  then each contractor with his trade. */
+function WorkersStrip({ projectId }: { projectId: string }) {
+  const { data, isLoading } = useProjectWorkersToday(projectId, localToday());
+  if (isLoading) return null;
+  if (!data || data.rows.length === 0) {
+    return (
+      <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2 text-sm text-amber-800">
+        <Users className="h-4 w-4" />
+        <span className="font-semibold">عمال اليوم:</span>
+        <span>ما تسجلوش لتوا</span>
+        {data?.yesterday != null && <span className="text-amber-600">· أمس {data.yesterday}</span>}
+      </div>
+    );
+  }
+  const diff = data.yesterday == null ? null : data.total - data.yesterday;
+  return (
+    <div className="flex items-center gap-3 border-b border-gray-200 bg-white px-5 py-2">
+      <div className="flex shrink-0 items-center gap-2">
+        <Users className="h-4 w-4 text-amber-600" />
+        <span className="text-sm text-gray-600">عمال اليوم</span>
+        <span className="text-xl font-bold text-gray-900">{data.total}</span>
+        {data.yesterday != null && (
+          <span className="text-xs text-gray-400">
+            أمس {data.yesterday}
+            {diff != null && diff !== 0 && (
+              <span className={diff > 0 ? "text-emerald-600" : "text-red-600"}>
+                {" "}
+                ({diff > 0 ? "+" : ""}
+                {diff})
+              </span>
+            )}
+          </span>
+        )}
+      </div>
+      <div className="h-5 w-px shrink-0 bg-gray-200" />
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-hide">
+        {data.rows.map((r) => (
+          <span
+            key={r.contractor_id}
+            title={r.recorded_by ? `سجّلها ${r.recorded_by}` : undefined}
+            className="flex shrink-0 items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-0.5 text-xs"
+          >
+            <span className="font-semibold text-amber-700">{r.trade ?? "بدون مهنة"}</span>
+            <span className="text-gray-600">{r.contractor_name}</span>
+            <span className={`font-bold ${r.workers === 0 ? "text-red-600" : "text-gray-900"}`}>{r.workers}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function SpaceTourDialog({
   data,
   spaceName,
   spaceColor,
+  projectId,
   panelOpen,
   onClose,
   ...handlers
@@ -643,6 +724,8 @@ export default function SpaceTourDialog({
             </button>
           </div>
         </div>
+
+        {projectId && <WorkersStrip projectId={projectId} />}
 
         {/* Slide */}
         <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-8 py-6">

@@ -53,6 +53,9 @@ interface DirectoryColumnContextValue {
     showPriority?: boolean;
     showSource?: boolean;
     showCompleted?: boolean;
+    /** one more column at the end (the space tour: today's workers) */
+    extraTrack?: string;
+    showEngineer?: boolean;
   }) => CSSProperties;
   isResizing: boolean;
 }
@@ -120,10 +123,14 @@ export function DirectoryColumnProvider({
       showPriority = true,
       showSource = false,
       showCompleted = false,
+      extraTrack,
+      showEngineer = false,
     }: {
       showPriority?: boolean;
       showSource?: boolean;
       showCompleted?: boolean;
+      extraTrack?: string;
+      showEngineer?: boolean;
     } = {}): CSSProperties => {
       const tracks: string[] = [`${widths.title}px`];
       if (showSource) tracks.push(`${widths.source}px`);
@@ -135,6 +142,8 @@ export function DirectoryColumnProvider({
         `${widths.dueDate}px`,
       );
       if (showCompleted) tracks.push(`${widths.completed}px`);
+      if (showEngineer) tracks.push("150px");
+      if (extraTrack) tracks.push(extraTrack);
 
       return {
         display: "grid",
