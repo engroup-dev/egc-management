@@ -19,6 +19,7 @@ import {
 import Button from "../ui/Button";
 import { Link } from "react-router-dom";
 import { ButtonVariant } from "../../types/global.type";
+import CopyableCell from "./CopyableCell";
 
 // ── Custom filter functions ───────────────────────────────────────────────────
 
@@ -113,6 +114,12 @@ type GenericTableProps<TData> = {
   /** Stable row ids, so expanded/selected rows survive new data. */
   getRowId?: (row: TData, index: number) => string;
 
+  /**
+   * Opt-in: each cell gets a small "نسخ" button on hover that copies the
+   * text it shows. Skips the row-selection column and empty cells.
+   */
+  copyableCells?: boolean;
+
   link?: string;
   linkLabel?: string;
   linkVariant?: ButtonVariant;
@@ -139,6 +146,7 @@ export default function GenericTable<TData extends object>({
   searchAdornment,
   getSubRows,
   getRowId,
+  copyableCells = false,
   link,
   linkLabel,
   linkVariant,
@@ -332,9 +340,18 @@ export default function GenericTable<TData extends object>({
                       key={cell.id}
                       className="py-3 px-4 align-top text-sm border-b border-gray-100"
                     >
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext(),
+                      {copyableCells && cell.column.id !== "select" ? (
+                        <CopyableCell>
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )}
+                        </CopyableCell>
+                      ) : (
+                        flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext(),
+                        )
                       )}
                     </td>
                   ))}
