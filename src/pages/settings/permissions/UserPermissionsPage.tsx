@@ -1,6 +1,7 @@
 import { Component, ErrorInfo, ReactNode, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { HardHat, LayoutGrid, Search, Smartphone, User, UserCheck, Users } from "lucide-react";
+import WorkersProjectsTab from "../../../components/permissions/WorkersProjectsTab";
 import {
   PermissionUserSummary,
   usePermissionUsers,
@@ -74,7 +75,7 @@ export default function UserPermissionsPage() {
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [onlyCustomized, setOnlyCustomized] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    "person" | "engineer-projects" | "mobile-builder" | "matrix"
+    "person" | "engineer-projects" | "mobile-builder" | "workers-projects" | "matrix"
   >("person");
 
   const [isDirty, setIsDirty] = useState(false);
@@ -236,6 +237,19 @@ export default function UserPermissionsPage() {
           >
             <Smartphone size={15} />
             <span>صلاحيات تطبيق الهاتف (EGC Builder)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("workers-projects")}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
+              activeTab === "workers-projects"
+                ? "bg-primary text-white shadow-2xs"
+                : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50 hover:text-gray-900"
+            }`}
+          >
+            <Users size={15} />
+            <span>مشاريع عدد العمال</span>
           </button>
 
           <button
@@ -422,6 +436,10 @@ export default function UserPermissionsPage() {
                 setActiveTab("person");
               }}
             />
+          </PermissionsErrorBoundary>
+        ) : activeTab === "workers-projects" ? (
+          <PermissionsErrorBoundary>
+            <WorkersProjectsTab />
           </PermissionsErrorBoundary>
         ) : (
           <ProjectAccessMatrix

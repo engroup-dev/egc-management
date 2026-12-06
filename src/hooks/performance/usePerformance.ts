@@ -75,6 +75,11 @@ export type EngineerPoints = {
   on_time?: number;
   late_done?: number;
   overdue_open?: number;
+  /** 2026-11-30 (migration 20261130110000): days the 17:00 check found his
+   * workers written / not written, and the points they made. */
+  workers_days?: number;
+  workers_missed_days?: number;
+  workers_points?: number;
 };
 
 export type TaskPointsRow = {
@@ -124,7 +129,46 @@ export type Adjustment = {
   is_lie?: boolean;
 };
 
-export type EngineerDetail = EngineerPoints & { rows: TaskPointsRow[]; adjustments: Adjustment[] };
+/** 2026-12-01 (migration 20261201130000): "وين ضاعت النقاط". */
+export type RegWeek = {
+  week_start: string;
+  from_day: string;
+  to_day: string;
+  /** working days of the week counted so far */
+  days: number;
+  expected: number;
+  registered: number;
+  points: number;
+  max: number;
+};
+export type WorkersDayRow = {
+  day: string;
+  projects: number;
+  missing: number;
+  missing_names: string | null;
+  points: number;
+  max: number;
+};
+export type PointsRulesNow = {
+  reg_task: number;
+  weekly_target: number;
+  reg_bonus: number;
+  done_on_time: number;
+  done_late: number;
+  overdue_open: number;
+  workers_day: number;
+  workers_missed: number;
+};
+
+export type EngineerDetail = EngineerPoints & {
+  rows: TaskPointsRow[];
+  adjustments: Adjustment[];
+  /** has "إضافة مهمة" on one of his projects — the registering target applies */
+  site_recorder?: boolean;
+  reg_weeks?: RegWeek[];
+  workers_rows?: WorkersDayRow[];
+  points_rules?: PointsRulesNow;
+};
 
 export type ContractorRow = {
   id: string;
@@ -247,6 +291,39 @@ export function usePerfSettings() {
 
 export const useSetAutoDelay = () =>
   useWrite((on: boolean) => call("perf_set_auto_delay", { p_on: on }));
+
+/** The engineer points the admin sets (migration 20261130110000). One
+ * version per day saved; the newest started one counts. */
+export type PointsRules = {
+  id: string;
+  effective_day: string;
+  reg_task: number;
+  weekly_target: number;
+  reg_bonus: number;
+  done_on_time: number;
+  done_late: number;
+  overdue_open: number;
+  workers_day: number;
+  workers_missed: number;
+  note: string | null;
+  created_by_name: string | null;
+  created_at: string;
+};
+export type PointsDraft = Omit<PointsRules, "id" | "effective_day" | "note" | "created_by_name" | "created_at">;
+
+export function usePointsRules() {
+  return useQuery({
+    queryKey: [KEY, "points-rules"],
+    queryFn: async () => (await call<PointsRules[] | null>("perf_points_list")) ?? [],
+  });
+}
+
+export const useSavePointsRules = () =>
+  useWrite((v: { points: PointsDraft; note: string }) =>
+    call("perf_save_points", { p_points: v.points, p_note: v.note.trim() || null }),
+  );
+
+export const useDeletePointsRules = () => useWrite((id: string) => call("perf_delete_points", { p_id: id }));
 
 export function useRulesList() {
   return useQuery({

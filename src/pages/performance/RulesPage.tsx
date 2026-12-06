@@ -1,8 +1,9 @@
 import { CalendarClock, History, RotateCcw, Settings2, Trash2 } from "lucide-react";
-import { useState } from "react";
+import React, { useState } from "react";
 import Button from "../../components/ui/Button";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
-import { Card, CardHeader, ErrorLine, Loading, PageShell, Pill } from "../../components/performance/PerfUi";
+import { Card, CardHeader, ErrorLine, Loading, PageShell, Pill, SegTabs } from "../../components/performance/PerfUi";
+import PointsRules from "./PointsRules";
 import { useCan } from "../../hooks/permissions/useCan";
 import {
   dateAr,
@@ -91,7 +92,10 @@ const LINES: { key: keyof Draft; label: string; show: (d: Draft) => string }[] =
 const same = (a: Draft, b: Draft, k: keyof Draft) =>
   k === "postpone_days" ? daysOf(a.postpone_days).join() === daysOf(b.postpone_days).join() : a[k] === b[k];
 
-const changesOf = (from: Draft, to: Draft) => LINES.filter((l) => !same(from, to, l.key));
+/** The old engineer-points rules — not used since 20261128200000; the
+ * points are set on the "النقاط" tab (perf_points). Kept in the data only. */
+const OLD_POINTS = new Set<keyof Draft>(["pts_start", "pts_finish", "pts_per_late_day", "pts_request", "request_hours", "pts_postpone", "rating_default"]);
+const changesOf = (from: Draft, to: Draft) => LINES.filter((l) => !OLD_POINTS.has(l.key) && !same(from, to, l.key));
 
 // Outside the editor: a component made inside it would remount on every
 // keystroke and the input would lose focus.
@@ -105,6 +109,34 @@ const todayKey = () => new Date(Date.now() + 2 * 3600 * 1000).toISOString().slic
 const dayLabel = (s: string) => s.slice(0, 10).split("-").reverse().join("/");
 
 export default function RulesPage() {
+  // 2026-11-30: two tabs — the penalties rules (as before) and the
+  // engineer points the admin sets (PointsRules.tsx).
+  const [tab, setTab] = useState<"rules" | "points">("rules");
+  const tabs = (
+    <SegTabs<"rules" | "points">
+      value={tab}
+      onChange={setTab}
+      tabs={[
+        { id: "rules", label: "الغرامات والتأجيل" },
+        { id: "points", label: "النقاط" },
+      ]}
+    />
+  );
+  if (tab === "points") {
+    return (
+      <PageShell
+        title="القواعد"
+        subtitle="كم نقطة على كل حاجة. أي تغيير يبدا من اليوم، واللي صار قبل يقعد بأرقامه."
+      >
+        {tabs}
+        <PointsRules />
+      </PageShell>
+    );
+  }
+  return <PenaltyRules tabs={tabs} />;
+}
+
+function PenaltyRules({ tabs }: { tabs: React.ReactNode }) {
   const { data, isLoading, error } = useRulesList();
   const { can: canManage } = useCan("manage_performance");
   const save = useSaveRules();
@@ -181,6 +213,7 @@ export default function RulesPage() {
         ) : undefined
       }
     >
+      {tabs}
       <ErrorLine error={error ?? del.error} />
 
       {editing ? (
@@ -248,7 +281,7 @@ export default function RulesPage() {
             />
             {current.note && <p className="px-4 pb-2 text-xs text-gray-500">{`ملاحظة: ${current.note}`}</p>}
             <dl className="divide-y divide-gray-100">
-              {LINES.filter((l) => l.key !== "request_hours").map((l) => (
+              {LINES.filter((l) => !OLD_POINTS.has(l.key)).map((l) => (
                 <div key={l.key} className="flex items-center justify-between gap-4 px-4 py-2.5 text-sm">
                   <dt className="text-gray-600">{l.label}</dt>
                   <dd className="font-semibold text-gray-900">{l.show(base)}</dd>
@@ -322,7 +355,7 @@ export default function RulesPage() {
                       <span className="font-semibold text-gray-800">
                         {v.effective_month.startsWith("2000") ? "الأولى" : `من ${dayLabel(v.effective_month)}`}
                       </span>
-                      {` — غرامة ${+(Number(v.pen_rate) * 100).toFixed(2)}% · سقف ${+(Number(v.pen_cap) * 100).toFixed(1)}% · نقاط ${v.pts_start}+${v.pts_finish}`}
+                      {` — غرامة ${+(Number(v.pen_rate) * 100).toFixed(2)}% · سقف ${+(Number(v.pen_cap) * 100).toFixed(1)}%`}
                     </li>
                   ))}
                 </ul>
@@ -429,26 +462,7 @@ function Editor({
         </div>
       </Card>
 
-      <Card>
-        <CardHeader title="نقاط المهندس" hint="التقييم من 5 = نقاطه ÷ الممكن × 5" />
-        <div className="divide-y divide-gray-100">
-          <Row>
-            كل مهمة: {num("pts_start", "نقاط لو بدا في وقتها")} + {num("pts_finish", "لو كمّل في وقتها")} {was("pts_start")} {was("pts_finish")}
-          </Row>
-          <Row>
-            كل يوم تأخير ينقص: {num("pts_per_late_day", "نقطة")} {was("pts_per_late_day")}
-          </Row>
-          <Row>
-            كل «كملت» من مقاول: {num("pts_request", "نقاط")} لو ردّ في {num("request_hours", "ساعة")} {was("pts_request")} {was("request_hours")}
-          </Row>
-          <Row>
-            طلب التأجيل ينقص: {num("pts_postpone", "نقطة")} {was("pts_postpone")}
-          </Row>
-          <Row>
-            التقييم قبل ما يتحسب شي: {num("rating_default", "من 5", 0.1)} {was("rating_default")}
-          </Row>
-        </div>
-      </Card>
+      {/* Engineer points have their own tab now ("النقاط", 2026-11-30). */}
 
       <Card>
         <CardHeader title="مخالفة الكذب" hint="بلاغ من الموقع ومعاه صورة — فوق غرامة التأخير وما تدخلش في سقفها" />

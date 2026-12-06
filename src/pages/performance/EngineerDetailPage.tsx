@@ -20,6 +20,7 @@ import {
   ReasonDialog,
   SegTabs,
 } from "../../components/performance/PerfUi";
+import PointsBreakdown from "../../components/performance/PointsBreakdown";
 import { useCan } from "../../hooks/permissions/useCan";
 import {
   dateAr,
@@ -99,7 +100,11 @@ export default function EngineerDetailPage() {
             <p className="text-sm text-gray-500">{`تقييم ${monthLabel(month)}`}</p>
           </div>
           <MonthPicker back={back} setBack={setBack} />
-          <RatingBadge value={Number(d.rating)} big />
+          {d.possible > 0 ? (
+            <RatingBadge value={Number(d.rating)} big />
+          ) : (
+            <Pill>ما عليهش تقييم الشهر هذا</Pill>
+          )}
         </div>
         {canManage && (
           <div className="flex flex-wrap gap-2 border-t border-gray-100 px-4 py-3">
@@ -129,7 +134,7 @@ export default function EngineerDetailPage() {
         <Kpi
           label="من الشغل"
           value={d.earned_work}
-          hint={`سجّل ${d.registered ?? 0} من ${d.registered_target ?? 0}${d.bonus_tasks ? ` (+${d.bonus_tasks})` : ""} · في وقتها ${d.on_time ?? 0} · متأخرة ${(d.late_done ?? 0) + (d.overdue_open ?? 0)}`}
+          hint={`سجّل ${d.registered ?? 0} من ${d.registered_target ?? 0}${d.bonus_tasks ? ` (+${d.bonus_tasks})` : ""} · في وقتها ${d.on_time ?? 0} · متأخرة ${(d.late_done ?? 0) + (d.overdue_open ?? 0)} · العمال ${d.workers_days ?? 0} يوم سجّل و${d.workers_missed_days ?? 0} ما سجّلش`}
         />
         <Kpi
           label="تعديل الإدارة"
@@ -138,6 +143,8 @@ export default function EngineerDetailPage() {
         />
         <Kpi label="خصم فلوس مستحق" value={money(d.money_due)} tone={d.money_due > 0 ? "red" : "gray"} />
       </KpiRow>
+
+      <PointsBreakdown d={d} adjustments={pointsAdj} />
 
       <SegTabs<Tab>
         value={tab}

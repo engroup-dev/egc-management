@@ -129,6 +129,8 @@ export default function EngineersPage() {
                   {(e.on_time ?? 0) > 0 && <Pill tone="green">{`في وقتها ${e.on_time}`}</Pill>}
                   {(e.late_done ?? 0) > 0 && <Pill tone="red">{`كمّل متأخر ${e.late_done}`}</Pill>}
                   {(e.overdue_open ?? 0) > 0 && <Pill tone="red">{`فات وقتها ${e.overdue_open}`}</Pill>}
+                  {(e.workers_missed_days ?? 0) > 0 && <Pill tone="red">{`ما سجّل العمال ${e.workers_missed_days} يوم`}</Pill>}
+                  {(e.workers_days ?? 0) > 0 && <Pill tone="green">{`سجّل العمال ${e.workers_days} يوم`}</Pill>}
                   {e.adjust_points !== 0 && (
                     <Pill tone={e.adjust_points > 0 ? "green" : "red"}>
                       {`الإدارة ${e.adjust_points > 0 ? "+" : ""}${e.adjust_points}`}
@@ -138,7 +140,7 @@ export default function EngineersPage() {
                 </div>
               </div>
               <PointsBar e={e} />
-              <RatingBadge value={Number(e.rating)} />
+              {e.possible > 0 ? <RatingBadge value={Number(e.rating)} /> : <Pill>ما عليهش تقييم</Pill>}
               <ChevronLeft className="h-4 w-4 text-gray-400" />
             </button>
           ))}
