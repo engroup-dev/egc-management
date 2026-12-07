@@ -23,6 +23,7 @@ import AgreementAttachments from "./AgreementAttachments";
 import PaymentEngineerFiles from "./PaymentEngineerFiles";
 import HistoryTimeline from "../logs/HistoryTimeline";
 import { useCanViewLogs } from "../../hooks/logs/useActivityLog";
+import { useAgreementSections } from "../../hooks/operations/boq/useBoqAgreement";
 
 // One agreement: totals on top, then the views — the agreement as it
 // stands now (البنود), every version with what it changed (الإصدارات),
@@ -218,12 +219,41 @@ function Stat({ label, value, strong }: { label: string; value: number; strong?:
   );
 }
 
-function ItemsTable({ items, total, previousTotal }: { items: AgreementItem[]; total: number; previousTotal?: number }) {
+function ItemsTable({
+  items,
+  total,
+  previousTotal,
+  sections,
+}: {
+  items: AgreementItem[];
+  total: number;
+  previousTotal?: number;
+  sections?: Record<string, string>;
+}) {
+  // a heading row each time the section changes (items keep their order)
+  const sectionOf = (item: AgreementItem) => sections?.[item.id] ?? null;
+  const sectionTotal = (from: number) => {
+    const name = sectionOf(items[from]);
+    let sum = 0;
+    for (let j = from; j < items.length && sectionOf(items[j]) === name; j++) sum += Number(items[j].price) || 0;
+    return sum;
+  };
   return (
     <table className="w-full text-sm">
       <tbody>
         {items.map((item, i) => (
-          <tr key={item.id} className="border-b border-gray-100">
+          <Fragment key={item.id}>
+          {sectionOf(item) && sectionOf(item) !== (i > 0 ? sectionOf(items[i - 1]) : null) && (
+            <tr className="bg-blue-50/60">
+              <td colSpan={2} className="py-2 px-2 font-bold text-blue-900">
+                {sectionOf(item)}
+              </td>
+              <td className="py-2 px-2 text-left font-semibold text-blue-900 whitespace-nowrap">
+                {formatCurrency(sectionTotal(i))}
+              </td>
+            </tr>
+          )}
+          <tr className="border-b border-gray-100">
             <td className="py-2 w-8 text-gray-400">{i + 1}</td>
             <td className="py-2">
               {item.description}
@@ -232,6 +262,7 @@ function ItemsTable({ items, total, previousTotal }: { items: AgreementItem[]; t
             </td>
             <td className="py-2 text-left font-medium whitespace-nowrap">{formatCurrency(item.price)}</td>
           </tr>
+          </Fragment>
         ))}
         <TotalRow total={total} previousTotal={previousTotal} />
       </tbody>
@@ -255,7 +286,8 @@ function TotalRow({ total, previousTotal }: { total: number; previousTotal?: num
 }
 
 function ItemsView({ detail }: { detail: AgreementDetail }) {
-  return <ItemsTable items={currentItems(detail.items)} total={detail.agreement.total} />;
+  const { data: sections } = useAgreementSections(detail.agreement.id);
+  return <ItemsTable items={currentItems(detail.items)} total={detail.agreement.total} sections={sections} />;
 }
 
 const CHANGE = {

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Pencil, Trash } from "lucide-react";
+import { FileSignature, Pencil, Trash } from "lucide-react";
 import LoadingPage from "../../../../components/ui/LoadingPage";
 import ErrorPage from "../../../../components/ui/errorPage";
 import Button from "../../../../components/ui/Button";
@@ -8,6 +8,9 @@ import ConfirmDialog from "../../../../components/ui/ConfirmDialog";
 import SortableList from "../../../../components/operations/boq/SortableList";
 import TypeFormDialog from "../../../../components/operations/boq/TypeFormDialog";
 import CreateTypeFromTemplateDialog from "../../../../components/operations/boq/CreateTypeFromTemplateDialog";
+import AddTypeToAgreementDialog from "../../../../components/operations/boq/AddTypeToAgreementDialog";
+import { useBoqTypeLinks } from "../../../../hooks/operations/boq/useBoqAgreement";
+import { useCan } from "../../../../hooks/permissions/useCan";
 import {
   BOQType,
   useDeleteType,
@@ -30,6 +33,12 @@ const BOQTypesPage = () => {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingType, setEditingType] = useState<BOQType | null>(null);
   const [typeToDelete, setTypeToDelete] = useState<BOQType | null>(null);
+  const [typeToAgreement, setTypeToAgreement] = useState<BOQType | null>(null);
+  const canView = useCan("view_project_agreements", projectId).can;
+  const canViewAll = useCan("view_all_project_agreements", projectId).can;
+  const canAgreements = canView || canViewAll;
+  const { data: links = [] } = useBoqTypeLinks(canAgreements ? projectId ?? "" : "");
+  const linkOf = (typeId: string) => links.find((l) => l.type_id === typeId) ?? null;
 
   if (!projectId) {
     return (
@@ -114,6 +123,34 @@ const BOQTypesPage = () => {
               className="flex items-center gap-3 shrink-0"
               onClick={(e) => e.stopPropagation()}
             >
+              {canAgreements &&
+                (linkOf(type.id) ? (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-green-50 text-green-700 hover:bg-green-100 transition-colors"
+                    title="فتح الاتفاقيات"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate(`/operations/agreements/project/${projectId}`);
+                    }}
+                  >
+                    <FileSignature className="w-3.5 h-3.5" />
+                    في اتفاقية: {linkOf(type.id)?.title}
+                    {linkOf(type.id)?.contractor ? ` — ${linkOf(type.id)?.contractor}` : ""}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTypeToAgreement(type);
+                    }}
+                  >
+                    <FileSignature className="w-3.5 h-3.5" />
+                    إضافة لاتفاقية
+                  </button>
+                ))}
               <span className="text-xs text-gray-400 whitespace-nowrap">
                 v{type.version}
               </span>
@@ -156,6 +193,12 @@ const BOQTypesPage = () => {
           onCreated={handleCreated}
         />
       )}
+
+      <AddTypeToAgreementDialog
+        projectId={projectId}
+        type={typeToAgreement}
+        onClose={() => setTypeToAgreement(null)}
+      />
 
       <TypeFormDialog
         isOpen={editingType !== null}

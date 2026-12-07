@@ -226,3 +226,28 @@ export function useDeleteItem() {
 
   return { deleteItem, loading, error };
 }
+
+/** Deletes several items at once (the "مسح المحدد" bar). */
+export function useDeleteItems() {
+  const queryClient = useQueryClient();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<PostgrestError | null>(null);
+
+  async function deleteItems(itemIds: string[]) {
+    if (itemIds.length === 0) return { error: null };
+    setLoading(true);
+    setError(null);
+
+    const { error } = await supabase.schema("boq").from("items").delete().in("id", itemIds);
+
+    setLoading(false);
+    if (error) {
+      setError(error);
+      return { error };
+    }
+    queryClient.invalidateQueries({ queryKey: ["boq"] });
+    return { error: null };
+  }
+
+  return { deleteItems, loading, error };
+}

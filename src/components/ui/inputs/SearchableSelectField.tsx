@@ -12,6 +12,8 @@ type BaseProps = {
   loading?: boolean;
   disabled?: boolean;
   hideLabel?: boolean;
+  /** Told when the list opens or closes (e.g. a dialog makes room for it). */
+  onOpenChange?: (open: boolean) => void;
 };
 
 type SingleProps = BaseProps & {
@@ -83,6 +85,11 @@ export const SearchableSelectField: React.FC<SearchableSelectFieldProps> = (
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  const { onOpenChange } = props;
+  useEffect(() => {
+    onOpenChange?.(isOpen);
+  }, [isOpen, onOpenChange]);
 
   useEffect(() => {
     if (isOpen && searchInputRef.current) {

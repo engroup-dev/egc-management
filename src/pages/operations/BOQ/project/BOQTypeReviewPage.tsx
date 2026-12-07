@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Trash } from "lucide-react";
 import { useParams } from "react-router-dom";
 import LoadingPage from "../../../../components/ui/LoadingPage";
 import ErrorPage from "../../../../components/ui/errorPage";
@@ -17,6 +17,7 @@ import {
   useCreateWork,
   useCreateWorkFromTemplate,
   useDeleteWork,
+  useDeleteWorks,
   useTypeWorks,
   useUpdateWork,
 } from "../../../../hooks/operations/boq/useWorks";
@@ -25,6 +26,7 @@ import {
   useBulkUpdateQuantities,
   useCreateItem,
   useDeleteItem,
+  useDeleteItems,
   useUpdateItem,
 } from "../../../../hooks/operations/boq/useItems";
 import { useZones, Zone } from "../../../../hooks/operations/boq/useZones";
@@ -33,9 +35,11 @@ import { useReorder } from "../../../../hooks/operations/boq/useReorder";
 import { computeNextSortOrder } from "../../../../hooks/operations/boq/sortOrder";
 
 import BOQTree, {
+  BOQSelection,
   ItemEditUpdate,
 } from "../../../../components/operations/boq/BOQTree";
 import WorkFormDialog from "../../../../components/operations/boq/WorkFormDialog";
+import CopyWorksDialog from "../../../../components/operations/boq/CopyWorksDialog";
 import ItemFormDialog, {
   TemplateItemSelection,
 } from "../../../../components/operations/boq/ItemFormDialog";
@@ -55,6 +59,7 @@ type ItemDialogState =
 type DeleteState =
   | { kind: "work"; work: WorkFull }
   | { kind: "item"; work: WorkFull; item: ItemRow }
+  | { kind: "selection"; workIds: string[]; itemIds: string[]; itemsInWorks: number }
   | null;
 
 const BOQTypeReviewPage = () => {
@@ -82,6 +87,18 @@ const BOQTypeReviewPage = () => {
     useBulkCreateItems();
   const { updateItem } = useUpdateItem();
   const { deleteItem, loading: deletingItem } = useDeleteItem();
+  const { deleteItems, loading: deletingItems } = useDeleteItems();
+  const { deleteWorks, loading: deletingWorks } = useDeleteWorks();
+  const emptySelection = (): BOQSelection => ({ works: new Set(), items: new Set() });
+  const [selection, setSelection] = useState<BOQSelection>(emptySelection);
+  const flip = (set: Set<string>, id: string) => {
+    const next = new Set(set);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  };
+  const toggleWork = (id: string) => setSelection((s) => ({ ...s, works: flip(s.works, id) }));
+  const toggleItem = (id: string) => setSelection((s) => ({ ...s, items: flip(s.items, id) }));
   const { reorder: reorderItems } = useReorder("items");
   const { bulkUpdateQuantities, loading: savingQuantities } =
     useBulkUpdateQuantities();
@@ -89,6 +106,7 @@ const BOQTypeReviewPage = () => {
   const [workDialog, setWorkDialog] = useState<WorkDialogState>(null);
   const [itemDialog, setItemDialog] = useState<ItemDialogState>(null);
   const [deleteState, setDeleteState] = useState<DeleteState>(null);
+  const [copyZone, setCopyZone] = useState<Zone | null>(null);
 
   if (!projectId || !typeId) {
     return (
@@ -241,6 +259,13 @@ const BOQTypeReviewPage = () => {
       }
       case "item":
         return "هل تريد حذف هذا البند؟";
+      case "selection": {
+        const parts: string[] = [];
+        if (deleteState.workIds.length > 0)
+          parts.push(`${deleteState.workIds.length} عمل ببنوده (${deleteState.itemsInWorks} بند)`);
+        if (deleteState.itemIds.length > 0) parts.push(`${deleteState.itemIds.length} بند`);
+        return `سيتم حذف ${parts.join(" و ")}. هل أنت متأكد؟`;
+      }
       default:
         return undefined;
     }
@@ -257,13 +282,39 @@ const BOQTypeReviewPage = () => {
     }
     if (deleteState.kind === "item") {
       await deleteItem(deleteState.item.id);
+      setSelection((s) => {
+        const items = new Set(s.items);
+        items.delete(deleteState.item.id);
+        return { ...s, items };
+      });
+      setDeleteState(null);
+      refetch();
+      return;
+    }
+    if (deleteState.kind === "selection") {
+      const a = await deleteItems(deleteState.itemIds);
+      const b = a.error ? a : await deleteWorks(deleteState.workIds);
+      if (!b.error) setSelection(emptySelection());
       setDeleteState(null);
       refetch();
       return;
     }
   };
 
-  const isDeleting = deletingWork || deletingItem;
+  const isDeleting = deletingWork || deletingItem || deletingItems || deletingWorks;
+  // what is ticked and still on the page; items inside a ticked work go with it
+  const selWorks = works.filter((w) => selection.works.has(w.id));
+  const selItemIds = works
+    .filter((w) => !selection.works.has(w.id))
+    .flatMap((w) => w.items.filter((i) => selection.items.has(i.id)).map((i) => i.id));
+  const itemsInSelWorks = selWorks.reduce((n, w) => n + w.items.length, 0);
+  const selCount = selWorks.length + selItemIds.length;
+  const selLabel = [
+    selWorks.length > 0 ? `${selWorks.length} عمل (${itemsInSelWorks} بند)` : "",
+    selItemIds.length > 0 ? `${selItemIds.length} بند` : "",
+  ]
+    .filter(Boolean)
+    .join(" + ");
 
   return (
     <div className="p-4">
@@ -295,10 +346,43 @@ const BOQTypeReviewPage = () => {
         </div>
       </div>
 
+      {selCount > 0 && (
+        <div className="sticky top-2 z-20 mb-3 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 shadow-sm">
+          <span className="text-sm font-semibold text-red-800">
+            محدد: {selLabel}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setSelection(emptySelection())}>
+              إلغاء التحديد
+            </Button>
+            <Button
+              size="sm"
+              variant="error"
+              className="gap-1"
+              onClick={() =>
+                setDeleteState({
+                  kind: "selection",
+                  workIds: selWorks.map((w) => w.id),
+                  itemIds: selItemIds,
+                  itemsInWorks: itemsInSelWorks,
+                })
+              }
+            >
+              <Trash className="w-3.5 h-3.5" />
+              مسح المحدد
+            </Button>
+          </div>
+        </div>
+      )}
+
       <BOQTree
+        selection={selection}
+        onToggleWork={toggleWork}
+        onToggleItem={toggleItem}
         zones={zonesInUse}
         works={works}
         onAddWork={(zone) => setWorkDialog({ mode: "create", zone })}
+        onCopyWorks={setCopyZone}
         onEditWork={(work) => setWorkDialog({ mode: "edit", work })}
         onDeleteWork={(work) => setDeleteState({ kind: "work", work })}
         onReorderWorks={handleReorderWorks}
@@ -309,6 +393,20 @@ const BOQTypeReviewPage = () => {
         onSaveQuantities={handleSaveQuantities}
         savingQuantities={savingQuantities}
       />
+
+      {copyZone && (
+        <CopyWorksDialog
+          projectId={projectId}
+          typeId={typeId}
+          zone={copyZone}
+          siblings={works.filter((w) => w.zone_id === copyZone.id)}
+          onClose={() => setCopyZone(null)}
+          onDone={() => {
+            setCopyZone(null);
+            refetch();
+          }}
+        />
+      )}
 
       {workDialog !== null && (
         <WorkFormDialog
