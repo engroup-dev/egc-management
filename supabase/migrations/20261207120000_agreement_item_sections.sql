@@ -9,8 +9,7 @@
 --   replaces). Items brought from the BOQ before this file get theirs now.
 --   contracts.agreement_item_sections(agreement)  {item_id: section} for
 --     the screens, so agreement_detail is not touched.
--- Needs 20261206100000_boq_type_to_agreement.sql (run it again first if
--- it was run before 2026-12-06 evening: it now sends the section).
+-- Needs 20261207110000_boq_type_to_agreement.sql (it sends the section).
 -- Run on STAGING first; on production when it looks right.
 -- =====================================================================
 

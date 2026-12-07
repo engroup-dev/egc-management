@@ -9,6 +9,9 @@
 --       titled as chosen (default: the type's name)
 --     * he has one → the items are added to it as a new version
 --   A type goes to one agreement only (tasks are not touched).
+--   A NEW agreement counts what the contractor was already paid in the
+--   project as paid (aa_fill_opening), so — like the phone — its total
+--   must be above that money, or it is refused.
 --
 --   contracts.boq_type_agreements              which type went where
 --   contracts.boq_type_preview(type)           counts, total, units, problems
@@ -216,6 +219,7 @@ declare
   v_total numeric;
   v_added numeric;
   v_new   boolean;
+  v_old   numeric;
 begin
   select * into t from boq.types where id = p_type_id for update;
   if not found then
@@ -255,6 +259,17 @@ begin
   v_new := not found;
 
   if v_new then
+    -- his money here before this agreement becomes its opening paid
+    -- (aa_fill_opening); like the phone, the total must be above it
+    select coalesce(sum(e.amount_paid), 0) into v_old
+      from public.project_expenses e
+     where e.project_id = t.project_id and e.contractor_id = p_contractor_id
+       and e.deleted_at is null;
+    if v_old > 0 and v_added <= v_old then
+      raise exception 'إجمالي بنود "%" (%) لازم يكون أكبر من اللي استلمه المقاول قبل في هذا المشروع (%)',
+        t.name, v_added, v_old using errcode = '22023';
+    end if;
+
     -- create_agreement checks the permission, the contractor, the title
     v_id := contracts.create_agreement(
       p_project_id    => t.project_id,
