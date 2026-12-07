@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { ChevronDown, ChevronLeft, Pencil, Plus, Trash } from "lucide-react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronLeft, Copy, Pencil, Plus, Trash } from "lucide-react";
 import Button from "../../ui/Button";
 import SortableList from "./SortableList";
 import { WorkFull, ItemRow } from "../../../hooks/operations/boq/types";
@@ -12,10 +12,82 @@ export type ItemEditUpdate = {
   unit_price?: number | null;
 };
 
+// Multi-select. A ticked work = the work with all its items goes; ticked
+// items (inside a work that isn't ticked) = only those items go.
+export type BOQSelection = { works: Set<string>; items: Set<string> };
+type Selection = {
+  value: BOQSelection;
+  toggleWork: (id: string) => void;
+  toggleItem: (id: string) => void;
+} | null;
+const SelectionContext = createContext<Selection>(null);
+
+function WorkSelectBox({ work }: { work: WorkFull }) {
+  const sel = useContext(SelectionContext);
+  const ref = useRef<HTMLInputElement>(null);
+  const checked = !!sel?.value.works.has(work.id);
+  const someItems = !checked && !!sel && work.items.some((i) => sel.value.items.has(i.id));
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = someItems;
+  }, [someItems]);
+  if (!sel) return null;
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={`تحديد ${work.name} ببنوده`}
+      className="w-4 h-4 shrink-0 accent-red-600 cursor-pointer"
+      checked={checked}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onChange={() => sel.toggleWork(work.id)}
+    />
+  );
+}
+
+function ItemSelectBox({ workId, itemId }: { workId: string; itemId: string }) {
+  const sel = useContext(SelectionContext);
+  if (!sel) return null;
+  const byWork = sel.value.works.has(workId);
+  return (
+    <input
+      type="checkbox"
+      aria-label="تحديد البند"
+      className="w-4 h-4 shrink-0 accent-red-600 cursor-pointer disabled:cursor-default"
+      checked={byWork || sel.value.items.has(itemId)}
+      disabled={byWork}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onChange={() => sel.toggleItem(itemId)}
+    />
+  );
+}
+
+// Enter in a quantity / price box → the same box of the next item (across
+// the open works, in page order); Shift+Enter → the one above. The value is
+// selected so typing replaces it.
+function jumpOnEnter(e: React.KeyboardEvent<HTMLInputElement>, column: "qty" | "price") {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const boxes = Array.from(
+    document.querySelectorAll<HTMLInputElement>(`input[data-boq-col="${column}"]`),
+  );
+  const at = boxes.indexOf(e.currentTarget);
+  const next = boxes[at + (e.shiftKey ? -1 : 1)];
+  if (next) {
+    next.focus();
+    next.select();
+  }
+}
+
 type BOQTreeProps = {
+  selection?: BOQSelection;
+  onToggleWork?: (id: string) => void;
+  onToggleItem?: (id: string) => void;
   zones: Zone[];
   works: WorkFull[];
   onAddWork: (zone: Zone) => void;
+  onCopyWorks?: (zone: Zone) => void;
   onEditWork: (work: WorkFull) => void;
   onDeleteWork: (work: WorkFull) => void;
   onReorderWorks: (zone: Zone, reordered: WorkFull[]) => void;
@@ -44,6 +116,7 @@ const BOQTree: React.FC<BOQTreeProps> = ({
   zones,
   works,
   onAddWork,
+  onCopyWorks,
   onEditWork,
   onDeleteWork,
   onReorderWorks,
@@ -53,8 +126,15 @@ const BOQTree: React.FC<BOQTreeProps> = ({
   onReorderItems,
   onSaveQuantities,
   savingQuantities,
+  selection,
+  onToggleWork,
+  onToggleItem,
 }) => {
   const { expanded, toggle } = useExpanded();
+  const sel: Selection =
+    selection && onToggleWork && onToggleItem
+      ? { value: selection, toggleWork: onToggleWork, toggleItem: onToggleItem }
+      : null;
 
   if (zones.length === 0) {
     return (
@@ -65,6 +145,7 @@ const BOQTree: React.FC<BOQTreeProps> = ({
   }
 
   return (
+    <SelectionContext.Provider value={sel}>
     <div className="border rounded-xl shadow-sm overflow-hidden divide-y">
       {zones.map((zone) => (
         <ZoneRow
@@ -74,6 +155,7 @@ const BOQTree: React.FC<BOQTreeProps> = ({
           expanded={expanded}
           toggle={toggle}
           onAddWork={onAddWork}
+          onCopyWorks={onCopyWorks}
           onEditWork={onEditWork}
           onDeleteWork={onDeleteWork}
           onReorderWorks={onReorderWorks}
@@ -86,6 +168,7 @@ const BOQTree: React.FC<BOQTreeProps> = ({
         />
       ))}
     </div>
+    </SelectionContext.Provider>
   );
 };
 
@@ -95,6 +178,7 @@ type ZoneRowProps = {
   expanded: Set<string>;
   toggle: (key: string) => void;
   onAddWork: (zone: Zone) => void;
+  onCopyWorks?: (zone: Zone) => void;
   onEditWork: (work: WorkFull) => void;
   onDeleteWork: (work: WorkFull) => void;
   onReorderWorks: (zone: Zone, reordered: WorkFull[]) => void;
@@ -112,6 +196,7 @@ const ZoneRow: React.FC<ZoneRowProps> = ({
   expanded,
   toggle,
   onAddWork,
+  onCopyWorks,
   onEditWork,
   onDeleteWork,
   onReorderWorks,
@@ -144,6 +229,17 @@ const ZoneRow: React.FC<ZoneRowProps> = ({
           </span>
         </button>
         <div className="flex items-center gap-1 shrink-0">
+          {onCopyWorks && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="gap-1"
+              onClick={() => onCopyWorks(zone)}
+            >
+              <Copy className="w-3.5 h-3.5" />
+              نسخ من أعمال سابقة
+            </Button>
+          )}
           <Button
             size="xs"
             variant="ghost"
@@ -264,6 +360,10 @@ const WorkRow: React.FC<WorkRowProps> = ({
   return (
     <div className="border rounded-lg bg-gray-50/40 hover:bg-gray-50 transition-colors overflow-hidden">
       <div className="flex items-start justify-between gap-3 px-4 py-3">
+        <div className="flex items-start gap-2.5 min-w-0">
+        <span className="mt-0.5">
+          <WorkSelectBox work={work} />
+        </span>
         <button
           type="button"
           className="flex items-start gap-2.5 text-sm font-medium text-gray-800 min-w-0 text-right"
@@ -279,6 +379,7 @@ const WorkRow: React.FC<WorkRowProps> = ({
             {work.items.length} بند
           </span>
         </button>
+        </div>
         <div className="flex items-center gap-1 shrink-0">
           {pendingUpdates.length > 0 && (
             <Button
@@ -344,6 +445,7 @@ const WorkRow: React.FC<WorkRowProps> = ({
 
               return (
                 <div className="flex items-center gap-3 text-sm bg-white border rounded-md px-3.5 py-3 hover:border-gray-300 transition-colors">
+                  <ItemSelectBox workId={work.id} itemId={item.id} />
                   <div className="min-w-0 flex-1">
                     <div className="font-medium text-gray-900 break-words">
                       {item.name}
@@ -366,6 +468,8 @@ const WorkRow: React.FC<WorkRowProps> = ({
                       <input
                         aria-label="الكمية"
                         type="number"
+                        data-boq-col="qty"
+                        onKeyDown={(e) => jumpOnEnter(e, "qty")}
                         className="w-20 shrink-0 text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary"
                         value={quantityDrafts[item.id] ?? item.quantity}
                         onChange={(e) =>
@@ -380,6 +484,8 @@ const WorkRow: React.FC<WorkRowProps> = ({
                       <input
                         aria-label="السعر"
                         type="number"
+                        data-boq-col="price"
+                        onKeyDown={(e) => jumpOnEnter(e, "price")}
                         className="w-24 shrink-0 text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary"
                         value={priceDrafts[item.id] ?? item.unit_price ?? ""}
                         onChange={(e) =>

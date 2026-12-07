@@ -11,7 +11,7 @@
 export const LIMITS = {
   title: { min: 10, max: 80, label: "عنوان الاتفاقية" },
   description: { min: 30, max: 500, label: "وصف الاتفاقية" },
-  item: { min: 5, max: 120, label: "وصف البند" },
+  item: { min: 5, max: 1000, label: "وصف البند" },
   penaltyReason: { min: 15, max: 300, label: "سبب الغرامة" },
   paymentReason: { min: 15, max: 300, label: "سبب الدفعة" },
   cancelReason: { min: 15, max: 300, label: "سبب الإلغاء" },
