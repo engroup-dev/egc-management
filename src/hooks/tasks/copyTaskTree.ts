@@ -18,6 +18,20 @@ import { supabase } from "../../lib/supabaseClient";
 // absorbs it; a genuinely bad input still fails on the retry too and
 // surfaces normally.
 
+// New project tasks → the engineers' phone (home / "الجاية") with one
+// notification per person — public.publish_desktop_tasks, migration
+// 20261208100000. Never blocks the copy: before that migration runs (or
+// on a board outside a project) it simply does nothing.
+async function publishToPhone(taskIds: string[]) {
+  if (taskIds.length === 0) return;
+  const { error } = await (
+    supabase as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: unknown }>;
+    }
+  ).rpc("publish_desktop_tasks", { p_task_ids: taskIds });
+  if (error) console.warn("publish_desktop_tasks", error);
+}
+
 // Applies a whole template board (boards.is_template) onto a board in one
 // RPC: tasks.apply_template_board() calls copy_task_tree() once per root
 // and then recreates dependencies, relationships, tags, record links,
@@ -50,7 +64,9 @@ export async function callApplyTemplateBoard(args: {
     ({ data, error } = await run());
   }
   if (error) throw error;
-  return (data ?? []).map((r) => r.new_task_id);
+  const ids: string[] = (data ?? []).map((r) => r.new_task_id);
+  await publishToPhone(ids);
+  return ids;
 }
 
 // Copies chosen template tasks (with their subtrees) onto each target
@@ -83,7 +99,9 @@ export async function callPushTemplateTasks(args: {
     ({ data, error } = await run());
   }
   if (error) throw error;
-  return (data ?? []).map((r) => r.new_task_id);
+  const ids: string[] = (data ?? []).map((r) => r.new_task_id);
+  await publishToPhone(ids);
+  return ids;
 }
 
 // Copies tasks added by hand on a real board into its template —
