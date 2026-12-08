@@ -244,3 +244,95 @@ export function useDeleteWork() {
 
   return { deleteWork, loading, error };
 }
+
+/** Deletes several works with all their items (the "مسح المحدد" bar). */
+export function useDeleteWorks() {
+  const queryClient = useQueryClient();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<PostgrestError | null>(null);
+
+  async function deleteWorks(workIds: string[]) {
+    if (workIds.length === 0) return { error: null };
+    setLoading(true);
+    setError(null);
+
+    const items = await supabase.schema("boq").from("items").delete().in("work_id", workIds);
+    if (items.error) {
+      setError(items.error);
+      setLoading(false);
+      return { error: items.error };
+    }
+    const { error } = await supabase.schema("boq").from("works").delete().in("id", workIds);
+
+    setLoading(false);
+    if (error) {
+      setError(error);
+      return { error };
+    }
+    queryClient.invalidateQueries({ queryKey: ["boq"] });
+    return { error: null };
+  }
+
+  return { deleteWorks, loading, error };
+}
+
+/** Copies works (with their items: name, unit, quantity, price) from any
+ *  BOQ type into one zone of another type, after the zone's own works. */
+export function useCopyWorks() {
+  const queryClient = useQueryClient();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<PostgrestError | null>(null);
+
+  async function copyWorks(params: {
+    typeId: string;
+    zoneId: string;
+    works: WorkFull[];
+    siblings: { sort_order: number }[];
+    withPrices: boolean;
+    createdBy: string;
+  }) {
+    setLoading(true);
+    setError(null);
+    let sort = computeNextSortOrder(params.siblings);
+    for (const work of params.works) {
+      const { data: newWork, error: workError } = await supabase
+        .schema("boq")
+        .from("works")
+        .insert({ type_id: params.typeId, zone_id: params.zoneId, name: work.name, sort_order: sort })
+        .select("id")
+        .single();
+      if (workError || !newWork) {
+        setError(workError);
+        setLoading(false);
+        queryClient.invalidateQueries({ queryKey: ["boq"] });
+        return { error: workError, copied: 0 };
+      }
+      sort += 1;
+      const items = [...work.items]
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map((item, i) => ({
+          work_id: newWork.id,
+          name: item.name,
+          unit: item.unit,
+          quantity: item.quantity,
+          unit_price: params.withPrices ? item.unit_price : null,
+          sort_order: i + 1,
+          created_by: params.createdBy,
+        }));
+      if (items.length > 0) {
+        const { error: itemsError } = await supabase.schema("boq").from("items").insert(items);
+        if (itemsError) {
+          setError(itemsError);
+          setLoading(false);
+          queryClient.invalidateQueries({ queryKey: ["boq"] });
+          return { error: itemsError, copied: 0 };
+        }
+      }
+    }
+    setLoading(false);
+    queryClient.invalidateQueries({ queryKey: ["boq"] });
+    return { error: null, copied: params.works.length };
+  }
+
+  return { copyWorks, loading, error };
+}
