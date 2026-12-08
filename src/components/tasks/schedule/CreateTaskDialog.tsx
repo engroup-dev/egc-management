@@ -212,6 +212,17 @@ export default function CreateTaskDialog({ boardId, parentTaskId = null, title: 
           tasksDb.from("task_assignees").insert({ task_id: result.task.id, user_id: assigneeId, assigned_by: user?.id ?? null }),
         );
       for (const { error } of await Promise.all(extras)) if (error) emitTaskError(extractErrorMessage(error));
+      // a project task → the engineers' phone (home / upcoming) + their
+      // notification; after the assignee is saved. Before migration
+      // 20261208100000 runs the call just fails and the task stays as is.
+      if (!plain) {
+        const { error: publishError } = await (
+          supabase as unknown as {
+            rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: unknown }>;
+          }
+        ).rpc("publish_desktop_task", { p_task_id: result.task.id });
+        if (publishError) console.warn("publish_desktop_task", publishError);
+      }
       if (!addAnother) {
         onClose();
         return;
