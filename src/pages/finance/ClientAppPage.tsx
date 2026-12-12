@@ -397,7 +397,7 @@ export default function ClientAppPage() {
         onConfirm={doPublish}
         loading={publish.isPending}
         title="تحديث بيانات الزبائن"
-        message={`سيتم تحديث أرقام ${checked.size} مشروع في تطبيق الزبائن، وإرسال كشف حساب (نفس طباعة «كامل») لكل مشروع، وإشعار أصحابها. هل تريد المتابعة؟`}
+        message={`سيتم تحديث أرقام ${checked.size} مشروع في تطبيق الزبائن، وإرسال كشف حساب (نفس طباعة «كامل») لكل مشروع، وإشعار أصحابها. كشف الحساب يحتوي كل المصروفات والإيداعات ونسبة الشركة، حتى لو كانت مخفية في شاشة التطبيق. هل تريد المتابعة؟`}
         confirmLabel="تحديث"
         cancelLabel="إلغاء"
         confirmVariant="primary"

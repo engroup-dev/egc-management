@@ -309,7 +309,7 @@ function Settings({
         <div>
           <div className="text-sm text-gray-800">الإيداعات</div>
           <div className="text-xs text-gray-500">
-            عند إيقافها يظهر للزبون الرصيد الصافي فقط
+            عند إيقافها تُظهر شاشة التطبيق للزبون الرصيد الصافي فقط
           </div>
         </div>
         <Toggle
@@ -318,6 +318,14 @@ function Settings({
           onChange={(v) => set({ show_deposits: v })}
         />
       </div>
+
+      {/* The statement PDF is the full bookkeeping print (decided
+          2026-12-10); these switches only shape the app's own screen. */}
+      <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+        هذه الإعدادات تخص شاشة التطبيق فقط. كشف الحساب (PDF) الذي يُرسَل مع
+        كل تحديث هو نفس طباعة «كامل»، ويحتوي كل المصروفات والإيداعات ونسبة
+        الشركة مهما كانت هذه الإعدادات.
+      </p>
 
       <div className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 px-3 py-2.5">
         <div>

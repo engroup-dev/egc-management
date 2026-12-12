@@ -14,6 +14,7 @@ import { buildInvoicePayload } from "../../utils/finance/invoicePayload";
 import { amountToArabicWords } from "../../utils/arabicNumberToWords";
 import { getUserData } from "../../lib/userStorage";
 import { bookProjectQueryOptions } from "../projects/useBookProjects";
+import { pairSignedUrls } from "./clientAppHelpers";
 
 // =====================================================================
 // "تطبيق الزبائن" (finance) — rows per project with a client, sending
@@ -416,9 +417,8 @@ export function useReceiptUrls(paths: string[]) {
         .from("client-receipts")
         .createSignedUrls(paths, 3600);
       if (error) throw error;
-      return (data ?? [])
-        .map((d) => d.signedUrl)
-        .filter((u): u is string => !!u);
+      // Each link stays with its own receipt; a failed one is left out.
+      return pairSignedUrls(paths, data);
     },
   });
 }
@@ -431,15 +431,46 @@ function usePaymentAction<V>(fn: (v: V) => Promise<unknown>) {
   });
 }
 
-export const useConfirmPayment = () =>
-  usePaymentAction(
-    (v: { paymentId: string; incomeId: string; handedBy?: string | null }) =>
-      call<void>("client_payment_confirm", {
+export interface ReceivePaymentInput {
+  paymentId: string;
+  amount: number;
+  method: PaymentMethod;
+  incomeDate: string;
+  clientName: string | null;
+  description: string | null;
+  handedBy: string | null;
+}
+
+/**
+ * Records the income and marks the payment received in ONE server call
+ * (client_payment_receive, 20261213100000). The old two steps (addIncome,
+ * then client_payment_confirm) could record the money twice when the
+ * second step failed. Returns the new income's id.
+ */
+export function useReceivePayment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: ReceivePaymentInput) =>
+      call<string>("client_payment_receive", {
         p_payment_id: v.paymentId,
-        p_income_id: v.incomeId,
-        p_handed_by: v.handedBy ?? null,
+        p_amount: v.amount,
+        p_method: v.method,
+        p_income_date: v.incomeDate,
+        p_client_name: v.clientName,
+        p_description: v.description,
+        p_handed_by: v.handedBy,
       }),
-  );
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [KEY] });
+      // The income moved balances and counters too, as addIncome's
+      // refreshProjectMoney did: every cached project view, the project
+      // list and the company accounts.
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+      void qc.invalidateQueries({ queryKey: ["projects-list"] });
+      void qc.invalidateQueries({ queryKey: ["company"] });
+    },
+  });
+}
 
 export const useRejectPayment = () =>
   usePaymentAction((v: { paymentId: string; reason: string }) =>

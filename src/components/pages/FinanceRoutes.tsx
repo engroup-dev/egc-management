@@ -94,8 +94,11 @@ const FinanceRoutes = () => {
           <Route path="employee-deductions" element={<DeductionsPage />} />
         </Route>
 
-        {/* Clients' app — payment requests + publishing numbers. */}
-        <Route element={<RequirePermission permission="view_payments" />}>
+        {/* Clients' app — payment requests + publishing numbers. Its own
+            permission: the page sends requests, receives money (writes
+            incomes) and publishes to clients, which view_payments (held by
+            engineers too) shouldn't open. Server checks the same name. */}
+        <Route element={<RequirePermission permission="manage_client_app" />}>
           <Route path="client-app" element={<ClientAppPage />} />
         </Route>
       </Route>

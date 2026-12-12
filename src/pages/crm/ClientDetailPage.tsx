@@ -326,7 +326,9 @@ const ClientDetailPage = () => {
         </div>
 
         {/* Clients' app: login + what the client sees */}
-        <ClientAppCard client={client as unknown as Parameters<typeof ClientAppCard>[0]["client"]} />
+        {/* key: a fresh card per client, so moving between clients never
+            keeps the previous one's phone or unsaved switches. */}
+        <ClientAppCard key={client.id} client={client as unknown as Parameters<typeof ClientAppCard>[0]["client"]} />
 
         {/* Stats Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">

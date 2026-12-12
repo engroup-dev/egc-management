@@ -77,6 +77,6 @@ export const FINANCE_ITEMS: NavItem[] = [
     icon: Smartphone,
     path: "/finance/client-app",
     description: "طلب دفعات من الزبائن وتحديث أرقامهم في التطبيق",
-    permission: "view_payments",
+    permission: "manage_client_app",
   },
 ];

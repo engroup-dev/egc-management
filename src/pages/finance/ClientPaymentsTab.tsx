@@ -26,7 +26,6 @@ import {
   inputCls,
   selectCls,
 } from "../../components/performance/PerfUi";
-import { useBookProject } from "../../hooks/projects/useBookProjects";
 import {
   METHOD_LABEL,
   defaultReceiptReason,
@@ -35,13 +34,14 @@ import {
   useIssueCashReceipt,
   useCancelPayment,
   useClientPayments,
-  useConfirmPayment,
+  useReceivePayment,
   useReceiptUrls,
   useRejectPayment,
   type FinancePayment,
   type PaymentMethod,
   type PaymentStatus,
 } from "../../hooks/finance/useClientApp";
+import { libyaToday } from "../../hooks/finance/clientAppHelpers";
 
 // =====================================================================
 // "الدفعات" in تطبيق الزبائن — finance reviews what clients paid:
@@ -328,7 +328,10 @@ const isPdfPath = (path: string) => /\.pdf$/i.test(path);
 function Receipts({ paths }: { paths: string[] }) {
   const { data, isLoading, error } = useReceiptUrls(paths);
   const [open, setOpen] = useState<number | null>(null);
-  const urls = data ?? [];
+  // Each link travels with its own receipt; one whose link failed is left out.
+  const files = data ?? [];
+  const urls = files.map((f) => f.url);
+  const shownPaths = files.map((f) => f.path);
   if (error) return <ErrorLine error={error} />;
   return (
     <div className="mt-3 flex flex-wrap gap-2">
@@ -348,7 +351,7 @@ function Receipts({ paths }: { paths: string[] }) {
               onClick={() => setOpen(i)}
               title={`إيصال ${i + 1}`}
             >
-              {isPdfPath(paths[i] ?? "") ? (
+              {isPdfPath(shownPaths[i] ?? "") ? (
                 <div className="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:opacity-80">
                   <FileText className="h-7 w-7" />
                   <span className="text-xs font-semibold">PDF</span>
@@ -362,10 +365,15 @@ function Receipts({ paths }: { paths: string[] }) {
               )}
             </button>
           ))}
+      {!isLoading && files.length < paths.length && (
+        <p className="w-full text-xs text-amber-700">
+          تعذّر تحميل {paths.length - files.length} من الإيصالات.
+        </p>
+      )}
       {open !== null && urls[open] && (
         <Lightbox
           urls={urls}
-          paths={paths}
+          paths={shownPaths}
           index={open}
           onIndex={setOpen}
           onClose={() => setOpen(null)}
@@ -475,7 +483,11 @@ function Lightbox({
   );
 }
 
-/** Records the income (the usual desktop path) and links the payment to it. */
+/**
+ * Receives the payment: the server records the income and marks the payment
+ * received in one transaction (client_payment_receive), so the money can't
+ * be recorded twice. For cash it then issues the receipt the client gets.
+ */
 function ConfirmReceiveDialog({
   payment,
   onClose,
@@ -483,11 +495,10 @@ function ConfirmReceiveDialog({
   payment: FinancePayment;
   onClose: () => void;
 }) {
-  const { addIncome } = useBookProject(payment.project_id);
-  const confirm = useConfirmPayment();
+  const receive = useReceivePayment();
   const [amount, setAmount] = useState(String(payment.amount));
   const [method, setMethod] = useState<PaymentMethod>(payment.method);
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(libyaToday());
   const [clientName, setClientName] = useState(payment.client_name);
   // Cash: who handed the money over (the client himself or someone for him).
   const [handedBy, setHandedBy] = useState(payment.client_name);
@@ -500,10 +511,8 @@ function ConfirmReceiveDialog({
   const [reason, setReason] = useState(
     defaultReceiptReason(payment.project_name),
   );
-  // Kept once recorded, so a retry after a failed link doesn't record the money twice.
-  const [incomeId, setIncomeId] = useState<string | null>(null);
-  // Set once confirmed: a retry then only issues the receipt again.
-  const [confirmed, setConfirmed] = useState(false);
+  // Set once the payment is received: a retry then only issues the receipt.
+  const [receivedIncomeId, setReceivedIncomeId] = useState<string | null>(null);
   const issue = useIssueCashReceipt();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>(null);
@@ -516,18 +525,24 @@ function ConfirmReceiveDialog({
     !!date &&
     (!isCash || (!!handedBy.trim() && !!reason.trim()));
 
+  // Not closable while saving: closing mid-way used to lose track of an
+  // income already recorded.
+  const close = () => {
+    if (!busy) onClose();
+  };
+
   const submit = async () => {
     setBusy(true);
     setErr(null);
     try {
-      let id = incomeId;
+      let id = receivedIncomeId;
       if (!id) {
-        const { data, error } = await addIncome({
-          project_id: payment.project_id,
+        id = await receive.mutateAsync({
+          paymentId: payment.id,
           amount: n,
-          payment_method: method,
-          income_date: date,
-          client_name: clientName.trim(),
+          method,
+          incomeDate: date,
+          clientName: clientName.trim() || null,
           description:
             [
               isCash && handedBy.trim() ? `سلّمها: ${handedBy.trim()}` : "",
@@ -535,20 +550,9 @@ function ConfirmReceiveDialog({
             ]
               .filter(Boolean)
               .join(" — ") || null,
-          fund: "client",
-          currency: "LYD",
-        });
-        if (error || !data) throw error ?? new Error("تعذّر تسجيل الإيداع");
-        id = (data as { id: string }).id;
-        setIncomeId(id);
-      }
-      if (!confirmed) {
-        await confirm.mutateAsync({
-          paymentId: payment.id,
-          incomeId: id,
           handedBy: isCash ? handedBy.trim() : null,
         });
-        setConfirmed(true);
+        setReceivedIncomeId(id);
       }
       if (isCash) {
         try {
@@ -573,7 +577,7 @@ function ConfirmReceiveDialog({
   };
 
   return (
-    <Dialog isOpen onClose={onClose}>
+    <Dialog isOpen onClose={close}>
       <div className="space-y-4" dir="rtl">
         <h3 className="text-lg font-bold text-gray-900">تأكيد استلام الدفعة</h3>
         <p className="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-700">
@@ -584,13 +588,9 @@ function ConfirmReceiveDialog({
           <Receipts paths={payment.receipt_paths} />
         )}
 
-        {confirmed ? (
+        {receivedIncomeId ? (
           <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">
             تم تأكيد الاستلام. اضغط «إصدار الإيصال» لإعادة المحاولة.
-          </p>
-        ) : incomeId ? (
-          <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">
-            تم تسجيل الإيداع. اضغط «تأكيد» مرة أخرى لربطه بالطلب.
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -666,9 +666,10 @@ function ConfirmReceiveDialog({
             </div>
           </div>
         )}
-        {!incomeId && n !== Number(payment.amount) && valid && (
+        {!receivedIncomeId && n !== Number(payment.amount) && valid && (
           <p className="text-xs text-amber-700">
-            المبلغ يختلف عن مبلغ الطلب ({money(payment.amount)} د.ل).
+            المبلغ يختلف عن مبلغ الطلب ({money(payment.amount)} د.ل). سيُسجَّل
+            المبلغ الذي أدخلته ويُبلَّغ الزبون به.
           </p>
         )}
 
@@ -680,9 +681,9 @@ function ConfirmReceiveDialog({
             disabled={!valid}
             onClick={submit}
           >
-            {confirmed ? "إصدار الإيصال" : "تأكيد"}
+            {receivedIncomeId ? "إصدار الإيصال" : "تأكيد"}
           </Button>
-          <Button variant="muted" onClick={onClose} disabled={busy}>
+          <Button variant="muted" onClick={close} disabled={busy}>
             رجوع
           </Button>
         </div>
