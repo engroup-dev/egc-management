@@ -3,7 +3,8 @@
 -- =====================================================================
 -- Runs after 20261209100000 … 20261212100000. Changes:
 --   1. manage_client_app: one company-wide permission for everything that
---      writes in the client app (requests, receive / reject / cancel,
+--      writes in the client app, on top of (not instead of) the per-project
+--      view_project_finance check the functions already had (requests, receive / reject / cancel,
 --      publish, statement, cash receipt, templates, the storage folders).
 --      Granted to whoever may record incomes in treasury today
 --      (view_treasury): same roles, departments and user overrides, deny
@@ -136,6 +137,9 @@ begin
   if cp.id is null then
     raise exception 'الدفعة غير موجودة' using errcode = 'P0002';
   end if;
+  if not public.can_i('view_project_finance', cp.project_id) then
+    raise exception 'ليست لديك صلاحية على مالية هذا المشروع' using errcode = '42501';
+  end if;
   if cp.status not in ('sent', 'seen', 'submitted') then
     raise exception 'لا يمكن تأكيد هذه الدفعة (حالتها: %)', cp.status using errcode = '22023';
   end if;
@@ -252,6 +256,9 @@ begin
   if cp.id is null then
     raise exception 'الدفعة غير موجودة' using errcode = 'P0002';
   end if;
+  if not public.can_i('view_project_finance', cp.project_id) then
+    raise exception 'ليست لديك صلاحية على مالية هذا المشروع' using errcode = '42501';
+  end if;
   if cp.status <> 'submitted' then
     raise exception 'لا يوجد إيصال قيد المراجعة لرفضه';
   end if;
@@ -294,6 +301,9 @@ begin
   if cp.id is null then
     raise exception 'الدفعة غير موجودة' using errcode = 'P0002';
   end if;
+  if not public.can_i('view_project_finance', cp.project_id) then
+    raise exception 'ليست لديك صلاحية على مالية هذا المشروع' using errcode = '42501';
+  end if;
   if cp.status in ('received', 'cancelled') then
     raise exception 'لا يمكن إلغاء هذه الدفعة (حالتها: %)', cp.status;
   end if;
@@ -333,7 +343,9 @@ begin
       v_ids := v_ids || to_jsonb(v_id);
     exception when others then
       v_skipped := v_skipped || jsonb_build_object(
-        'project', (select p.name from public.projects p where p.id = v_id),
+        'project', case when public.can_i('view_project_finance', v_id)
+                        then (select p.name from public.projects p where p.id = v_id)
+                        else v_id::text end,
         'reason', sqlerrm);
     end;
   end loop;
@@ -366,7 +378,7 @@ begin
   if v_me is null then
     raise exception 'not signed in';
   end if;
-  if not public.can_i('manage_client_app') then
+  if not (public.can_i('manage_client_app') and public.can_i('view_project_finance', p_project_id)) then
     raise exception 'ليست لديك صلاحية على تطبيق الزبائن';
   end if;
 
@@ -451,7 +463,7 @@ declare
   v_me     uuid := auth.uid();
   v_client uuid;
 begin
-  if v_me is null or not public.can_i('manage_client_app') then
+  if v_me is null or not (public.can_i('manage_client_app') and public.can_i('view_project_finance', p_project_id)) then
     raise exception 'ليست لديك صلاحية على تطبيق الزبائن';
   end if;
   if p_amount is null or p_amount <= 0 then
@@ -531,7 +543,7 @@ declare
   v_snap uuid;
   v_old  text;
 begin
-  if not public.can_i('manage_client_app') then
+  if not (public.can_i('manage_client_app') and public.can_i('view_project_finance', p_project_id)) then
     raise exception 'ليست لديك صلاحية على تطبيق الزبائن';
   end if;
   if p_path is null or split_part(p_path, '/', 1) <> p_project_id::text then
@@ -580,7 +592,7 @@ begin
   if cp.id is null then
     raise exception 'الدفعة غير موجودة';
   end if;
-  if auth.uid() is null or not public.can_i('manage_client_app') then
+  if auth.uid() is null or not (public.can_i('manage_client_app') and public.can_i('view_project_finance', cp.project_id)) then
     raise exception 'ليست لديك صلاحية على تطبيق الزبائن';
   end if;
   if cp.status <> 'received' or cp.income_id is null then
