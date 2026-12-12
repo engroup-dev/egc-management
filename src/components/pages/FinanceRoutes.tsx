@@ -15,6 +15,7 @@ import OrdersPage from "../../pages/finance/orders/OrdersPage";
 import FinanceTrackingPage from "../../pages/finance/FinanceTrackingPage";
 import UndistributedExpensePaymentsPage from "../../pages/finance/UndistributedExpensePaymentsPage";
 import DeductionsPage from "../../pages/performance/DeductionsPage";
+import ClientAppPage from "../../pages/finance/ClientAppPage";
 
 const FinanceRoutes = () => {
   return (
@@ -91,6 +92,11 @@ const FinanceRoutes = () => {
         {/* Engineers' money deductions — finance marks them taken. */}
         <Route element={<RequirePermission permission="manage_employee_deductions" />}>
           <Route path="employee-deductions" element={<DeductionsPage />} />
+        </Route>
+
+        {/* Clients' app — payment requests + publishing numbers. */}
+        <Route element={<RequirePermission permission="view_payments" />}>
+          <Route path="client-app" element={<ClientAppPage />} />
         </Route>
       </Route>
     </Routes>

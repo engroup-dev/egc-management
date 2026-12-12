@@ -4,6 +4,7 @@ import {
   ClipboardList,
   CreditCard,
   PieChart,
+  Smartphone,
   Vault,
   Wallet,
 } from "lucide-react";
@@ -70,5 +71,12 @@ export const FINANCE_ITEMS: NavItem[] = [
     path: "/finance/employee-deductions",
     description: "خصومات مستحقة على مرتبات المهندسين — علّمها «انخصم»",
     permission: "manage_employee_deductions",
+  },
+  {
+    label: "تطبيق الزبائن",
+    icon: Smartphone,
+    path: "/finance/client-app",
+    description: "طلب دفعات من الزبائن وتحديث أرقامهم في التطبيق",
+    permission: "view_payments",
   },
 ];

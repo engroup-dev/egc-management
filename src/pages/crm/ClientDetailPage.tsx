@@ -6,6 +6,7 @@ import { supabase } from "../../lib/supabaseClient";
 import { useCan } from "../../hooks/permissions/useCan";
 import LoadingPage from "../../components/ui/LoadingPage";
 import ErrorPage from "../../components/ui/errorPage";
+import ClientAppCard from "../../components/crm/ClientAppCard";
 import { formatDate } from "../../utils/helpper";
 import {
   User,
@@ -128,6 +129,7 @@ const ClientDetailPage = () => {
       active: "bg-emerald-50 text-emerald-700 border-emerald-200",
       completed: "bg-blue-50 text-blue-700 border-blue-200",
       on_hold: "bg-amber-50 text-amber-700 border-amber-200",
+      paused: "bg-amber-50 text-amber-700 border-amber-200",
       cancelled: "bg-red-50 text-red-700 border-red-200",
     };
     return colors[status] || "bg-gray-50 text-gray-700 border-gray-200";
@@ -140,6 +142,7 @@ const ClientDetailPage = () => {
       case "completed":
         return <CheckCircle2 className="w-4 h-4" />;
       case "on_hold":
+      case "paused":
         return <Clock className="w-4 h-4" />;
       case "cancelled":
         return <AlertCircle className="w-4 h-4" />;
@@ -153,6 +156,7 @@ const ClientDetailPage = () => {
       active: "نشط",
       completed: "مكتمل",
       on_hold: "متوقف مؤقتاً",
+      paused: "متوقف",
       cancelled: "ملغي",
     };
     return labels[status] || status;
@@ -258,11 +262,11 @@ const ClientDetailPage = () => {
                       <div className="flex flex-wrap gap-4 text-sm text-gray-600">
                         <div className="flex items-center gap-2">
                           <Mail className="w-4 h-4 text-gray-400" />
-                          <span>{client.email}</span>
+                          <span dir="ltr">{client.email}</span>
                         </div>
                         <div className="flex items-center gap-2">
                           <Phone className="w-4 h-4 text-gray-400" />
-                          <span>{client.phone_number}</span>
+                          <span dir="ltr">{client.phone_number}</span>
                         </div>
                         <div className="flex items-center gap-2">
                           <Calendar className="w-4 h-4 text-gray-400" />
@@ -320,6 +324,9 @@ const ClientDetailPage = () => {
             </div>
           </div>
         </div>
+
+        {/* Clients' app: login + what the client sees */}
+        <ClientAppCard client={client as unknown as Parameters<typeof ClientAppCard>[0]["client"]} />
 
         {/* Stats Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">

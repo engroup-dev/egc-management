@@ -571,16 +571,32 @@ export function useTaskDirectory(options?: { spaceId?: string }) {
         .filter((t) => t.board_id === boardId && !t.parent_task_id)
         .reduce((max, t) => Math.max(max, t.sort_order), -1);
 
-      const { error } = await tasksDb.from("tasks").insert({
-        board_id: boardId,
-        parent_task_id: null,
-        title,
-        status_id: firstOpenStatus.id,
-        project_id: space.project_id,
-        created_by: user.id,
-        sort_order: maxSort + 1,
-      });
+      const { data: inserted, error } = await tasksDb
+        .from("tasks")
+        .insert({
+          board_id: boardId,
+          parent_task_id: null,
+          title,
+          status_id: firstOpenStatus.id,
+          project_id: space.project_id,
+          created_by: user.id,
+          sort_order: maxSort + 1,
+        })
+        .select("id")
+        .single();
       if (error) throw error;
+
+      // A project task goes to the engineers' phone, the same as one added
+      // from the dialog (migration 20261208100000). A template board's
+      // task is skipped by the function itself (is_template).
+      if (space.project_id && inserted?.id) {
+        const { error: publishError } = await (
+          supabase as unknown as {
+            rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: unknown }>;
+          }
+        ).rpc("publish_desktop_task", { p_task_id: inserted.id });
+        if (publishError) console.warn("publish_desktop_task", publishError);
+      }
     },
     onSuccess: invalidate,
   });

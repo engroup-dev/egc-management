@@ -115,6 +115,7 @@ export const SEGMENT_NAMES: Record<string, string> = {
   specializations: "التخصصات",
   subcategories: "التصنيفات الفرعية",
   "supply-chain": "سلسلة التوريد",
+  "client-app": "تطبيق الزبائن",
   task: "مهمة",
   tasks: "المهام",
   team: "الفريق",

@@ -2,7 +2,10 @@ import { useMemo, useState } from "react";
 import { Printer } from "lucide-react";
 import Button from "../../ui/Button";
 import Dialog from "../../ui/Dialog";
-import { fetchManagementApi } from "../../../lib/managementApiClient";
+import {
+  fetchManagementApi,
+  readManagementError,
+} from "../../../lib/managementApiClient";
 import { useCan } from "../../../hooks/permissions/useCan";
 import { ProjectWithDetailsForBook } from "../../../types/projects.type";
 import {
@@ -115,7 +118,9 @@ export default function PrintProjectDialog({
       );
 
       if (!response.ok) {
-        throw new Error(`${response.status} ${response.statusText}`);
+        // pdf-service answers 422 with the field it refused; show it, so a
+        // bad row can be found without opening the browser's network tab.
+        throw new Error(await readManagementError(response));
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);

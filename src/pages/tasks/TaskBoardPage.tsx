@@ -209,6 +209,17 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
 
       if (error) throw error;
 
+      // A project task added inline goes to the engineers' phone too, the
+      // same as one added from the dialog (migration 20261208100000).
+      if (inserted && data.projectId && !data.board.is_template) {
+        const { error: publishError } = await (
+          supabase as unknown as {
+            rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: unknown }>;
+          }
+        ).rpc("publish_desktop_task", { p_task_id: (inserted as TaskRow).id });
+        if (publishError) console.warn("publish_desktop_task", publishError);
+      }
+
       if (inserted) {
         queryClient.setQueryData<TaskBoardData>(["task-board", data.board.id], (prev) => {
           if (!prev) return prev;
