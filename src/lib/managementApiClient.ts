@@ -25,3 +25,36 @@ export const fetchManagementApi = async (
     },
   });
 };
+
+/**
+ * Readable reason of a failed pdf-service call. FastAPI answers
+ * { detail: "..." } or { detail: [{ loc: [...], msg: "..." }] } — the
+ * loc names the refused field (e.g. body → deposit → 3 → name).
+ */
+export const readManagementError = async (response: Response) => {
+  let detail = "";
+  try {
+    const text = await response.text();
+    try {
+      const body = JSON.parse(text) as {
+        detail?: string | { loc?: (string | number)[]; msg?: string }[];
+      };
+      if (typeof body.detail === "string") detail = body.detail;
+      else if (Array.isArray(body.detail))
+        detail = body.detail
+          .map((d) =>
+            [d.loc?.filter((x) => x !== "body").join(" → "), d.msg]
+              .filter(Boolean)
+              .join(": "),
+          )
+          .join(" | ");
+      else detail = text;
+    } catch {
+      detail = text;
+    }
+  } catch {
+    /* no body */
+  }
+  console.error("pdf-service", response.status, detail);
+  return `${response.status}${detail ? ` — ${detail.slice(0, 300)}` : ""}`;
+};
