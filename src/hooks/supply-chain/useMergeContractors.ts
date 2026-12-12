@@ -1,19 +1,9 @@
 import { PostgrestError } from "@supabase/supabase-js";
 import { useState } from "react";
 import { supabase } from "../../lib/supabaseClient";
+import { mergeContractorsArgs, type MergeContractorsInput } from "./mergeContractorsArgs";
 
-export interface MergeContractorsInput {
-  survivorId: string;
-  loserId: string;
-  firstName: string;
-  lastName: string | null;
-  email: string | null;
-  phoneNumber: string | null;
-  whatsappNumber: string | null;
-  bankId: string | null;
-  bankNumber: string | null;
-  bankHolderName: string | null;
-}
+export type { MergeContractorsInput };
 
 export function useMergeContractors() {
   const [loading, setLoading] = useState(false);
@@ -27,19 +17,19 @@ export function useMergeContractors() {
       data: { user },
     } = await supabase.auth.getUser();
 
-    const { data, error: rpcError } = await supabase.rpc("merge_contractors", {
-      p_survivor_id: input.survivorId,
-      p_loser_id: input.loserId,
-      p_first_name: input.firstName,
-      p_last_name: input.lastName ?? "",
-      p_email: input.email ?? "",
-      p_phone_number: input.phoneNumber ?? "",
-      p_whatsapp_number: input.whatsappNumber ?? "",
-      p_bank_id: input.bankId ?? "",
-      p_bank_number: input.bankNumber ?? "",
-      p_bank_holder_name: input.bankHolderName ?? "",
-      p_created_by: user?.id ?? "",
-    });
+    // The function refuses unauthenticated callers anyway; don't send an
+    // empty uuid that would fail before it is even reached.
+    if (!user?.id) {
+      const notSignedIn = new Error("لم يتم تسجيل الدخول");
+      setError(notSignedIn);
+      setLoading(false);
+      return { error: notSignedIn };
+    }
+
+    const { data, error: rpcError } = await supabase.rpc(
+      "merge_contractors",
+      mergeContractorsArgs(input, user.id),
+    );
 
     if (rpcError) {
       setError(rpcError);

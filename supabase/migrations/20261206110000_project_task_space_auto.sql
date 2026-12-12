@@ -9,8 +9,9 @@
 --   set — and the task goes in.
 --     tasks._ensure_project_space(project)  find it, or make it
 --   tasks._site_board and contracts._agreements_board are patched in
---   their live definitions: their "raise" becomes this call. If one
---   doesn't have the line, it's left as it is (said in the notice).
+--   their live definitions: their "raise" becomes this call. If either
+--   is missing or doesn't have the line, nothing is applied (as run on
+--   production 2026-12-06).
 --   The last statement: active projects still with no space (they get
 --   one on their first task).
 -- Run on STAGING first; on production when it looks right.
@@ -56,8 +57,7 @@ declare
 begin
   foreach fn in array array['tasks._site_board(uuid)', 'contracts._agreements_board(uuid)'] loop
     if to_regprocedure(fn) is null then
-      raise notice '% not found — skipped', fn;
-      continue;
+      raise exception '% not found — nothing applied', fn;
     end if;
     v_def := pg_get_functiondef(fn::regprocedure);
     continue when position('_ensure_project_space' in v_def) > 0;  -- already done
@@ -65,11 +65,9 @@ begin
       'raise exception ''[^'']*مساحة مهام[^'']*''\s*using errcode = ''P0002'';',
       'v_space := tasks._ensure_project_space(p_project_id);');
     if v_new = v_def then
-      raise notice '%: the "مساحة مهام" line not found — left as it is', fn;
-      continue;
+      raise exception '%: the "مساحة مهام" line not found — nothing applied', fn;
     end if;
     execute v_new;
-    raise notice '%: patched', fn;
   end loop;
 end $$;
 

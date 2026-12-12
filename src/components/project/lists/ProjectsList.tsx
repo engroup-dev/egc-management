@@ -19,12 +19,15 @@ interface ProjectsListProps {
    * component doesn't know or care which page is asking.
    */
   counters?: ProjectCountSource[];
+  /** A "نسخ" button on each cell (GenericTable's copyableCells). */
+  copyableCells?: boolean;
 }
 
 const ProjectsList = ({
   basePath = "/projects",
   version = "default",
   counters = [],
+  copyableCells = false,
 }: ProjectsListProps) => {
   const navigate = useNavigate();
   const { projects } = useProjects();
@@ -142,6 +145,7 @@ const ProjectsList = ({
         showGlobalFilter
         onRowClick={(row) => navigate(`${basePath}/${row.id}`)}
         initialSorting={[{ id: "serial_number", desc: true }]}
+        copyableCells={copyableCells}
       />
     </div>
   );
