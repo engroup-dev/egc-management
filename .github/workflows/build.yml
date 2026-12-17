@@ -47,6 +47,13 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          # Data and live refresh through the EGC API (api.engroup.ly); sign-in
+          # stays on Supabase (VITE_API_AUTH unset). To go back to Supabase for
+          # data, delete these three lines and release a new version. The
+          # Reverb key is public by design, like the Supabase anon key.
+          VITE_API_URL: https://api.engroup.ly
+          VITE_REVERB_URL: wss://api.engroup.ly
+          VITE_REVERB_KEY: a1c24763cd1b34d8dbfd98f63cde0a64
 
       - name: List built files
         shell: bash
