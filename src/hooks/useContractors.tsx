@@ -66,20 +66,30 @@ const fetchContractors = async (): Promise<
             } as unknown as contractorWithSpecializations;
 
             // Attempt upsert into contractors table so foreign key constraints always succeed
-            // (always Supabase: the API can't create a contractor with a given id yet)
-            supabase
-              .from("contractors")
-              .upsert({
-                id: newContractor.id,
-                first_name: newContractor.first_name,
-                last_name: newContractor.last_name,
-                email: newContractor.email,
-                phone_number: newContractor.phone_number,
-                status: "active",
-                user_id: newContractor.user_id,
-              }, { onConflict: "id" })
-              .then(() => {})
-              .catch(() => {});
+            if (API_ENABLED) {
+              api
+                .put(`/contractors/${newContractor.id}/from-employee`, {
+                  first_name: newContractor.first_name,
+                  last_name: newContractor.last_name,
+                  email: newContractor.email,
+                  phone_number: newContractor.phone_number,
+                })
+                .catch(() => undefined);
+            } else {
+              supabase
+                .from("contractors")
+                .upsert({
+                  id: newContractor.id,
+                  first_name: newContractor.first_name,
+                  last_name: newContractor.last_name,
+                  email: newContractor.email,
+                  phone_number: newContractor.phone_number,
+                  status: "active",
+                  user_id: newContractor.user_id,
+                }, { onConflict: "id" })
+                .then(() => {})
+                .catch(() => {});
+            }
 
             contractorsList.push(newContractor);
           }

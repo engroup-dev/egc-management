@@ -11,9 +11,8 @@ const contracts = () =>
     schema: (s: string) => { rpc: (fn: string, args?: Record<string, unknown>) => RpcResult };
   }).schema("contracts");
 
-// The three boq_type functions stay on Supabase with the API on too: it has
-// no route for them yet.
 async function call<T>(fn: string, args: Record<string, unknown>): Promise<T> {
+  if (API_ENABLED) return apiRpc<T>(fn, args);
   const { data, error } = await contracts().rpc(fn, args);
   if (error) throw new Error(error.message);
   return data as T;
@@ -105,9 +104,7 @@ export function useAgreementSections(agreementId: string | null) {
     queryFn: async () => {
       try {
         return (
-          (API_ENABLED
-            ? await apiRpc<Record<string, string>>("agreement_item_sections", { p_agreement_id: agreementId })
-            : await call<Record<string, string>>("agreement_item_sections", { p_agreement_id: agreementId })) ?? {}
+          (await call<Record<string, string>>("agreement_item_sections", { p_agreement_id: agreementId })) ?? {}
         );
       } catch {
         return {} as Record<string, string>;

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../../../../hooks/useAuth";
 import { supabase } from "../../../../lib/supabaseClient";
+import { api, API_ENABLED, ApiError } from "../../../../lib/apiClient";
 import Button from "../../../ui/Button";
 import { ContractPayment } from "../../../../types/contracts.type";
 
@@ -22,8 +23,6 @@ const ContractPaymentActionsCell = ({
   // pending, and not edited in the field app since (an edit sets
   // updated_at). Otherwise nothing is written and the approver is told to
   // reopen it, so no one approves an amount they haven't seen.
-  // Stays on Supabase when the API is on: POST /contract-payments/{id}/approve
-  // and /decline check "pending" but not updated_at.
   function decide(fields: Record<string, unknown>) {
     let query = supabase
       .schema("contracts")
@@ -35,6 +34,21 @@ const ContractPaymentActionsCell = ({
     return query.select("id");
   }
 
+  // The same through the API, which also saves the bank details on the
+  // contractor. False when the payment changed since it was loaded.
+  async function decideThroughApi(decision: "approve" | "decline") {
+    try {
+      await api.post(`/contract-payments/${payment.id}/${decision}`, {
+        updated_at: payment.updated_at ?? null,
+      });
+      return true;
+    } catch (err) {
+      // 404: gone, or hidden from this user; Supabase updated nothing then too.
+      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) return false;
+      throw err;
+    }
+  }
+
   function staleNotice() {
     setNotice("تم تعديل الدفعة أو البت فيها بعد فتحها — أعد فتحها وراجعها");
     onRefresh?.();
@@ -44,6 +58,11 @@ const ContractPaymentActionsCell = ({
     if (!user?.id) return;
     setBusy("accept");
     try {
+      if (API_ENABLED) {
+        if (!(await decideThroughApi("approve"))) return staleNotice();
+        onRefresh?.();
+        return;
+      }
       const { data, error } = await decide({
         status: "approved",
         approved_by: user.id,
@@ -84,6 +103,11 @@ const ContractPaymentActionsCell = ({
   async function handleDecline() {
     setBusy("decline");
     try {
+      if (API_ENABLED) {
+        if (!(await decideThroughApi("decline"))) return staleNotice();
+        onRefresh?.();
+        return;
+      }
       const { data, error } = await decide({ status: "declined" });
       if (error) throw error;
       if (!data?.length) return staleNotice();

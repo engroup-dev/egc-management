@@ -97,13 +97,12 @@ async function apiLookup<T>(path: string, key: string, ids: string[]): Promise<T
 /** Both sides of the links touching the tasks, as the two Supabase queries return them. */
 async function apiDependencyRows(taskIds: string[]): Promise<{ waiting: DependencyPair[]; holding: DependencyPair[] }> {
   const rows = await apiLookup<DependencyPair & { id: string }>("/tasks/dependencies/lookup", "task_ids", taskIds);
-  // A link can come back from two chunks; the same LINK_COLUMNS as below.
+  // A link can come back from two chunks.
   const unique = Array.from(new Map(rows.map((r) => [r.id, r])).values());
   const shown = new Set(taskIds);
-  const pick = (r: DependencyPair): DependencyPair => ({ blocked_task_id: r.blocked_task_id, blocking_task_id: r.blocking_task_id });
   return {
-    waiting: unique.filter((r) => shown.has(r.blocked_task_id)).map(pick),
-    holding: unique.filter((r) => shown.has(r.blocking_task_id)).map(pick),
+    waiting: unique.filter((r) => shown.has(r.blocked_task_id)),
+    holding: unique.filter((r) => shown.has(r.blocking_task_id)),
   };
 }
 

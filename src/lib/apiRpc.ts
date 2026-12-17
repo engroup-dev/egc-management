@@ -93,6 +93,14 @@ const ROUTES: Record<string, Call> = {
       lie: a.p_lie,
     }),
   agreement_item_sections: (a) => api.get(`/agreements/${a.p_agreement_id}/item-sections`),
+  boq_type_links: (a) => api.get(`/projects/${a.p_project_id}/boq-type-links`),
+  boq_type_preview: (a) => api.get(`/boq/types/${a.p_type_id}/agreement-preview`),
+  add_boq_type_to_agreement: (a) =>
+    api.post(`/boq/types/${a.p_type_id}/agreement`, {
+      contractor_id: a.p_contractor_id,
+      title: a.p_title,
+      unit_map: a.p_unit_map,
+    }),
 
   // ─── Site workers ───
   task_site_workers: (a) => api.get(`/site-tasks/${a.p_task_id}/workers`),
