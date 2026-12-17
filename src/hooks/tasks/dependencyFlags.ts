@@ -61,7 +61,7 @@ export interface DependencyFlagsResult {
 
 const isFinished = (category: string | undefined) => category === "done" || category === "closed";
 
-const LINK_COLUMNS = "blocked_task_id, blocking_task_id";
+const LINK_COLUMNS = "blocked_task_id, blocking_task_id, link_type, zone_chain";
 
 async function fetchInChunks<T>(
   ids: string[],
@@ -134,10 +134,10 @@ export async function loadDependencyFlags(
       ])
     : await Promise.all([
         fetchInChunks<DependencyPair>(taskIds, 100, (chunk) =>
-          tasksDb.from("task_dependencies").select(LINK_COLUMNS).in("blocked_task_id", chunk)
+          tasksDb.from("task_dependencies").select(LINK_COLUMNS).in("blocked_task_id", chunk).returns<DependencyPair[]>()
         ),
         fetchInChunks<DependencyPair>(taskIds, 100, (chunk) =>
-          tasksDb.from("task_dependencies").select(LINK_COLUMNS).in("blocking_task_id", chunk)
+          tasksDb.from("task_dependencies").select(LINK_COLUMNS).in("blocking_task_id", chunk).returns<DependencyPair[]>()
         ),
       ]);
   if (waitingResult.error) throw waitingResult.error;

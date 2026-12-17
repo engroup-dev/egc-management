@@ -3,6 +3,7 @@ import { supabase } from "../../lib/supabaseClient";
 import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import { PostgrestError } from "@supabase/supabase-js";
+import { planPayrollReversal } from "./payrollReversal";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -138,7 +139,7 @@ export function useDistributionHistory() {
    *     - employee  → subtract from employee_account (cash_balance or bank_balance)
    *     - bank      → subtract from company_account type='bank'
    *     - company   → subtract from company_account type='main'
-   *  3. Delete pending payroll records linked to this period's employees + pay_date
+   *  3. Take this period's amounts off its employees' pending payroll of that day
    *  4. Restore project_percentage.period_percentage += total_amount
    *  5. Mark project_percentage_logs.distributed = false for this project
    *  6. Set period status = 'reversed'
@@ -268,21 +269,48 @@ export function useDistributionHistory() {
         .eq("id", bankAccount.id);
       if (bankUpdateError) throw bankUpdateError;
 
-      // ── 3. Void pending payroll records ──────────────────────────────────
-      // Target: payroll rows for employees in this period, pay_date = period.end_date, status='pending'
-      const employeeIds = period.items.flatMap((i) =>
-        i.item_type === "employee" && i.user_id ? [i.user_id] : [],
-      );
+      // ── 3. Take the period's amounts off pending payroll ─────────────────
+      // Pending rows of this period's employees with pay_date = period.end_date.
+      const amountByEmployee = new Map<string, number>();
+      for (const i of period.items) {
+        if (i.item_type !== "employee" || !i.user_id) continue;
+        amountByEmployee.set(
+          i.user_id,
+          (amountByEmployee.get(i.user_id) ?? 0) + Number(i.cash_amount) + Number(i.bank_amount),
+        );
+      }
 
-      if (employeeIds.length > 0) {
-        const { error: payrollError } = await supabase
+      if (amountByEmployee.size > 0) {
+        const { data: pending, error: pendingError } = await supabase
           .from("payroll")
-          .delete()
-          .in("employee_id", employeeIds)
+          .select("id, created_at, employee_id, percentage_salary, total_salary")
+          .in("employee_id", Array.from(amountByEmployee.keys()))
           .eq("pay_date", period.end_date)
           .eq("status", "pending");
+        if (pendingError) throw pendingError;
 
-        if (payrollError) throw payrollError;
+        for (const [employeeId, amount] of amountByEmployee) {
+          const plan = planPayrollReversal(
+            (pending ?? []).filter((r) => r.employee_id === employeeId),
+            amount,
+          );
+          if (plan.deleteIds.length > 0) {
+            const { error: payrollError } = await supabase
+              .from("payroll")
+              .delete()
+              .in("id", plan.deleteIds)
+              .eq("status", "pending");
+            if (payrollError) throw payrollError;
+          }
+          for (const { id, ...amounts } of plan.updates) {
+            const { error: payrollError } = await supabase
+              .from("payroll")
+              .update(amounts)
+              .eq("id", id)
+              .eq("status", "pending");
+            if (payrollError) throw payrollError;
+          }
+        }
       }
 
       // ── 4. Restore project_percentage.period_percentage ──────────────────

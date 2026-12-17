@@ -145,7 +145,7 @@ export default function EngineerProjectsAccess({
   const { data: allProjectsWithTeams, isLoading: projectsLoading } = useAllProjectTeams();
 
   // 2. Project Roles (for adding member)
-  const { data: projectRolesAdmin } = useProjectRolesAdmin();
+  const { roles: projectRolesAdmin } = useProjectRolesAdmin();
 
   // 3. Permission Catalog
   const { data: catalog } = usePermissionCatalog();
