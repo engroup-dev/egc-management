@@ -1,12 +1,18 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Employees } from "../types/global.type";
 import { supabase } from "../lib/supabaseClient";
+import { api, API_ENABLED } from "../lib/apiClient";
 import { specialitiesQueryOptions } from "./useSpecializations";
 import { settingsRolesQueryOptions } from "./settings/useRoles";
 
 export const hrManagersKey = ["hr", "managers"] as const;
 
 async function fetchManagers(): Promise<Employees[]> {
+  if (API_ENABLED) {
+    // Employees holding the "Manager" role, in one call.
+    const { data } = await api.get<{ data: Employees[] }>("/employees/managers");
+    return data ?? [];
+  }
   const { data: roleData, error: roleError } = await supabase
     .from("roles")
     .select("*")

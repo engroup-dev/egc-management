@@ -1,5 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { employeesWithRole } from "../../components/hr/list/EmployeesList";
 
 // Not ["employees"]: that key holds plain rows (useEmployees); this list
@@ -7,6 +8,13 @@ import type { employeesWithRole } from "../../components/hr/list/EmployeesList";
 export const hrEmployeesListKey = ["hr", "employees-list"] as const;
 
 async function fetchEmployeesList(): Promise<employeesWithRole[]> {
+  if (API_ENABLED) {
+    return (
+      await api.get<{ data: employeesWithRole[] }>("/employees", {
+        query: { with_role: 1 },
+      })
+    ).data;
+  }
   const { data, error } = await supabase
     .from("employees")
     .select("*, users(roles!users_role_id_fkey(*))");

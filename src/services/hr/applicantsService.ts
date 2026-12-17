@@ -1,5 +1,6 @@
 import { supabase } from "../../lib/supabaseClient";
-import type { ApplicationStatus } from "../../types/hr.type";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
+import type { Applicant, ApplicationStatus } from "../../types/hr.type";
 import type { ApplicantFormValues } from "../../types/schema/applicant.schema";
 
 const hrDb = () => supabase.schema("hr");
@@ -11,6 +12,37 @@ const normalize = (v?: string | null) => {
 };
 
 export const createApplicant = async (data: ApplicantFormValues) => {
+  if (API_ENABLED) {
+    try {
+      const { data: applicant } = await api.post<{ data: Applicant }>("/hr/applicants", {
+        full_name: data.fullName.trim(),
+        gender: data.gender ?? null,
+        birth_date: normalize(data.birthDate),
+        phone_whatsapp: normalize(data.phoneWhatsapp),
+        specialization: normalize(data.specialization),
+        university: normalize(data.university),
+        university_id: normalize(data.universityId),
+        gpa_grade: normalize(data.gpaGrade),
+        gpa_tier_id: normalize(data.gpaTierId),
+        graduation_year: data.graduationYear ?? null,
+        job_request_id: data.jobRequestId,
+        experience_level: data.experienceLevel ?? null,
+        current_employment_status: data.currentEmploymentStatus ?? null,
+        application_source: normalize(data.applicationSource),
+        general_notes: normalize(data.generalNotes),
+      });
+      return { success: true, data: applicant, message: "تم تسجيل بيانات المتقدم بنجاح" };
+    } catch (error) {
+      console.error("Error creating applicant:", error);
+      const missingJob = (error as Error).message === "الوظيفة الشاغرة المختارة غير موجودة";
+      return {
+        success: false,
+        error,
+        message: missingJob ? "الوظيفة الشاغرة المختارة غير موجودة" : "فشل في تسجيل بيانات المتقدم",
+      };
+    }
+  }
+
   const { data: jobRequest, error: jobRequestError } = await hrDb()
     .from("job_requests")
     .select("position_title")
@@ -66,6 +98,7 @@ export const createApplicant = async (data: ApplicantFormValues) => {
 };
 
 export const listApplicants = async () => {
+  if (API_ENABLED) return asResult<Applicant[]>(api.get("/hr/applicants"));
   return hrDb()
     .from("applicants")
     .select("*")
@@ -73,6 +106,7 @@ export const listApplicants = async () => {
 };
 
 export const getApplicant = async (id: string) => {
+  if (API_ENABLED) return asResult<Applicant>(api.get(`/hr/applicants/${id}`));
   return hrDb().from("applicants").select("*").eq("id", id).single();
 };
 
@@ -80,6 +114,7 @@ export const updateApplicantStatus = async (
   id: string,
   status: ApplicationStatus,
 ) => {
+  if (API_ENABLED) return asResult(api.patch(`/hr/applicants/${id}`, { application_status: status }));
   return hrDb()
     .from("applicants")
     .update({ application_status: status })
@@ -88,6 +123,7 @@ export const updateApplicantStatus = async (
 
 /** Attaches/replaces the applicant's CV, uploaded separately after they submitted their info. */
 export const updateApplicantCv = async (id: string, cvFileUrl: string) => {
+  if (API_ENABLED) return asResult(api.patch(`/hr/applicants/${id}`, { cv_file_url: cvFileUrl }));
   return hrDb()
     .from("applicants")
     .update({ cv_file_url: cvFileUrl })
@@ -99,6 +135,11 @@ export const linkHiredEmployee = async (
   applicantId: string,
   employeeId: string,
 ) => {
+  if (API_ENABLED) {
+    return asResult(
+      api.patch(`/hr/applicants/${applicantId}`, { hired_employee_id: employeeId, application_status: "hired" }),
+    );
+  }
   return hrDb()
     .from("applicants")
     .update({ hired_employee_id: employeeId, application_status: "hired" })

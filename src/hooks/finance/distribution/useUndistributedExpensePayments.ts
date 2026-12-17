@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { PostgrestError, PostgrestResponse } from "@supabase/supabase-js";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { TIERS } from "../../../lib/queryClient";
 
 // Supabase/PostgREST rejects `.in()` filters once the query string gets too
@@ -130,6 +131,42 @@ async function fetchRangeLogs(
   );
 }
 
+// Projects the all-projects view leaves out.
+const EXCLUDED_PROJECT_IDS = [
+  "5451aaae-c632-46f4-9913-8670cffcc8e7",
+  "e0a50575-bcc1-474a-98b8-8f57770a14fa",
+  "eed51009-4cfa-497c-87a1-cbf5a756f3da",
+  "f2d38514-32e0-4eeb-b6cd-fcdbed6a93ab",
+];
+
+// The API applies the same rules server-side (including the range rules
+// below) and answers rows already in UndistributedExpensePaymentRow shape,
+// newest first.
+async function fetchPendingLogsFromApi(
+  projectId: string | undefined,
+  ranges: SectionRanges | null | undefined,
+): Promise<UndistributedExpensePaymentRow[]> {
+  // api.get's `query` sets one value per key, so the repeated
+  // exclude_project[] keys are built here and the whole string goes in
+  // the path.
+  const params = new URLSearchParams();
+  if (projectId) {
+    params.set("project_id", projectId);
+    for (const section of ["expenses", "maps", "refunds"] as RangeSection[]) {
+      const r = ranges?.[section];
+      if (!isActiveRange(r)) continue;
+      if (r.from != null) params.set(`${section}_from`, String(r.from));
+      if (r.to != null) params.set(`${section}_to`, String(r.to));
+    }
+  } else {
+    for (const id of EXCLUDED_PROJECT_IDS) params.append("exclude_project[]", id);
+  }
+  const { data } = await api.get<{ data: UndistributedExpensePaymentRow[] }>(
+    `/distribution/pending-logs?${params.toString()}`,
+  );
+  return data ?? [];
+}
+
 // With a serial range on a section (project view only) the "undistributed"
 // restriction is dropped for that section: every expense/map/refund whose
 // serial falls inside the range is returned along with its logs, distributed
@@ -138,6 +175,8 @@ async function fetchUndistributedExpensePayments(
   projectId: string | undefined,
   ranges: SectionRanges | null | undefined,
 ): Promise<UndistributedExpensePaymentRow[]> {
+  if (API_ENABLED) return fetchPendingLogsFromApi(projectId, ranges);
+
   const activeSections: [RangeSection, SerialRange][] = projectId
     ? (["expenses", "maps", "refunds"] as RangeSection[]).flatMap((k) => {
         const r = ranges?.[k];

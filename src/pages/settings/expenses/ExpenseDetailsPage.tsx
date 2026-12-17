@@ -3,6 +3,7 @@ import { useState, useMemo } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { TIERS } from "../../../lib/queryClient";
 import { formatCurrency } from "../../../utils/helpper";
 import GenericTable from "../../../components/tables/table";
@@ -54,6 +55,13 @@ interface ExpenseStats {
 // ─────────────────────────────────────────────
 
 async function fetchExpenseStats(expenseId: string): Promise<ExpenseStats> {
+  if (API_ENABLED) {
+    const { data } = await api.get<{
+      data: { expense: Expense; rows: RawExpenseRow[] };
+    }>(`/expense-categories/${expenseId}/usage`);
+    return buildExpenseStats(data.expense, data.rows ?? []);
+  }
+
   const { data: expenseData, error: expenseError } = await supabase
     .from("expenses")
     .select("id, name, created_at, usage_count")
@@ -76,6 +84,13 @@ async function fetchExpenseStats(expenseId: string): Promise<ExpenseStats> {
 
   const rows = (peRows ?? []) as RawExpenseRow[];
 
+  return buildExpenseStats(expenseData, rows);
+}
+
+function buildExpenseStats(
+  expenseData: Expense,
+  rows: RawExpenseRow[],
+): ExpenseStats {
   // بناء بيانات الرسم البياني من كل السجلات (بدون فلترة)
   const monthMap = new Map<string, ExpenseOverTime>();
   for (const row of rows) {

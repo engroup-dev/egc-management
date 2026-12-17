@@ -4,6 +4,7 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { Products, ProductSizes } from "../../../types/global.type";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { ShopProductFormValues } from "../../../types/schema/shop/product.schema";
 
 const PRODUCTS_SELECT = `
@@ -22,6 +23,10 @@ const PRODUCTS_SELECT = `
 export const shopProductsKey = ["shop", "products"] as const;
 
 async function fetchShopProducts(): Promise<Products[]> {
+  if (API_ENABLED) {
+    // Superset of PRODUCTS_SELECT (adds the division and the sizes).
+    return (await api.get<{ data: Products[] }>("/shop/products")).data ?? [];
+  }
   const { data, error } = await supabase
     .from("shop_products")
     .select(PRODUCTS_SELECT);
@@ -60,6 +65,25 @@ export function useProducts() {
     const { sizes, ...productFields } = formValues;
 
     try {
+      if (API_ENABLED) {
+        // Product and sizes in one transaction; the sizes come back on it.
+        const { data: created, error: createError } = await asResult<
+          Products & { shop_product_sizes: ProductSizes[] }
+        >(api.post("/shop/products", { ...productFields, sizes }));
+
+        if (createError || !created) {
+          console.error("Error adding shop product:", createError);
+          setMutationError(createError as PostgrestError | null);
+          return null;
+        }
+
+        queryClient.setQueryData<Products[]>(shopProductsKey, (prev) =>
+          prev ? [...prev, created as Products] : prev,
+        );
+        queryClient.invalidateQueries({ queryKey: ["shop"] });
+        return { product: created, sizes: created.shop_product_sizes ?? [] };
+      }
+
       const { data: product, error: insertError } = await supabase
         .from("shop_products")
         .insert([productFields])
@@ -108,16 +132,20 @@ export function useProducts() {
       setActive(id, isActive);
 
       try {
-        const { data, error: updateError } = await supabase
-          .from("shop_products")
-          .update({ is_active: isActive })
-          .eq("id", id)
-          .select(PRODUCTS_SELECT)
-          .single();
+        const { data, error: updateError } = API_ENABLED
+          ? await asResult<Products>(
+              api.patch(`/shop/products/${id}`, { is_active: isActive }),
+            )
+          : await supabase
+              .from("shop_products")
+              .update({ is_active: isActive })
+              .eq("id", id)
+              .select(PRODUCTS_SELECT)
+              .single();
 
         if (updateError) {
           console.error("Error toggling product status:", updateError);
-          setMutationError(updateError);
+          setMutationError(updateError as PostgrestError);
           setActive(id, !isActive);
           return null;
         }

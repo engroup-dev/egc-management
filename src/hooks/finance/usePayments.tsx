@@ -1,7 +1,12 @@
 import { useState } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Account, ProjectExpenses } from "../../types/global.type";
+import type {
+  Account,
+  ExpensePayments,
+  ProjectExpenses,
+} from "../../types/global.type";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import { projectExpensePayments } from "../../types/extended.type";
 import { PostgrestError } from "@supabase/supabase-js";
@@ -20,6 +25,20 @@ interface ExpensePaymentsData {
 async function fetchExpensePayments(
   expenseId: string,
 ): Promise<ExpensePaymentsData> {
+  if (API_ENABLED) {
+    const { data } = await api.get<{
+      data: {
+        expense: ProjectExpenses;
+        payments: projectExpensePayments[];
+        accounts: Account[];
+      };
+    }>(`/project-expenses/${expenseId}/payments`);
+    return {
+      payment: data.payments,
+      expense: data.expense,
+      accounts: data.accounts ?? [],
+    };
+  }
   const { data, error } = await supabase
     .from("expense_payments")
     .select("*, accounts(currency, id, type), users(*)")
@@ -83,6 +102,20 @@ export function useExpensePayments(expenseId: string) {
 
       if (!form.currency) return { success: false, error: "العملة مطلوبة" };
       if (!form.account_id) return { success: false, error: "الحساب مطلوب" };
+
+      // One call: payment, percentage log, account, expense status and
+      // counters in one transaction. A refusal lands in the catch below.
+      if (API_ENABLED) {
+        const { data: expensePayment } = await api.post<{
+          data: ExpensePayments;
+        }>(`/project-expenses/${expenseId}/payments`, {
+          amount: paidAmount,
+          currency: form.currency,
+          account_id: form.account_id,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["finance"] });
+        return { success: true, error: null, data: expensePayment };
+      }
 
       // 1) Get account (for method + currency)
       const { data: accountData, error: accountError } = await supabase
@@ -279,6 +312,18 @@ export function useExpensePayments(expenseId: string) {
 
       if (!form.currency) return { success: false, error: "العملة مطلوبة" };
       if (!form.account_id) return { success: false, error: "الحساب مطلوب" };
+
+      if (API_ENABLED) {
+        const { data: updatedPayment } = await api.patch<{
+          data: ExpensePayments;
+        }>(`/expense-payments/${paymentId}`, {
+          amount: newPaidAmount,
+          currency: form.currency,
+          account_id: form.account_id,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["finance"] });
+        return { success: true, error: null, data: updatedPayment };
+      }
 
       // 1) fetch payment
       const { data: paymentData, error: paymentError } = await supabase
@@ -632,6 +677,30 @@ export function useExpensePayments(expenseId: string) {
     try {
       if (!user?.id) return { success: false, error: "غير مصرح" };
       if (!paymentId) return { success: false, error: "الدفعة غير متوفرة" };
+
+      // One call: reverses the account, percentages and expense totals.
+      if (API_ENABLED) {
+        try {
+          await api.delete(`/expense-payments/${paymentId}`);
+        } catch (e) {
+          return {
+            success: false,
+            error: e instanceof Error ? e.message : String(e),
+          };
+        }
+        queryClient.setQueryData<ExpensePaymentsData>(
+          expensePaymentsKey(expenseId),
+          (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  payment: prev.payment.filter((p) => p.id !== paymentId),
+                }
+              : prev,
+        );
+        void queryClient.invalidateQueries({ queryKey: ["finance"] });
+        return { success: true, error: null };
+      }
 
       const { data: paymentData, error: paymentError } = await supabase
         .from("expense_payments")

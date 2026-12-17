@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { API_ENABLED } from "../../lib/apiClient";
+import { apiRpc } from "../../lib/apiRpc";
 
 // =====================================================================
 // Workers on site (migration 20261124120000_site_workers.sql)
@@ -11,6 +13,7 @@ import { supabase } from "../../lib/supabaseClient";
 
 type Rpc = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }> };
 async function rpc<T>(fn: string, args?: Record<string, unknown>) {
+  if (API_ENABLED) return apiRpc<T>(fn, args);
   const { data, error } = await (supabase as unknown as Rpc).rpc(fn, args);
   if (error) throw error;
   return data as T;

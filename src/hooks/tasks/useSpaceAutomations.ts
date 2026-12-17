@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Database, Json } from "../../lib/supabase";
 import { useAuth } from "../useAuth";
 
@@ -42,6 +43,15 @@ export interface AutomationPickerData {
   templates: { id: string; name: string }[];
 }
 
+interface AutomationsPayload {
+  automations: Automation[];
+  employees: { id: string; first_name: string; last_name: string | null }[];
+  boards: { id: string; name: string }[];
+  field_definitions: { id: string; name_ar: string }[];
+  template_boards: { id: string; name: string }[];
+  runs: AutomationRun[];
+}
+
 export function useSpaceAutomations(spaceId: string | undefined) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -54,6 +64,20 @@ export function useSpaceAutomations(spaceId: string | undefined) {
     enabled: !!spaceId,
     queryFn: async (): Promise<{ automations: Automation[]; runs: AutomationRun[]; pickers: AutomationPickerData }> => {
       if (!spaceId) throw new Error("no space id");
+
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: AutomationsPayload }>(`/tasks/spaces/${spaceId}/automations`);
+        return {
+          automations: data.automations,
+          runs: data.runs,
+          pickers: {
+            employees: data.employees.map((e) => ({ id: e.id, name: `${e.first_name} ${e.last_name ?? ""}`.trim() })),
+            boards: data.boards,
+            fields: data.field_definitions,
+            templates: data.template_boards,
+          },
+        };
+      }
 
       const [
         { data: automations, error: automationsError },
@@ -107,6 +131,19 @@ export function useSpaceAutomations(spaceId: string | undefined) {
       actionConfig: Json;
     }) => {
       if (!spaceId) throw new Error("no space id");
+      if (API_ENABLED) {
+        await api.post("/tasks/automations", {
+          scope_type: "space",
+          scope_id: spaceId,
+          name: input.name,
+          trigger_type: input.triggerType,
+          trigger_config: input.triggerConfig,
+          conditions: [],
+          action_type: input.actionType,
+          action_config: input.actionConfig,
+        });
+        return;
+      }
       const { error } = await tasksDb.from("automations").insert({
         scope_type: "space",
         scope_id: spaceId,
@@ -125,6 +162,10 @@ export function useSpaceAutomations(spaceId: string | undefined) {
 
   const toggleActive = useMutation({
     mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
+      if (API_ENABLED) {
+        await api.patch(`/tasks/automations/${id}`, { is_active: isActive });
+        return;
+      }
       const { error } = await tasksDb.from("automations").update({ is_active: isActive }).eq("id", id);
       if (error) throw error;
     },
@@ -133,6 +174,10 @@ export function useSpaceAutomations(spaceId: string | undefined) {
 
   const remove = useMutation({
     mutationFn: async (id: string) => {
+      if (API_ENABLED) {
+        await api.delete(`/tasks/automations/${id}`);
+        return;
+      }
       const { error } = await tasksDb.from("automations").delete().eq("id", id);
       if (error) throw error;
     },

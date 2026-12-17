@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import { projectTeamKey } from "../team/useTeamAssignments";
 
@@ -21,6 +22,10 @@ export function useProjectMemberIds(projectId: string | null | undefined, enable
     enabled: Boolean(projectId) && enabled,
     ...TIERS.B,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: string[] }>(`/projects/${projectId}/member-ids`);
+        return new Set(data ?? []);
+      }
       const { data, error } = await permissionsDb
         .from("project_role_holders")
         .select("user_id")

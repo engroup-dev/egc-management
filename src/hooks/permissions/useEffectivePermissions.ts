@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
 import { supabase } from "../../lib/supabaseClient";
 import { TIERS } from "../../lib/queryClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type {
   EffectivePermissionRow,
   GrantScope,
@@ -43,6 +44,12 @@ export function useEffectivePermissions(userId: string | undefined) {
     enabled: Boolean(userId),
     ...TIERS.E,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const res = await api.get<{ data: EffectivePermissionRow[] }>(
+          `/permissions/users/${userId}/effective`,
+        );
+        return res.data ?? [];
+      }
       const { data, error } = await permissionsDb.rpc("effective_permissions", {
         p_user_id: userId as string,
       });
@@ -64,6 +71,26 @@ export interface InheritedGrant {
   layer: "role_baseline" | "department_baseline";
   ownerName: string;
 }
+
+/** GET /permissions/users/{id}/inherited: every layer below layer 1, raw. */
+export type InheritedGrantsPayload = {
+  roles: { role_id: string; role_name: string | null }[];
+  role_grants: {
+    role_id: string;
+    permission_id: string;
+    allowed: boolean;
+    scope: GrantScope;
+  }[];
+  department: { id: string; name: string | null; name_ar: string | null } | null;
+  department_grants: { permission_id: string; allowed: boolean; scope: GrantScope }[];
+  user_grants: {
+    permission_id: string;
+    allowed: boolean;
+    scope: GrantScope;
+    note: string | null;
+  }[];
+  project_defaults: { permission_id: string; allowed: boolean; note: string | null }[];
+};
 
 export const inheritedGrantsKey = (userId: string) => [
   "inherited-grants",
@@ -92,6 +119,40 @@ export function useInheritedGrants(userId: string | undefined) {
     ...TIERS.E,
     queryFn: async () => {
       const result: Record<string, InheritedGrant> = {};
+
+      if (API_ENABLED) {
+        // One read of the raw layers; same precedence applied below.
+        const { data: layers } = await api.get<{ data: InheritedGrantsPayload }>(
+          `/permissions/users/${userId}/inherited`,
+        );
+        const roleNameById = new Map<string, string>(
+          layers.roles.map((r) => [r.role_id, r.role_name ?? "دور"]),
+        );
+        for (const row of layers.role_grants) {
+          const existing = result[row.permission_id];
+          // Multiple roles: deny wins.
+          if (existing && existing.allowed === false) continue;
+          result[row.permission_id] = {
+            permission_id: row.permission_id,
+            allowed: existing ? existing.allowed && row.allowed : row.allowed,
+            scope: row.scope,
+            layer: "role_baseline",
+            ownerName: roleNameById.get(row.role_id) ?? "دور",
+          };
+        }
+        const departmentName =
+          layers.department?.name_ar || layers.department?.name || "القسم";
+        for (const row of layers.department_grants) {
+          result[row.permission_id] = {
+            permission_id: row.permission_id,
+            allowed: row.allowed,
+            scope: row.scope,
+            layer: "department_baseline",
+            ownerName: departmentName,
+          };
+        }
+        return result;
+      }
 
       // --- Layer 5: role baselines -------------------------------------
       // Role membership comes from user_roles, matching the resolver

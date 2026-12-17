@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "../../../lib/supabaseClient";
 import { TIERS } from "../../../lib/queryClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 
 export const pendingContractorPaymentsCountKey = [
   "finance",
@@ -8,6 +9,9 @@ export const pendingContractorPaymentsCountKey = [
 ] as const;
 
 async function fetchPendingContractorPaymentsCount(): Promise<number> {
+  if (API_ENABLED) {
+    return (await api.get<{ data: { count: number } }>("/contract-payments/pending-count")).data.count;
+  }
   const { count, error } = await supabase
     .schema("contracts")
     .from("payments")

@@ -3,6 +3,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
 import type { Database } from "../../lib/supabase";
 import { TIERS } from "../../lib/queryClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 export type NegativePeriod =
   Database["app"]["Tables"]["project_negative_periods"]["Row"];
@@ -10,6 +11,36 @@ export type AccountNegativePeriod =
   Database["app"]["Tables"]["account_negative_periods"]["Row"];
 
 const countersKey = ["projects", "counters"] as const;
+
+type PeriodKind = "project" | "account";
+type PeriodRow<K extends PeriodKind> = K extends "project"
+  ? NegativePeriod
+  : AccountNegativePeriod;
+
+/** One project's periods from the API, started_on desc. */
+async function apiProjectPeriods<K extends PeriodKind>(
+  projectId: string,
+  kind: K,
+): Promise<PeriodRow<K>[]> {
+  return (
+    await api.get<{ data: PeriodRow<K>[] }>(
+      `/projects/${projectId}/negative-periods`,
+      { query: { kind } },
+    )
+  ).data;
+}
+
+/** Every project's periods from the API; `open` keeps the unended ones (days_count desc). */
+async function apiAllPeriods<K extends PeriodKind>(
+  kind: K,
+  open: boolean,
+): Promise<PeriodRow<K>[]> {
+  return (
+    await api.get<{ data: PeriodRow<K>[] }>("/negative-periods", {
+      query: { kind, open: open ? 1 : undefined },
+    })
+  ).data;
+}
 
 function countByProject(rows: { project_id: string | null }[]) {
   return rows.reduce<Record<string, number>>((acc, row) => {
@@ -22,6 +53,7 @@ export const projectNegativePeriodsQueryOptions = (projectId: string) =>
   queryOptions({
     queryKey: [...countersKey, "project-periods", projectId],
     queryFn: async (): Promise<NegativePeriod[]> => {
+      if (API_ENABLED) return apiProjectPeriods(projectId, "project");
       const { data, error } = await supabase
         .schema("app")
         .from("project_negative_periods")
@@ -52,6 +84,7 @@ export const openProjectNegativePeriodsQueryOptions = () =>
   queryOptions({
     queryKey: [...countersKey, "open-project"],
     queryFn: async (): Promise<NegativePeriod[]> => {
+      if (API_ENABLED) return apiAllPeriods("project", true);
       const { data, error } = await supabase
         .schema("app")
         .from("project_negative_periods")
@@ -87,6 +120,7 @@ export const openAccountNegativePeriodsQueryOptions = () =>
   queryOptions({
     queryKey: [...countersKey, "open-account"],
     queryFn: async (): Promise<AccountNegativePeriod[]> => {
+      if (API_ENABLED) return apiAllPeriods("account", true);
       const { data, error } = await supabase
         .schema("app")
         .from("account_negative_periods")
@@ -121,6 +155,7 @@ export const projectNegativePeriodCountsQueryOptions = () =>
   queryOptions({
     queryKey: [...countersKey, "project-counts"],
     queryFn: async (): Promise<Record<string, number>> => {
+      if (API_ENABLED) return countByProject(await apiAllPeriods("project", false));
       const { data, error } = await supabase
         .schema("app")
         .from("project_negative_periods")
@@ -148,6 +183,7 @@ export const accountNegativePeriodCountsQueryOptions = () =>
   queryOptions({
     queryKey: [...countersKey, "account-counts"],
     queryFn: async (): Promise<Record<string, number>> => {
+      if (API_ENABLED) return countByProject(await apiAllPeriods("account", false));
       const { data, error } = await supabase
         .schema("app")
         .from("account_negative_periods")
@@ -175,6 +211,7 @@ export const accountNegativePeriodsQueryOptions = (projectId: string) =>
   queryOptions({
     queryKey: [...countersKey, "account-periods", projectId],
     queryFn: async (): Promise<AccountNegativePeriod[]> => {
+      if (API_ENABLED) return apiProjectPeriods(projectId, "account");
       const { data, error } = await supabase
         .schema("app")
         .from("account_negative_periods")

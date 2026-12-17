@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { REALTIME_ENABLED, subscribePrivate } from "../../lib/realtime";
 import { useAuthUserId } from "../permissions/useCan";
 import {
   archiveNotifications,
@@ -15,7 +16,7 @@ import {
 // =====================================================================
 // The inbox. Notifications arrive over Supabase Realtime (the database
 // writes them; notify.notifications is published, RLS lets each user see
-// only their own rows). Every insert or update refreshes the lists and the
+// only their own rows), or over the API's Reverb server when enabled. Every insert or update refreshes the lists and the
 // unread count; useLiveNotifications() also turns a new one into an OS
 // notification or an in-app toast.
 // =====================================================================
@@ -76,25 +77,33 @@ export function useNotificationRealtime(onNew?: (item: NotificationItem) => void
 
   useEffect(() => {
     if (!userId) return;
+    const onChange = async (eventType: string, id: string | undefined) => {
+      queryClient.invalidateQueries({ queryKey: notifyKeys.all });
+      if (eventType !== "INSERT" || !onNewRef.current) return;
+      if (!id) return;
+      // The row itself has no Desktop link; the list function resolves it.
+      try {
+        const latest = await listNotifications({ limit: 10 });
+        const item = latest.find((n) => n.id === id);
+        if (item) onNewRef.current?.(item);
+      } catch {
+        // the inbox still refreshes; only the toast is lost
+      }
+    };
+
+    // Reverb: notification.changed on notify.{userId} carries {op, id}.
+    if (REALTIME_ENABLED) {
+      return subscribePrivate(`notify.${userId}`, "notification.changed", (data) => {
+        void onChange(String(data.op ?? ""), typeof data.id === "string" ? data.id : undefined);
+      });
+    }
+
     const channel = supabase
       .channel(`notify-${userId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "notify", table: "notifications", filter: `recipient_user_id=eq.${userId}` },
-        async (payload) => {
-          queryClient.invalidateQueries({ queryKey: notifyKeys.all });
-          if (payload.eventType !== "INSERT" || !onNewRef.current) return;
-          const id = (payload.new as { id?: string })?.id;
-          if (!id) return;
-          // The row itself has no Desktop link; the list function resolves it.
-          try {
-            const latest = await listNotifications({ limit: 10 });
-            const item = latest.find((n) => n.id === id);
-            if (item) onNewRef.current?.(item);
-          } catch {
-            // the inbox still refreshes; only the toast is lost
-          }
-        },
+        (payload) => onChange(payload.eventType, (payload.new as { id?: string })?.id),
       )
       .subscribe();
     return () => {

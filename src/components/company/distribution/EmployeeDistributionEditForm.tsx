@@ -12,6 +12,7 @@ import { Currency } from "../../../types/global.type";
 import EmployeePicker from "./EmployeePicker";
 import { supabase } from "../../../lib/supabaseClient";
 import { permissionsDb } from "../../../lib/permissionsDb";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { useAuth } from "../../../hooks/useAuth";
 
 // =====================================================================
@@ -170,16 +171,23 @@ const EmployeeDistributionEditForm = ({ project, onSave }: Props) => {
     // upsert, not insert: UNIQUE (project_id, person_id) means there is
     // exactly one row per person here, so adding someone who already has
     // a share updates it rather than failing or duplicating.
-    const { error } = await permissionsDb.from("project_distributions").upsert(
-      {
-        project_id: project.id,
-        person_id: employeeId,
-        percentage,
-        updated_by: user?.id ?? null,
-        updated_at: new Date().toISOString(),
-      } as never,
-      { onConflict: "project_id,person_id" },
-    );
+    // The API upserts too and sets updated_by from the signed-in user.
+    const { error } = API_ENABLED
+      ? await asResult(
+          api.put(`/projects/${project.id}/shares/${employeeId}`, {
+            percentage,
+          }),
+        )
+      : await permissionsDb.from("project_distributions").upsert(
+          {
+            project_id: project.id,
+            person_id: employeeId,
+            percentage,
+            updated_by: user?.id ?? null,
+            updated_at: new Date().toISOString(),
+          } as never,
+          { onConflict: "project_id,person_id" },
+        );
 
     if (error) {
       console.error("Error adding project distribution:", error);
@@ -206,11 +214,15 @@ const EmployeeDistributionEditForm = ({ project, onSave }: Props) => {
     if (row.type !== "employee" || !row.employeeId) return;
 
     setIsRemoving(rowIndex);
-    const { error } = await permissionsDb
-      .from("project_distributions")
-      .delete()
-      .eq("project_id", project.id)
-      .eq("person_id", row.employeeId);
+    const { error } = API_ENABLED
+      ? await asResult(
+          api.delete(`/projects/${project.id}/shares/${row.employeeId}`),
+        )
+      : await permissionsDb
+          .from("project_distributions")
+          .delete()
+          .eq("project_id", project.id)
+          .eq("person_id", row.employeeId);
 
     if (error) {
       setIsRemoving(null);
@@ -251,18 +263,24 @@ const EmployeeDistributionEditForm = ({ project, onSave }: Props) => {
       }
 
       for (const [personId, percentage] of byPerson) {
-        const { error: shareError } = await permissionsDb
-          .from("project_distributions")
-          .upsert(
-            {
-              project_id: project.id,
-              person_id: personId,
-              percentage,
-              updated_by: user?.id ?? null,
-              updated_at: new Date().toISOString(),
-            } as never,
-            { onConflict: "project_id,person_id" },
-          );
+        const { error: shareError } = API_ENABLED
+          ? await asResult(
+              api.put(`/projects/${project.id}/shares/${personId}`, {
+                percentage,
+              }),
+            )
+          : await permissionsDb
+              .from("project_distributions")
+              .upsert(
+                {
+                  project_id: project.id,
+                  person_id: personId,
+                  percentage,
+                  updated_by: user?.id ?? null,
+                  updated_at: new Date().toISOString(),
+                } as never,
+                { onConflict: "project_id,person_id" },
+              );
 
         if (shareError) {
           console.error("Error updating distribution:", shareError);
@@ -280,13 +298,20 @@ const EmployeeDistributionEditForm = ({ project, onSave }: Props) => {
       const companyPct =
         values.rows.find((r) => r.type === "company")?.percentage ?? 0;
 
-      const { error: projectError } = await supabase
-        .from("projects")
-        .update({
-          default_bank_percentage: bankPct,
-          default_company_percentage: companyPct,
-        })
-        .eq("id", project.id);
+      const { error: projectError } = API_ENABLED
+        ? await asResult(
+            api.patch(`/projects/${project.id}`, {
+              default_bank_percentage: bankPct,
+              default_company_percentage: companyPct,
+            }),
+          )
+        : await supabase
+            .from("projects")
+            .update({
+              default_bank_percentage: bankPct,
+              default_company_percentage: companyPct,
+            })
+            .eq("id", project.id);
 
       if (projectError) {
         console.error("Error updating project:", projectError);

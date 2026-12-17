@@ -1,4 +1,7 @@
 import { supabase } from "./supabaseClient";
+import type { Tables } from "./supabase";
+import { api, API_ENABLED } from "./apiClient";
+import { publicFileUrl, uploadToBucket } from "./fileStorage";
 
 type UploadEntity =
   | "round"
@@ -39,6 +42,21 @@ export async function uploadFile({
 
   // final storage path
   const path = `${entityType}/${entityId}/${fileName}`;
+
+  // The API records the signed-in user as the uploader itself.
+  if (API_ENABLED) {
+    await uploadToBucket(bucket, path, file);
+    const { data: attachment } = await api.post<{ data: Tables<"attachments"> }>("/attachments", {
+      entity_type: entityType,
+      entity_id: entityId,
+      title: title || cleanName,
+      file_name: cleanName,
+      file_path: path,
+      mime_type: file.type,
+      file_size: file.size,
+    });
+    return { attachment, path, url: isPublic ? publicFileUrl(bucket, path) : null };
+  }
 
   // upload to storage
   const { error: uploadError } = await supabase.storage

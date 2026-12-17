@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useParams } from "react-router-dom";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TaskListPageSkeleton } from "../../components/tasks/TasksSkeletons";
 
 // Standalone /tasks/task/:taskId (from D1's search, or a future
@@ -32,6 +33,10 @@ function useBoardOfTask(taskId: string | undefined) {
   return useQuery({
     queryKey: ["tasks", "board-of-task", taskId],
     queryFn: async (): Promise<string | null> => {
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: { board_id: string }[] }>("/tasks/lookup", { ids: [taskId] });
+        return data?.[0]?.board_id ?? null;
+      }
       const { data, error } = await supabase
         .schema("tasks")
         .from("tasks")

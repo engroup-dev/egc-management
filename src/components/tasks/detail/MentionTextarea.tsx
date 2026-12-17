@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { mentionToken } from "../../../hooks/tasks/mentionUtils";
 
 // Typing "@word" anywhere in the textarea opens a task search dropdown;
@@ -43,6 +44,21 @@ export default function MentionTextarea({
   const runSearch = (term: string) => {
     if (searchTimer.current) window.clearTimeout(searchTimer.current);
     searchTimer.current = window.setTimeout(async () => {
+      if (API_ENABLED) {
+        // An empty term lists any 8, as below. A failed search shows nothing,
+        // as the unchecked Supabase read below.
+        const found = await api
+          .post<{ data: { id: string; title: string }[] }>("/tasks/search", {
+            q: term,
+            exclude_templates: true,
+            ...(excludeTaskId ? { exclude_id: excludeTaskId } : {}),
+            limit: 8,
+          })
+          .then((r) => r.data ?? [])
+          .catch(() => [] as { id: string; title: string }[]);
+        setResults(found.map((t) => ({ id: t.id, title: t.title })));
+        return;
+      }
       let query = supabase.schema("tasks").from("tasks").select("id, title").eq("is_archived", false).eq("is_template", false).ilike("title", `%${term}%`).limit(8);
       if (excludeTaskId) query = query.neq("id", excludeTaskId);
       const { data } = await query;

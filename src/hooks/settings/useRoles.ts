@@ -1,6 +1,7 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import { RoleFormValues } from "../../types/schema/Role.schema";
 import { Roles, Users } from "../../types/global.type";
 import { TIERS } from "../../lib/queryClient";
@@ -10,6 +11,11 @@ export const settingsRoleKey = (id: string) =>
   ["settings", "role", id] as const;
 
 async function fetchRoles(): Promise<Roles[]> {
+  if (API_ENABLED) {
+    // Ordered by name on the server.
+    const res = await api.get<{ data: Roles[] }>("/roles");
+    return res.data ?? [];
+  }
   const { data, error } = await supabase.from("roles").select("*");
   if (error) throw error;
   return data ?? [];
@@ -30,6 +36,17 @@ interface RoleDetail {
 }
 
 async function fetchRole(id: string): Promise<RoleDetail> {
+  if (API_ENABLED) {
+    // 404 throws, as .single() did.
+    const { data: role } = await api.get<{ data: Roles }>(`/roles/${id}`);
+    const { data: users, error: usersError } = await asResult<Users[]>(
+      api.get<{ data: Users[] }>(`/roles/${id}/users`),
+    );
+    if (usersError) {
+      console.error("error fetching users for role", usersError);
+    }
+    return { role, users: users ?? [] };
+  }
   const { data, error } = await supabase
     .from("roles")
     .select("*")
@@ -60,9 +77,11 @@ export function useRoles() {
   const query = useQuery(settingsRolesQueryOptions());
 
   const addRoles = async (form: RoleFormValues) => {
-    const { error } = await supabase
-      .from("roles")
-      .insert({ name: form.name, code: form.code });
+    const { error } = API_ENABLED
+      ? await asResult(api.post("/roles", { name: form.name, code: form.code }))
+      : await supabase
+          .from("roles")
+          .insert({ name: form.name, code: form.code });
     if (error) {
       console.error("error adding role", error);
       return { success: false, error: "خطأ في اضافة الدور" };
@@ -85,10 +104,14 @@ export function useRole(id: string) {
   const query = useQuery(settingsRoleQueryOptions(id));
 
   const updateRole = async (form: RoleFormValues) => {
-    const { error } = await supabase
-      .from("roles")
-      .update({ name: form.name, code: form.code })
-      .eq("id", id);
+    const { error } = API_ENABLED
+      ? await asResult(
+          api.patch(`/roles/${id}`, { name: form.name, code: form.code }),
+        )
+      : await supabase
+          .from("roles")
+          .update({ name: form.name, code: form.code })
+          .eq("id", id);
     if (error) {
       console.error("error updating role", error);
       return { success: false, error: "خطأ في تحديث الدور" };

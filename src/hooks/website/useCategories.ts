@@ -1,5 +1,6 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { CategoryFormValues } from "../../types/schema/website/category.schema";
 
 export interface Category {
@@ -13,6 +14,10 @@ export interface Category {
 const CATEGORIES_QUERY_KEY = ["website", "categories"];
 
 const fetchCategories = async (): Promise<Category[]> => {
+  if (API_ENABLED) {
+    // Ordered created_at desc on the server.
+    return (await api.get<{ data: Category[] }>("/website/categories")).data ?? [];
+  }
   const { data, error } = await supabase
     .schema("website")
     .from("categories")
@@ -26,6 +31,9 @@ const fetchCategories = async (): Promise<Category[]> => {
 const createCategory = async (
   values: CategoryFormValues,
 ): Promise<Category> => {
+  if (API_ENABLED) {
+    return (await api.post<{ data: Category }>("/website/categories", values)).data;
+  }
   const { data, error } = await supabase
     .schema("website")
     .from("categories")
@@ -44,6 +52,10 @@ const updateCategoryActive = async ({
   id: string;
   is_active: boolean;
 }): Promise<void> => {
+  if (API_ENABLED) {
+    await api.patch(`/website/categories/${id}`, { is_active });
+    return;
+  }
   const { error } = await supabase
     .schema("website")
     .from("categories")
@@ -54,6 +66,10 @@ const updateCategoryActive = async ({
 };
 
 const deleteCategory = async (id: string): Promise<void> => {
+  if (API_ENABLED) {
+    await api.delete(`/website/categories/${id}`);
+    return;
+  }
   const { error } = await supabase
     .schema("website")
     .from("categories")

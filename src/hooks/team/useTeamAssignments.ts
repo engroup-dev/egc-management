@@ -3,6 +3,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 import { permissionsDb } from "../../lib/permissionsDb";
 import { supabase } from "../../lib/supabaseClient";
 import { TIERS } from "../../lib/queryClient";
+import { api, API_ENABLED, ApiError } from "../../lib/apiClient";
 import type { ProjectRoleHolderRow, ProjectRoleRow } from "../../types/permissions.types";
 
 // =====================================================================
@@ -100,6 +101,20 @@ export function useProjectTeam(projectId: string | undefined) {
     queryKey: projectTeamKey(projectId ?? "none"),
     enabled: Boolean(projectId),
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data: rows } = await api.get<{ data: ProjectRoleHolderRow[] }>("/team/holders", {
+          query: { project_id: projectId as string },
+        });
+        if (!rows || rows.length === 0) return [];
+        // A failed roles read leaves names as "—", as below.
+        const { data: roles } = await api
+          .get<{ data: ProjectRoleRow[] }>("/project-roles")
+          .catch(() => ({ data: [] as ProjectRoleRow[] }));
+        const roleById = new Map((roles ?? []).map((r) => [r.id, r.name]));
+        return rows
+          .map((row) => toTeamMember(row, roleById.get(row.project_role_id)))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName, "ar"));
+      }
       const { data: rows, error } = await permissionsDb
         .from("project_role_holders")
         .select(PROJECT_ROLE_HOLDER_COLUMNS)
@@ -133,6 +148,10 @@ export const projectRolesQueryOptions = () =>
     queryKey: PROJECT_ROLES_KEY,
     ...TIERS.A,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: ProjectRoleRow[] }>("/project-roles");
+        return data ?? [];
+      }
       const { data, error } = await permissionsDb
         .from("project_roles")
         .select("id, name")
@@ -169,6 +188,19 @@ export function useAssignableStaffForTeam() {
   return useQuery<AssignablePerson[]>({
     queryKey: assignableStaffKey,
     queryFn: async () => {
+      if (API_ENABLED) {
+        // Both filters (employee record, party_type company) run on the server.
+        const { data: users } = await api.get<{
+          data: { id: string; first_name: string | null; last_name: string | null; email: string | null }[];
+        }>("/team/assignable-staff");
+        return (users ?? [])
+          .map((u) => ({
+            id: u.id,
+            fullName: `${u.first_name ?? ""} ${u.last_name ?? ""}`.trim() || "—",
+            email: u.email,
+          }))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName, "ar"));
+      }
       const { data: employees, error } = await permissionsDb
         .from("employees")
         .select("id");
@@ -211,6 +243,18 @@ export function useAssignableContractorsForRoles() {
   return useQuery<AssignablePerson[]>({
     queryKey: assignableContractorsKey,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{
+          data: { id: string; first_name: string | null; last_name: string | null; email: string | null }[];
+        }>("/team/assignable-contractors");
+        return (data ?? [])
+          .map((c) => ({
+            id: c.id,
+            fullName: `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || "—",
+            email: c.email,
+          }))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName, "ar"));
+      }
       const { data, error } = await supabase
         .from("contractors")
         .select("id, first_name, last_name, email")
@@ -321,6 +365,25 @@ export function useAddTeamMember() {
         throw new Error("personId أو userId مطلوب لإسناد الدور في المشروع.");
       }
 
+      if (API_ENABLED) {
+        // assigned_by is the signed-in user on the server.
+        try {
+          const { data: id } = await api.post<{ data: string }>(`/projects/${projectId}/team`, {
+            person_type: personType,
+            person_id: resolvedPersonId,
+            project_role_id: projectRoleId,
+          });
+          return id;
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "23505") {
+            throw new Error(
+              "هذا الشخص مضاف بالفعل إلى هذا المشروع بنفس الدور. يمكن إضافته بدور مختلف.",
+            );
+          }
+          throw err;
+        }
+      }
+
       const { data: created, error } =
         personType === "contractor"
           ? await permissionsDb
@@ -382,6 +445,21 @@ export function useUpdateTeamMemberRole() {
 
   return useMutation({
     mutationFn: async ({ assignmentId, personType, projectRoleId }: UpdateRoleArgs) => {
+      if (API_ENABLED) {
+        try {
+          await api.patch(`/team/assignments/${personType}/${assignmentId}`, {
+            project_role_id: projectRoleId,
+          });
+        } catch (err) {
+          // 404 = no row matched, which the update below also lets pass.
+          if (err instanceof ApiError && err.status === 404) return;
+          if (err instanceof ApiError && err.code === "23505") {
+            throw new Error("هذا الشخص لديه بالفعل هذا الدور في هذا المشروع.");
+          }
+          throw err;
+        }
+        return;
+      }
       const { error } = await permissionsDb
         .from(assignmentTable(personType))
         .update({ project_role_id: projectRoleId })
@@ -415,6 +493,16 @@ export function useRemoveTeamMember() {
 
   return useMutation({
     mutationFn: async ({ assignmentId, personType }: RemoveArgs) => {
+      if (API_ENABLED) {
+        try {
+          await api.delete(`/team/assignments/${personType}/${assignmentId}`);
+        } catch (err) {
+          // Already gone counts as done, as the delete below.
+          if (err instanceof ApiError && err.status === 404) return;
+          throw err;
+        }
+        return;
+      }
       const { error } = await permissionsDb
         .from(assignmentTable(personType))
         .delete()

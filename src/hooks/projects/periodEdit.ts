@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { DistributionPeriod } from "./useDistributionHistory";
 
 export interface PeriodEditRow {
@@ -107,6 +108,31 @@ export async function savePeriodGroupDistribution(
     ) / 100;
   if (roundedSum !== 100) {
     return { success: false, error: "مجموع النسب يجب أن يساوي 100%" };
+  }
+
+  if (API_ENABLED) {
+    // One call: the server re-splits every period in the group and moves
+    // the account and payroll deltas in one transaction. Employee rows
+    // without an employee are dropped, as the Supabase path ignores them.
+    try {
+      await api.post("/distribution/periods/edit", {
+        period_ids: periods.map((p) => p.id),
+        rows: rows
+          .filter((r) => r.type !== "employee" || !!r.employeeId)
+          .map((r) => ({
+            type: r.type,
+            ...(r.type === "employee" ? { employee_id: r.employeeId } : {}),
+            percentage: Number(r.percentage) || 0,
+          })),
+      });
+      return { success: true };
+    } catch (err) {
+      console.error("Period group edit error:", err);
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : "حدث خطأ غير متوقع",
+      };
+    }
   }
 
   const bankRow = rows.find((r) => r.type === "bank");

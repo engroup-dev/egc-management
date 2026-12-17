@@ -4,6 +4,7 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TIERS } from "../../lib/queryClient";
 import { useAuth } from "../useAuth";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { ProjectWithIncome } from "../../types/projects.type";
 
 export const projectIncomeKey = (projectId: string) =>
@@ -13,6 +14,13 @@ export const projectIncomeQueryOptions = (projectId: string) =>
   queryOptions({
     queryKey: projectIncomeKey(projectId),
     queryFn: async (): Promise<ProjectWithIncome> => {
+      if (API_ENABLED) {
+        return (
+          await api.get<{ data: ProjectWithIncome }>(`/projects/${projectId}`, {
+            query: { embed: "project_incomes" },
+          })
+        ).data;
+      }
       const { data, error } = await supabase
         .from("projects")
         .select("*, project_incomes(*)")
@@ -48,6 +56,28 @@ export function useIncome(projectId: string) {
       if (!user?.id) throw new Error("User not authenticated");
       if (!projectId) throw new Error("projectId is required");
       if (!incomeId) throw new Error("incomeId is required");
+
+      // One call: the server reverses the account and the balance too.
+      if (API_ENABLED) {
+        const incomeRow =
+          queryClient
+            .getQueryData<ProjectWithIncome>(projectIncomeKey(projectId))
+            ?.project_incomes?.find((i) => i.id === incomeId) ?? null;
+        await api.delete(`/project-incomes/${incomeId}`);
+        queryClient.setQueryData<ProjectWithIncome>(
+          projectIncomeKey(projectId),
+          (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  project_incomes: (prev.project_incomes || []).filter(
+                    (i) => i.id !== incomeId,
+                  ),
+                }
+              : prev,
+        );
+        return { data: incomeRow, error: null };
+      }
 
       // 1) fetch income row (to know amount/currency/payment_method)
       const { data: incomeRow, error: incomeFetchError } = await supabase

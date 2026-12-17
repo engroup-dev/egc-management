@@ -2,15 +2,18 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Contractors } from "../types/global.type";
 import { contractorWithSpecializations } from "../types/extended.type";
 import { supabase } from "../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../lib/apiClient";
 import { PostgrestError } from "@supabase/supabase-js";
 
 const fetchContractors = async (): Promise<
   contractorWithSpecializations[]
 > => {
-  const { data, error } = await supabase
-    .from("contractors")
-    .select(
-      `
+  const { data, error } = API_ENABLED
+    ? await asResult(api.get<{ data: contractorWithSpecializations[] }>("/contractors"))
+    : await supabase
+        .from("contractors")
+        .select(
+          `
       *,
       contractor_specialities (
         speciality_id,
@@ -20,8 +23,8 @@ const fetchContractors = async (): Promise<
         )
       )
     `,
-    )
-    .neq("status", "merged");
+        )
+        .neq("status", "merged");
 
   if (error) throw new Error(error.message);
 
@@ -30,9 +33,11 @@ const fetchContractors = async (): Promise<
   // Auto-sync: Also fetch any employees registered with role 'مقاول' / 'Contractor'
   // so they appear immediately in contractor dropdowns and lists!
   try {
-    const { data: empData } = await supabase
-      .from("employees")
-      .select("*, users(roles!users_role_id_fkey(*))");
+    const { data: empData } = API_ENABLED
+      ? await asResult(api.get<{ data: unknown[] }>("/employees", { query: { with_role: 1 } }))
+      : await supabase
+          .from("employees")
+          .select("*, users(roles!users_role_id_fkey(*))");
 
     if (empData && empData.length > 0) {
       for (const emp of empData as any[]) {
@@ -61,6 +66,7 @@ const fetchContractors = async (): Promise<
             } as unknown as contractorWithSpecializations;
 
             // Attempt upsert into contractors table so foreign key constraints always succeed
+            // (always Supabase: the API can't create a contractor with a given id yet)
             supabase
               .from("contractors")
               .upsert({
@@ -103,6 +109,13 @@ export function useContractors() {
 }
 
 async function fetchContractorsNoUser(): Promise<Contractors[]> {
+  if (API_ENABLED) {
+    return (
+      await api.get<{ data: Contractors[] }>("/contractors", {
+        query: { no_user: 1 },
+      })
+    ).data;
+  }
   const { data, error } = await supabase
     .from("contractors")
     .select("*")

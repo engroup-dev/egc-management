@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { UserCheck } from "lucide-react";
 import { supabase } from "../../../lib/supabaseClient";
+import { API_ENABLED } from "../../../lib/apiClient";
+import { apiRpcResult } from "../../../lib/apiRpc";
 
 // =====================================================================
 // Next to a task's title: its responsible engineer — for
@@ -17,7 +19,9 @@ export function useBoardPeople(boardId: string | null | undefined) {
     enabled: !!boardId,
     staleTime: 60 * 1000,
     queryFn: async () => {
-      const { data, error } = await (supabase as unknown as Rpc).rpc("site_board_people", { p_board_id: boardId });
+      const { data, error } = API_ENABLED
+        ? await apiRpcResult<People[]>("site_board_people", { p_board_id: boardId })
+        : await (supabase as unknown as Rpc).rpc("site_board_people", { p_board_id: boardId });
       if (error) throw error;
       return new Map(((data ?? []) as People[]).map((p) => [p.task_id, p]));
     },

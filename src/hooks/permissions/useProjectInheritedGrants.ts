@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import type { InheritedGrantsPayload } from "./useEffectivePermissions";
 
 // =====================================================================
 // "What would this person have on this project WITHOUT their own
@@ -74,6 +76,55 @@ export function useProjectInheritedGrants(
       // Written weakest-first so each stronger layer simply overwrites
       // the entry: role (5) → department (4) → user (3) → project (2).
       // Same order the resolver's COALESCE resolves in, read backwards.
+
+      if (API_ENABLED) {
+        // One read of layers 2-5; the same overwrite order is applied here.
+        const { data: layers } = await api.get<{ data: InheritedGrantsPayload }>(
+          `/permissions/users/${userId}/inherited`,
+          { query: { project_id: projectId } },
+        );
+        const roleNameById = new Map<string, string>(
+          layers.roles.map((r) => [r.role_id, r.role_name ?? "دور"]),
+        );
+        for (const row of layers.role_grants) {
+          const existing = result[row.permission_id];
+          // Two roles disagreeing: deny wins.
+          if (existing && existing.allowed === false) continue;
+          result[row.permission_id] = {
+            permission_id: row.permission_id,
+            allowed: existing ? existing.allowed && row.allowed : row.allowed,
+            layer: "role_baseline",
+            ownerName: roleNameById.get(row.role_id) ?? "دور",
+          };
+        }
+        const departmentName =
+          layers.department?.name_ar || layers.department?.name || "القسم";
+        for (const row of layers.department_grants) {
+          result[row.permission_id] = {
+            permission_id: row.permission_id,
+            allowed: row.allowed,
+            layer: "department_baseline",
+            ownerName: departmentName,
+          };
+        }
+        for (const row of layers.user_grants) {
+          result[row.permission_id] = {
+            permission_id: row.permission_id,
+            allowed: row.allowed,
+            layer: "user_override",
+            ownerName: "استثناء خاص بالشخص",
+          };
+        }
+        for (const row of layers.project_defaults) {
+          result[row.permission_id] = {
+            permission_id: row.permission_id,
+            allowed: row.allowed,
+            layer: "project_default",
+            ownerName: "إعداد المشروع",
+          };
+        }
+        return result;
+      }
 
       // --- Layer 5: role baselines -----------------------------------
       const { data: roleRows, error: roleError } = await supabase

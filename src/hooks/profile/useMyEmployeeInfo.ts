@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import { useAuthUserId } from "../../lib/authUser";
 
 export interface MyEmployeeInfo {
@@ -18,6 +19,11 @@ export interface MyEmployeeInfo {
 export type MyEmployeeInfoUpdate = Partial<Omit<MyEmployeeInfo, "id">>;
 
 async function fetchInfo(userId: string): Promise<MyEmployeeInfo | null> {
+  if (API_ENABLED) {
+    // The signed-in user's own row (userId is always that user here).
+    return (await api.get<{ data: MyEmployeeInfo | null }>("/me/employee"))
+      .data;
+  }
   const { data, error } = await supabase
     .from("employees")
     .select(
@@ -62,10 +68,12 @@ export function useMyEmployeeInfo(userId: string | undefined) {
     async (updates: MyEmployeeInfoUpdate) => {
       if (!id) return { error: new Error("لا يوجد مستخدم") };
 
-      const { error: updateError } = await supabase
-        .from("employees")
-        .update({ ...updates, updated_at: new Date().toISOString() })
-        .eq("id", id);
+      const { error: updateError } = API_ENABLED
+        ? await asResult(api.patch("/me/employee", updates))
+        : await supabase
+            .from("employees")
+            .update({ ...updates, updated_at: new Date().toISOString() })
+            .eq("id", id);
 
       if (updateError) {
         console.error("Error updating employee info:", updateError);

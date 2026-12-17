@@ -3,10 +3,14 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { expenses as Expense } from "../../types/global.type";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 export const settingsExpensesKey = ["settings", "expenses"] as const;
 
 async function fetchExpenses(): Promise<Expense[]> {
+  if (API_ENABLED) {
+    return (await api.get<{ data: Expense[] }>("/expense-categories")).data;
+  }
   const { data, error } = await supabase
     .from("expenses")
     .select("*")

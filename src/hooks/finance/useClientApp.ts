@@ -5,6 +5,9 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
+import { apiRpc } from "../../lib/apiRpc";
+import { removeFromBucket, uploadToBucket } from "../../lib/fileStorage";
 import { adminCreateUser, adminResetPassword } from "../../lib/adminApi";
 import {
   fetchManagementApi,
@@ -31,6 +34,7 @@ type Rpc = {
 const db = supabase as unknown as Rpc;
 
 async function call<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
+  if (API_ENABLED) return apiRpc<T>(fn, args);
   const { data, error } = await db.rpc(fn, args);
   if (error) throw new Error(error.message);
   return data as T;
@@ -214,6 +218,44 @@ export function usePublishSnapshots() {
 const STATEMENT_BUCKET = "client-statements";
 const SCOPED_PDF_PATH = "/api/v1/egc/management/invoice/scoped/pdf";
 
+/** Short-lived links to private files through the API: createSignedUrls' answer, in the order asked. */
+async function signThroughApi(bucket: string, paths: string[], expiresIn: number) {
+  type Signed = { path: string; signedUrl: string | null; error: string | null };
+  const signed: Signed[] = [];
+  // The API signs at most 100 at a time.
+  for (let i = 0; i < paths.length; i += 100) {
+    const { data } = await api.post<{ data: Signed[] }>(`/storage/sign/${bucket}`, {
+      paths: paths.slice(i, i + 100),
+      expires_in: expiresIn,
+    });
+    signed.push(...data);
+  }
+  // "" for a missing link, as supabase-js types it; never null.
+  return signed.map((s) => ({ ...s, signedUrl: s.signedUrl ?? "" }));
+}
+
+async function uploadPdf(path: string, blob: Blob) {
+  if (API_ENABLED) {
+    await uploadToBucket(STATEMENT_BUCKET, path, blob, "application/pdf");
+    return;
+  }
+  const { error: upErr } = await supabase.storage
+    .from(STATEMENT_BUCKET)
+    .upload(path, blob, { contentType: "application/pdf", upsert: false });
+  if (upErr) throw new Error(upErr.message);
+}
+
+/** Best effort: the new file is already attached, a leftover does no harm. */
+async function removePdf(path: string) {
+  if (API_ENABLED) {
+    await removeFromBucket(STATEMENT_BUCKET, [path]).catch((err) =>
+      console.warn("Could not remove the previous PDF:", err),
+    );
+    return;
+  }
+  await supabase.storage.from(STATEMENT_BUCKET).remove([path]);
+}
+
 /**
  * Prints the project's full invoice exactly as the bookkeeping print
  * button does («كامل», original version), stores it, attaches it to the
@@ -240,16 +282,13 @@ async function publishStatement(qc: QueryClient, projectId: string) {
   const blob = await response.blob();
 
   const path = `${projectId}/${Date.now()}.pdf`;
-  const { error: upErr } = await supabase.storage
-    .from(STATEMENT_BUCKET)
-    .upload(path, blob, { contentType: "application/pdf", upsert: false });
-  if (upErr) throw new Error(upErr.message);
+  await uploadPdf(path, blob);
 
   const old = await call<string | null>("set_client_statement", {
     p_project_id: projectId,
     p_path: path,
   });
-  if (old) await supabase.storage.from(STATEMENT_BUCKET).remove([old]);
+  if (old) await removePdf(old);
 }
 
 /** Latest statement file of each project, for the 📄 icon. */
@@ -272,9 +311,11 @@ export function useStatementPaths(projectIds: string[]) {
  */
 export async function openStatement(path: string) {
   const tab = window.open("", "_blank");
-  const { data, error } = await supabase.storage
-    .from(STATEMENT_BUCKET)
-    .createSignedUrl(path, 600);
+  const { data, error } = API_ENABLED
+    ? await asResult<{ signedUrl: string }>(
+        signThroughApi(STATEMENT_BUCKET, [path], 600).then(([data]) => ({ data })),
+      )
+    : await supabase.storage.from(STATEMENT_BUCKET).createSignedUrl(path, 600);
   if (error || !data?.signedUrl) {
     tab?.close();
     throw new Error(error?.message ?? "تعذّر فتح الملف");
@@ -413,6 +454,9 @@ export function useReceiptUrls(paths: string[]) {
     enabled: paths.length > 0,
     staleTime: 50 * 60 * 1000,
     queryFn: async () => {
+      if (API_ENABLED) {
+        return pairSignedUrls(paths, await signThroughApi("client-receipts", paths, 3600));
+      }
       const { data, error } = await supabase.storage
         .from("client-receipts")
         .createSignedUrls(paths, 3600);
@@ -499,13 +543,15 @@ export async function issueCashReceipt(args: {
   incomeId: string;
   reason: string;
 }) {
-  const { data, error } = await supabase
-    .from("project_incomes")
-    .select(
-      "serial_number, description, currency, amount, payment_method, fund, income_date, client_name, projects ( name )",
-    )
-    .eq("id", args.incomeId)
-    .single();
+  const { data, error } = API_ENABLED
+    ? await asResult(api.get<{ data: unknown }>(`/project-incomes/${args.incomeId}`))
+    : await supabase
+        .from("project_incomes")
+        .select(
+          "serial_number, description, currency, amount, payment_method, fund, income_date, client_name, projects ( name )",
+        )
+        .eq("id", args.incomeId)
+        .single();
   if (error || !data) throw new Error("تعذّر جلب بيانات الإيداع");
   const income = data as unknown as {
     serial_number: number | string | null;
@@ -549,16 +595,13 @@ export async function issueCashReceipt(args: {
   const blob = await response.blob();
 
   const path = `${args.projectId}/receipts/${args.paymentId}-${Date.now()}.pdf`;
-  const { error: upErr } = await supabase.storage
-    .from(STATEMENT_BUCKET)
-    .upload(path, blob, { contentType: "application/pdf", upsert: false });
-  if (upErr) throw new Error(upErr.message);
+  await uploadPdf(path, blob);
 
   const old = await call<string | null>("set_client_cash_receipt", {
     p_payment_id: args.paymentId,
     p_path: path,
   });
-  if (old) await supabase.storage.from(STATEMENT_BUCKET).remove([old]);
+  if (old) await removePdf(old);
   return blob;
 }
 

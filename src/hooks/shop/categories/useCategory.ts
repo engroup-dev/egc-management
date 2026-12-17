@@ -4,6 +4,7 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { Categories, Subcategories } from "../../../types/global.type";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { shopCategoriesKey } from "./useCategories";
 
 type CategoryData = {
@@ -15,6 +16,15 @@ export const shopCategoryKey = (id: string) =>
   ["shop", "category", id] as const;
 
 async function fetchShopCategory(id: string): Promise<CategoryData> {
+  if (API_ENABLED) {
+    // Sequential like the Supabase path: a missing category throws first.
+    const category = await api.get<{ data: Categories }>(`/shop/categories/${id}`);
+    const subcategories = await api.get<{ data: Subcategories[] }>(
+      "/shop/subcategories",
+      { query: { category_id: id } },
+    );
+    return { category: category.data, subcategories: subcategories.data ?? [] };
+  }
   const { data, error } = await supabase
     .from("shop_categories")
     .select("*")
@@ -73,16 +83,23 @@ export function useCategory(id: string) {
     setMutationError(null);
 
     try {
-      const { data, error: updateError } = await supabase
-        .from("shop_categories")
-        .update(updates)
-        .eq("id", id)
-        .select()
-        .single();
+      // PATCH answers {ok}; re-read the row the Supabase path returned.
+      const { data, error: updateError } = API_ENABLED
+        ? await asResult<Categories>(
+            api
+              .patch(`/shop/categories/${id}`, updates)
+              .then(() => api.get<{ data: Categories }>(`/shop/categories/${id}`)),
+          )
+        : await supabase
+            .from("shop_categories")
+            .update(updates)
+            .eq("id", id)
+            .select()
+            .single();
 
       if (updateError) {
         console.error("Error updating shop category:", updateError);
-        setMutationError(updateError);
+        setMutationError(updateError as PostgrestError);
         return null;
       }
 
@@ -103,14 +120,13 @@ export function useCategory(id: string) {
     setMutationError(null);
 
     try {
-      const { error: deleteError } = await supabase
-        .from("shop_categories")
-        .delete()
-        .eq("id", id);
+      const { error: deleteError } = API_ENABLED
+        ? await asResult(api.delete(`/shop/categories/${id}`))
+        : await supabase.from("shop_categories").delete().eq("id", id);
 
       if (deleteError) {
         console.error("Error deleting shop category:", deleteError);
-        setMutationError(deleteError);
+        setMutationError(deleteError as PostgrestError);
         return false;
       }
 

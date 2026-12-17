@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Database } from "../../lib/supabase";
 import { useAuth } from "../useAuth";
 
@@ -40,6 +41,17 @@ export function useCreateTaskEntities() {
       // spaces_personal_private_check) are the real guard — this just
       // avoids sending an obviously-wrong shape and getting a raw
       // constraint-violation message back instead of a clean one.
+      if (API_ENABLED) {
+        // Same rules server-side; it sets owner (personal), created_by and manager to me.
+        const { data } = await api.post<{ data: { id: string } }>("/tasks/spaces", {
+          name: input.name,
+          space_type: input.spaceType,
+          visibility: input.spaceType === "personal" ? "private" : input.visibility,
+          project_id: input.spaceType === "project" ? (input.projectId ?? null) : null,
+          department_id: input.spaceType === "department" ? (input.departmentId ?? null) : null,
+        });
+        return data.id;
+      }
       const { data, error } = await tasksDb
         .from("spaces")
         .insert({
@@ -63,6 +75,10 @@ export function useCreateTaskEntities() {
 
   const createFolder = useMutation({
     mutationFn: async ({ spaceId, name }: { spaceId: string; name: string }) => {
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: { id: string } }>("/tasks/folders", { space_id: spaceId, name });
+        return data.id;
+      }
       const { data, error } = await tasksDb
         .from("folders")
         .insert({ space_id: spaceId, name, created_by: user?.id ?? null })
@@ -86,6 +102,15 @@ export function useCreateTaskEntities() {
       name: string;
       zoneId: string | null;
     }) => {
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: { id: string } }>("/tasks/boards", {
+          space_id: spaceId,
+          folder_id: folderId,
+          name,
+          zone_id: zoneId,
+        });
+        return data.id;
+      }
       const { data, error } = await tasksDb
         .from("boards")
         .insert({
@@ -116,6 +141,14 @@ export function useProjectOptions() {
   const query = useQuery({
     queryKey: ["project-options"],
     queryFn: async () => {
+      if (API_ENABLED) {
+        // serial_number desc, nulls last (as below).
+        const { data } = await api.get<{ data: { id: string; name: string; serial_number: number | null }[] }>(
+          "/projects",
+          { query: { order: "desc" } },
+        );
+        return (data ?? []).map((p) => ({ id: p.id, name: p.name, serial_number: p.serial_number }));
+      }
       const { data, error } = await supabase
         .from("projects")
         .select("id, name, serial_number")
@@ -131,6 +164,16 @@ export function useDepartmentOptions() {
   const query = useQuery({
     queryKey: ["department-options"],
     queryFn: async () => {
+      if (API_ENABLED) {
+        // Every department; keep the active ones, ordered by name_ar (nulls last) as below.
+        const { data } = await api.get<{ data: { id: string; name: string; name_ar: string | null; is_active: boolean }[] }>(
+          "/departments",
+        );
+        return (data ?? [])
+          .filter((d) => d.is_active)
+          .map((d) => ({ id: d.id, name: d.name, name_ar: d.name_ar }))
+          .sort((a, b) => (a.name_ar === null ? 1 : b.name_ar === null ? -1 : a.name_ar.localeCompare(b.name_ar)));
+      }
       const { data, error } = await supabase.from("departments").select("id, name, name_ar").eq("is_active", true).order("name_ar");
       if (error) throw error;
       return data ?? [];
@@ -144,6 +187,13 @@ export function useProjectZoneOptions(projectId: string | null | undefined) {
     queryKey: ["project-zone-options", projectId],
     enabled: !!projectId,
     queryFn: async () => {
+      if (API_ENABLED) {
+        // The API orders by sort_order; this list is by name.
+        const { data } = await api.get<{ data: { id: string; name: string }[] }>("/boq/zones", {
+          query: { project_id: projectId as string },
+        });
+        return (data ?? []).map((z) => ({ id: z.id, name: z.name })).sort((a, b) => a.name.localeCompare(b.name));
+      }
       const { data, error } = await supabase.schema("boq").from("zones").select("id, name").eq("project_id", projectId as string).order("name");
       if (error) throw error;
       return data ?? [];
@@ -156,6 +206,10 @@ export function useCreateZone() {
   const queryClient = useQueryClient();
   const create = useMutation({
     mutationFn: async ({ projectId, name }: { projectId: string; name: string }) => {
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: { id: string; name: string } }>("/tasks/zones", { project_id: projectId, name });
+        return data;
+      }
       const { data, error } = await supabase.schema("boq").from("zones").insert({ project_id: projectId, name }).select("id, name").single();
       if (error) throw error;
       return data;

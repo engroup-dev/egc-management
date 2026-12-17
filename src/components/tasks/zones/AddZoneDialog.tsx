@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Layers, Loader2, X } from "lucide-react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { useSyncZoneChain, useZoneActions, type ChainGroup } from "../../../hooks/tasks/useZones";
 import { extractErrorMessage } from "../../../hooks/tasks/extractErrorMessage";
 
@@ -55,9 +56,11 @@ export default function AddZoneDialog({
       if (copy && chain) {
         // keep the space's current chain, and chain the new zone's copies
         // (sub-tasks, not their parents — like the chain dialog's default)
-        const { data, error: groupsError } = await supabase
-          .schema("tasks")
-          .rpc("zone_chain_groups", { p_space_id: spaceId });
+        const { data, error: groupsError } = API_ENABLED
+          ? await asResult(api.get<{ data: ChainGroup[] | null }>(`/tasks/spaces/${spaceId}/zone-chain-groups`))
+          : await supabase
+              .schema("tasks")
+              .rpc("zone_chain_groups", { p_space_id: spaceId });
         if (groupsError) throw groupsError;
         const groups = (data as unknown as ChainGroup[]) ?? [];
         const keys = groups

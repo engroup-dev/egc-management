@@ -3,8 +3,28 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useAuth } from "../../useAuth";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, ApiError, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { computeNextSortOrder } from "./sortOrder";
 import { ItemRow } from "./types";
+
+// asResult typed as these hooks' PostgrestError state; ApiError carries
+// the same code and message.
+const apiResult = <T = null>(call: Promise<{ data?: T } | null | undefined>) =>
+  asResult<T>(call) as Promise<
+    { data: T; error: null } | { data: null; error: PostgrestError }
+  >;
+
+/** Deletes rows one call each (the API has no bulk delete for BOQ). One already gone is fine. */
+export async function deleteEach(path: string, ids: string[]): Promise<null> {
+  for (const id of ids) {
+    try {
+      await api.delete(`${path}/${id}`);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 404)) throw err;
+    }
+  }
+  return null;
+}
 
 export interface Item {
   id: string;
@@ -39,20 +59,32 @@ export function useCreateItem() {
     setLoading(true);
     setError(null);
 
-    const { data, error } = await supabase
-      .schema("boq")
-      .from("items")
-      .insert({
-        work_id: workId,
-        name: values.name,
-        unit: values.unit,
-        quantity: values.quantity,
-        unit_price: values.unit_price,
-        sort_order: computeNextSortOrder(siblings),
-        created_by: user?.id ?? "",
-      })
-      .select("*")
-      .single();
+    // The API sets created_by to the signed-in user.
+    const { data, error } = API_ENABLED
+      ? await apiResult<Item>(
+          api.post("/boq/items", {
+            work_id: workId,
+            name: values.name,
+            unit: values.unit,
+            quantity: values.quantity,
+            unit_price: values.unit_price,
+            sort_order: computeNextSortOrder(siblings),
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("items")
+          .insert({
+            work_id: workId,
+            name: values.name,
+            unit: values.unit,
+            quantity: values.quantity,
+            unit_price: values.unit_price,
+            sort_order: computeNextSortOrder(siblings),
+            created_by: user?.id ?? "",
+          })
+          .select("*")
+          .single();
 
     setLoading(false);
     if (error) {
@@ -76,16 +108,25 @@ export function useUpdateItem() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("items")
-      .update({
-        name: values.name,
-        unit: values.unit,
-        quantity: values.quantity,
-        unit_price: values.unit_price,
-      })
-      .eq("id", itemId);
+    const { error } = API_ENABLED
+      ? await apiResult(
+          api.patch(`/boq/items/${itemId}`, {
+            name: values.name,
+            unit: values.unit,
+            quantity: values.quantity,
+            unit_price: values.unit_price,
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("items")
+          .update({
+            name: values.name,
+            unit: values.unit,
+            quantity: values.quantity,
+            unit_price: values.unit_price,
+          })
+          .eq("id", itemId);
 
     setLoading(false);
     if (error) {
@@ -121,22 +162,29 @@ export function useBulkUpdateQuantities() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("items")
-      .upsert(
-        items.map((item) => ({
-          id: item.id,
-          work_id: workId,
-          name: item.name,
-          unit: item.unit,
-          quantity: item.quantity,
-          unit_price: item.unit_price,
-          sort_order: item.sort_order,
-          created_by: item.created_by,
-        })),
-        { onConflict: "id" },
-      );
+    // The API updates just the quantities, so no full-row upsert there.
+    const { error } = API_ENABLED
+      ? await apiResult(
+          api.put("/boq/items/quantities", {
+            rows: items.map(({ id, quantity }) => ({ id, quantity })),
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("items")
+          .upsert(
+            items.map((item) => ({
+              id: item.id,
+              work_id: workId,
+              name: item.name,
+              unit: item.unit,
+              quantity: item.quantity,
+              unit_price: item.unit_price,
+              sort_order: item.sort_order,
+              created_by: item.created_by,
+            })),
+            { onConflict: "id" },
+          );
 
     setLoading(false);
     if (error) {
@@ -171,21 +219,34 @@ export function useBulkCreateItems() {
     setLoading(true);
     setError(null);
 
-    const { data, error } = await supabase
-      .schema("boq")
-      .from("items")
-      .insert(
-        items.map((item) => ({
-          work_id: workId,
-          name: item.name,
-          unit: item.unit,
-          quantity: item.quantity,
-          unit_price: item.unit_price,
-          sort_order: item.sort_order,
-          created_by: user?.id ?? "",
-        })),
-      )
-      .select("*");
+    // The API sets created_by to the signed-in user.
+    const { data, error } = API_ENABLED
+      ? await apiResult<Item[]>(
+          api.post(`/boq/works/${workId}/items`, {
+            rows: items.map((item) => ({
+              name: item.name,
+              unit: item.unit,
+              quantity: item.quantity,
+              unit_price: item.unit_price,
+              sort_order: item.sort_order,
+            })),
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("items")
+          .insert(
+            items.map((item) => ({
+              work_id: workId,
+              name: item.name,
+              unit: item.unit,
+              quantity: item.quantity,
+              unit_price: item.unit_price,
+              sort_order: item.sort_order,
+              created_by: user?.id ?? "",
+            })),
+          )
+          .select("*");
 
     setLoading(false);
     if (error) {
@@ -209,11 +270,9 @@ export function useDeleteItem() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("items")
-      .delete()
-      .eq("id", itemId);
+    const { error } = API_ENABLED
+      ? await apiResult(api.delete(`/boq/items/${itemId}`))
+      : await supabase.schema("boq").from("items").delete().eq("id", itemId);
 
     setLoading(false);
     if (error) {
@@ -238,11 +297,15 @@ export function useDeleteItems() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase.schema("boq").from("items").delete().in("id", itemIds);
+    const { error } = API_ENABLED
+      ? await apiResult(deleteEach("/boq/items", itemIds))
+      : await supabase.schema("boq").from("items").delete().in("id", itemIds);
 
     setLoading(false);
     if (error) {
       setError(error);
+      // Through the API the ones before the failure are already deleted.
+      if (API_ENABLED) queryClient.invalidateQueries({ queryKey: ["boq"] });
       return { error };
     }
     queryClient.invalidateQueries({ queryKey: ["boq"] });

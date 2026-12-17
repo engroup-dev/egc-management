@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, ApiError } from "../../../lib/apiClient";
 import {
   filesApiDelete,
   filesApiDownload,
@@ -28,9 +29,9 @@ import type {
 //
 // Files are NOT in Supabase Storage. Uploads, downloads and deletes go
 // through the EGC files service (lib/filesApiClient.ts); everything else
-// is plain Supabase. Permissions are decided by the database either way:
-// drawings.my_caps() tells the UI what to show, and RLS / the RPCs
-// enforce the same rules.
+// is plain Supabase (the EGC API when API_ENABLED). Permissions are
+// decided by the database either way: drawings.my_caps() tells the UI
+// what to show, and RLS / the RPCs enforce the same rules.
 // =====================================================================
 
 export type DrawingStatus = "ok" | "design" | "modification";
@@ -83,6 +84,16 @@ function toError(error: { message: string; code?: string }, fallback: string): E
   return new Error(error.message || fallback);
 }
 
+/** An API call whose failure goes through toError, as the Supabase errors do. */
+async function viaApi<T>(call: Promise<T>, fallback: string): Promise<T> {
+  try {
+    return await call;
+  } catch (err) {
+    if (err instanceof ApiError) throw toError(err, fallback);
+    throw err;
+  }
+}
+
 const uniqueIds = (ids: (string | null)[]) => [...new Set(ids.filter((id): id is string => !!id))];
 
 async function userNames(ids: (string | null)[]): Promise<Map<string, string | null>> {
@@ -112,6 +123,16 @@ export function useMyDrawingCaps(projectId: string | undefined) {
     enabled: !!projectId && resolved && !!userId,
     ...TIERS.E,
     queryFn: async (): Promise<DrawingCaps> => {
+      if (API_ENABLED) {
+        const { data } = await viaApi(
+          api.get<{ data: Partial<DrawingCaps> | null }>(`/projects/${projectId}/drawings/caps`),
+          "تعذر تحميل الصلاحيات",
+        );
+        const caps = data ?? {};
+        // An empty folders map can arrive as a JSON array.
+        const folders = Array.isArray(caps.folders) ? {} : (caps.folders ?? {});
+        return { is_manager: !!caps.is_manager, folders };
+      }
       const { data, error } = await drawings().rpc("my_caps", {
         p_project_id: projectId as string,
       });
@@ -130,6 +151,14 @@ export function useDrawingFolders(projectId: string | undefined) {
     queryKey: drawingKeys.folders(projectId ?? ""),
     enabled: !!projectId,
     queryFn: async (): Promise<DrawingFolderRow[]> => {
+      if (API_ENABLED) {
+        // Names and latest versions come with the rows.
+        const { data } = await viaApi(
+          api.get<{ data: DrawingFolderRow[] }>(`/projects/${projectId}/drawings/folders`),
+          "تعذر تحميل أنواع الخرائط",
+        );
+        return [...(data ?? [])].sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, "ar"));
+      }
       const { data: folders, error } = await drawings()
         .from("folders")
         .select("*")
@@ -175,6 +204,13 @@ export function useDrawingNotices(projectId: string | undefined) {
     queryKey: drawingKeys.notices(projectId ?? ""),
     enabled: !!projectId,
     queryFn: async (): Promise<DrawingNotice[]> => {
+      if (API_ENABLED) {
+        const { data } = await viaApi(
+          api.get<{ data: DrawingNotice[] }>(`/projects/${projectId}/drawings/notices`),
+          "تعذر تحميل الإشعارات",
+        );
+        return data ?? [];
+      }
       const { data, error } = await drawings()
         .from("notices")
         .select("*")
@@ -191,6 +227,13 @@ export function useDrawingVersions(projectId: string | undefined, folderId: stri
     queryKey: drawingKeys.versions(projectId ?? "", folderId ?? ""),
     enabled: !!projectId && !!folderId,
     queryFn: async (): Promise<DrawingVersionRow[]> => {
+      if (API_ENABLED) {
+        const { data } = await viaApi(
+          api.get<{ data: DrawingVersionRow[] }>(`/drawings/folders/${folderId}/versions`),
+          "تعذر تحميل الإصدارات",
+        );
+        return data ?? [];
+      }
       const { data, error } = await drawings()
         .from("versions")
         .select("*")
@@ -211,6 +254,13 @@ export function useFolderAccess(projectId: string | undefined, folderId: string 
     queryKey: drawingKeys.access(projectId ?? "", folderId ?? ""),
     enabled: enabled && !!projectId && !!folderId,
     queryFn: async (): Promise<DrawingAccess[]> => {
+      if (API_ENABLED) {
+        const { data } = await viaApi(
+          api.get<{ data: DrawingAccess[] }>(`/drawings/folders/${folderId}/access`),
+          "تعذر تحميل صلاحيات الوصول",
+        );
+        return data ?? [];
+      }
       const { data, error } = await drawings()
         .from("access")
         .select("*")
@@ -228,6 +278,17 @@ export function useDrawingProjectName(projectId: string | undefined, enabled = t
     enabled: enabled && !!projectId,
     ...TIERS.A,
     queryFn: async (): Promise<string> => {
+      if (API_ENABLED) {
+        try {
+          const { data } = await api.get<{ data: { name: string | null } | null }>(`/projects/${projectId}`);
+          return data?.name ?? "";
+        } catch (err) {
+          // Not visible: an empty name, as maybeSingle gave.
+          if (err instanceof ApiError && err.status === 404) return "";
+          if (err instanceof ApiError) throw toError(err, "تعذر تحميل اسم المشروع");
+          throw err;
+        }
+      }
       const { data, error } = await supabase
         .from("projects")
         .select("name")
@@ -246,6 +307,11 @@ export function useAllMapTypes(enabled = true) {
     enabled,
     ...TIERS.A,
     queryFn: async (): Promise<MapType[]> => {
+      if (API_ENABLED) {
+        // The API lists them by name descending; this cache holds them ascending.
+        const { data } = await viaApi(api.get<{ data: MapType[] }>("/map-types"), "تعذر تحميل أنواع الخرائط");
+        return [...(data ?? [])].reverse();
+      }
       const { data, error } = await supabase.from("map_types").select("*").order("name");
       if (error) throw toError(error, "تعذر تحميل أنواع الخرائط");
       return data ?? [];
@@ -267,6 +333,13 @@ export function useAddDrawingFolder(projectId: string | undefined) {
   const invalidate = useInvalidateProject(projectId);
   return useMutation({
     mutationFn: async (mapTypeIds: string[]) => {
+      if (API_ENABLED) {
+        await viaApi(
+          api.post(`/projects/${projectId}/drawings/folders`, { map_type_ids: mapTypeIds }),
+          "تعذر إضافة أنواع الخرائط",
+        );
+        return;
+      }
       const rows = mapTypeIds.map((id) => ({
         project_id: projectId as string,
         map_type_id: id,
@@ -374,6 +447,13 @@ export function useSetDrawingStatus(projectId: string | undefined) {
   const invalidate = useInvalidateProject(projectId);
   return useMutation({
     mutationFn: async ({ folderId, status, note }: { folderId: string; status: DrawingStatus; note?: string }) => {
+      if (API_ENABLED) {
+        await viaApi(
+          api.post(`/drawings/folders/${folderId}/status`, { status, note: note ?? null }),
+          "تعذر تحديث الحالة",
+        );
+        return;
+      }
       const { error } = await drawings().rpc("set_status", {
         p_folder_id: folderId,
         p_status: status,
@@ -389,6 +469,10 @@ export function useMarkNoticeComplied(projectId: string | undefined) {
   const invalidate = useInvalidateProject(projectId);
   return useMutation({
     mutationFn: async (noticeId: string) => {
+      if (API_ENABLED) {
+        await viaApi(api.post(`/drawings/notices/${noticeId}/complied`), "تعذر تأكيد الالتزام");
+        return;
+      }
       const { error } = await drawings().rpc("mark_complied", { p_notice_id: noticeId });
       if (error) throw toError(error, "تعذر تأكيد الالتزام");
     },
@@ -407,6 +491,10 @@ export function useSetFolderAccess(projectId: string | undefined) {
   const invalidate = useInvalidateProject(projectId);
   return useMutation({
     mutationFn: async ({ folderId, entries }: { folderId: string; entries: AccessEntry[] }) => {
+      if (API_ENABLED) {
+        await viaApi(api.put(`/drawings/folders/${folderId}/access`, { entries }), "تعذر حفظ صلاحيات الوصول");
+        return;
+      }
       const { error } = await drawings().rpc("set_access", {
         p_folder_id: folderId,
         p_entries: entries as unknown as Json,

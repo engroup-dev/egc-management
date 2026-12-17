@@ -2,6 +2,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../lib/supabaseClient";
+import { api, API_ENABLED, ApiError, asResult } from "../lib/apiClient";
 import { TIERS } from "../lib/queryClient";
 import { MapType } from "../types/global.type";
 import { drawingKeys } from "./operations/drawings/useProjectDrawings";
@@ -21,6 +22,11 @@ export function normalizeError(e: unknown, fallback: string) {
 // entry and an edit here shows up there. The cache is name-ascending;
 // this page has always listed name-descending, so it reads it reversed.
 async function fetchMapTypes(): Promise<MapType[]> {
+  if (API_ENABLED) {
+    // The API lists them by name descending; this cache holds them ascending.
+    const { data } = await api.get<{ data: MapType[] }>("/map-types");
+    return [...(data ?? [])].reverse();
+  }
   const { data, error } = await supabase
     .from("map_types")
     .select("*")
@@ -74,11 +80,13 @@ export function useMaps() {
       try {
         setMutationError(null);
 
-        const { data, error } = await supabase
-          .from("map_types")
-          .insert([{ name: trimmed }])
-          .select("id,name,created_at")
-          .single();
+        const { data, error } = API_ENABLED
+          ? await asResult(api.post<{ data: MapType }>("/map-types", { name: trimmed }))
+          : await supabase
+              .from("map_types")
+              .insert([{ name: trimmed }])
+              .select("id,name,created_at")
+              .single();
 
         if (error) throw error;
 
@@ -106,10 +114,18 @@ export function useMaps() {
       try {
         setMutationError(null);
 
-        const { error } = await supabase
-          .from("map_types")
-          .update({ name: trimmed })
-          .eq("id", id);
+        const { error } = API_ENABLED
+          ? await asResult(
+              // 404 = no row matched, which the update below lets pass too.
+              api.patch<{ data?: null }>(`/map-types/${id}`, { name: trimmed }).catch((err) => {
+                if (err instanceof ApiError && err.status === 404) return null;
+                throw err;
+              }),
+            )
+          : await supabase
+              .from("map_types")
+              .update({ name: trimmed })
+              .eq("id", id);
 
         if (error) throw error;
 

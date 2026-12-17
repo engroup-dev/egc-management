@@ -7,6 +7,7 @@ import { useContractorsQuery } from "../../../hooks/useContractors";
 import { useEmployeeCountsBySpecialization } from "../../../hooks/useEmployees";
 import { countBySpecialization } from "../../../utils/specializations";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import Button from "../../../components/ui/Button";
 import {
   Search,
@@ -106,11 +107,15 @@ function SpecTab({
       setLoading(true);
       setError(null);
 
-      const { data, error } = await supabase
-        .from("specialities")
-        .insert([{ name: trimmed, is_active: true }])
-        .select("id, name")
-        .single();
+      const { data, error } = API_ENABLED
+        ? await asResult<Specialization>(
+            api.post("/specialities", { name: trimmed }),
+          )
+        : await supabase
+            .from("specialities")
+            .insert([{ name: trimmed, is_active: true }])
+            .select("id, name")
+            .single();
 
       if (error) throw error;
 

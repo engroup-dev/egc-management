@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { Vendor } from "../../../types/global.type";
 import Button from "../../ui/Button";
 import ConfirmDialog from "../../ui/ConfirmDialog";
@@ -67,6 +68,19 @@ const EditVendorBankInfoDialog = ({
     setSaving(true);
     setError(null);
     try {
+      if (API_ENABLED) {
+        // The server sets bank_name and stamps the approval (approved_by =
+        // the signed-in user, approved_at = now).
+        await api.put(`/vendors/${vendor.id}/bank`, {
+          bank_id: selectedBank.id,
+          bank_number: bankNumber.trim() || null,
+          bank_holder_name: bankHolderName.trim() || null,
+        });
+        setShowSaveConfirm(false);
+        onSuccess();
+        return;
+      }
+
       const { error: updateError } = await supabase
         .from("vendors")
         .update({

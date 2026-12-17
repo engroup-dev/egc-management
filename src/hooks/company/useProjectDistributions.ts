@@ -1,6 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 // =====================================================================
 // PROJECT DISTRIBUTION — reads and writes project_distributions
@@ -67,6 +68,23 @@ export interface ProjectShareSummary {
 
 const TOLERANCE = 0.01;
 
+type ApiProjectShares = {
+  project: {
+    id: string;
+    name: string | null;
+    default_bank_percentage: number | null;
+    default_company_percentage: number | null;
+  };
+  shares: {
+    id: string;
+    person_id: string;
+    percentage: number;
+    first_name: string | null;
+    last_name: string | null;
+    email: string | null;
+  }[];
+};
+
 /**
  * Everyone with a share on one project, plus the project's own bank and
  * company percentages so the editor can show the full equation.
@@ -76,6 +94,43 @@ export function useProjectDistribution(projectId: string | undefined) {
     queryKey: projectDistributionsKey(projectId ?? "none"),
     enabled: Boolean(projectId),
     queryFn: async () => {
+      if (API_ENABLED) {
+        // Names come from users, already joined by the server.
+        const { data } = await api.get<{ data: ApiProjectShares }>(
+          `/projects/${projectId}/shares`,
+        );
+        const { project } = data;
+        const shares: DistributionShare[] = (data.shares ?? [])
+          .map((row) => ({
+            id: row.id,
+            personId: row.person_id,
+            fullName:
+              `${row.first_name ?? ""} ${row.last_name ?? ""}`.trim() || "—",
+            email: row.email ?? null,
+            percentage: Number(row.percentage),
+          }))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName, "ar"));
+
+        const bankPercentage = Number(project.default_bank_percentage ?? 0);
+        const companyPercentage = Number(
+          project.default_company_percentage ?? 0,
+        );
+        const peopleTotal = shares.reduce((sum, s) => sum + s.percentage, 0);
+        const grandTotal = bankPercentage + companyPercentage + peopleTotal;
+
+        const summary: ProjectShareSummary = {
+          projectId: project.id,
+          projectName: project.name ?? "—",
+          bankPercentage,
+          companyPercentage,
+          peopleTotal,
+          grandTotal,
+          balances: Math.abs(grandTotal - 100) <= TOLERANCE,
+        };
+
+        return { summary, shares };
+      }
+
       const [{ data: project, error: projectError }, { data: rows, error }] =
         await Promise.all([
           supabase
@@ -151,18 +206,42 @@ export const distributionProjectsQueryOptions = () =>
   queryOptions<DistributionProjectListItem[]>({
     queryKey: DISTRIBUTION_PROJECTS_KEY,
     queryFn: async () => {
-      const { data: projects, error } = await supabase
-        .from("projects")
-        .select(
-          "id, name, default_bank_percentage, default_company_percentage, serial_number",
-        )
-        .order("serial_number", { ascending: false });
-      if (error) throw error;
+      type ProjectRow = {
+        id: string;
+        name: string | null;
+        default_bank_percentage: number | null;
+        default_company_percentage: number | null;
+      };
+      type ShareRow = { project_id: string; percentage: number };
+      let projects: ProjectRow[] | null;
+      let rows: ShareRow[] | null;
 
-      const { data: rows, error: rowsError } = await permissionsDb
-        .from("project_distributions")
-        .select("project_id, percentage");
-      if (rowsError) throw rowsError;
+      if (API_ENABLED) {
+        const [projectsRes, sharesRes] = await Promise.all([
+          api.get<{ data: ProjectRow[] }>("/projects", {
+            query: { order: "desc" },
+          }),
+          api.get<{ data: ShareRow[] }>("/distribution/shares"),
+        ]);
+        projects = projectsRes.data;
+        rows = sharesRes.data;
+      } else {
+        const { data: projectRows, error } = await supabase
+          .from("projects")
+          .select(
+            "id, name, default_bank_percentage, default_company_percentage, serial_number",
+          )
+          .order("serial_number", { ascending: false });
+        if (error) throw error;
+
+        const { data: shareRows, error: rowsError } = await permissionsDb
+          .from("project_distributions")
+          .select("project_id, percentage");
+        if (rowsError) throw rowsError;
+
+        projects = projectRows;
+        rows = shareRows;
+      }
 
       const totals = new Map<string, { sum: number; count: number }>();
       for (const row of rows ?? []) {
@@ -215,6 +294,25 @@ export function useDistributionCandidates() {
   return useQuery<DistributionCandidate[]>({
     queryKey: ["distribution-candidates"],
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{
+          data: {
+            id: string;
+            first_name: string | null;
+            last_name: string | null;
+            email: string | null;
+          }[];
+        }>("/distribution/candidates");
+        return (data ?? [])
+          .map((u) => ({
+            id: u.id,
+            fullName:
+              `${u.first_name ?? ""} ${u.last_name ?? ""}`.trim() || "—",
+            email: u.email ?? null,
+          }))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName, "ar"));
+      }
+
       const { data: employees, error } = await permissionsDb
         .from("employees")
         .select("id");
@@ -285,6 +383,13 @@ export function useSetProjectShare() {
       percentage,
       updatedBy,
     }: UpsertArgs) => {
+      if (API_ENABLED) {
+        // Upsert; the server sets updated_by from the signed-in user.
+        await api.put(`/projects/${projectId}/shares/${personId}`, {
+          percentage,
+        });
+        return;
+      }
       const { error } = await permissionsDb
         .from("project_distributions")
         .upsert(
@@ -326,6 +431,10 @@ export function useRemoveProjectShare() {
 
   return useMutation({
     mutationFn: async ({ projectId, personId }: RemoveArgs) => {
+      if (API_ENABLED) {
+        await api.delete(`/projects/${projectId}/shares/${personId}`);
+        return;
+      }
       const { error } = await permissionsDb
         .from("project_distributions")
         .delete()
@@ -356,6 +465,13 @@ export function useSetProjectHouseShares() {
       bankPercentage: number;
       companyPercentage: number;
     }) => {
+      if (API_ENABLED) {
+        await api.patch(`/projects/${projectId}`, {
+          default_bank_percentage: bankPercentage,
+          default_company_percentage: companyPercentage,
+        });
+        return;
+      }
       const { error } = await supabase
         .from("projects")
         .update({

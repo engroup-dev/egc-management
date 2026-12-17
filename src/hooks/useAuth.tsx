@@ -9,6 +9,7 @@ import {
 import { authService } from "../services/authService";
 import { UserData, getUserData } from "../lib/userStorage";
 import { trackSession } from "../lib/sessionTracking";
+import { API_AUTH, onApiUnauthorized } from "../lib/apiClient";
 
 interface AuthContextType {
   user: UserData | null;
@@ -44,6 +45,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Load user on app start - RUNS ONCE
   useEffect(() => {
     loadUser();
+  }, []);
+
+  // API_AUTH: the API refused the token (expired / revoked) — it is already
+  // cleared; sign out locally, as Supabase's SIGNED_OUT would.
+  useEffect(() => {
+    if (!API_AUTH) return;
+    return onApiUnauthorized(() => {
+      setUser(null);
+      void authService.logout();
+    });
   }, []);
 
   const loadUser = async () => {

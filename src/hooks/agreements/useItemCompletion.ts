@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agreementsDb } from "../../lib/agreementsDb";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import { apiRpcResult } from "../../lib/apiRpc";
 import { useAuthUserId } from "../permissions/useCan";
 import type { PaymentMethod, TaskItemPaymentInfo } from "../../types/agreements.types";
 
@@ -33,7 +35,9 @@ export function useTaskItemPaymentInfo(taskIds: string[]) {
     queryFn: async () =>
       (await rpcOrThrow(
         "task_item_payment_info",
-        agreementsDb.schema("contracts").rpc("task_item_payment_info", { p_task_ids: ids }),
+        API_ENABLED
+          ? apiRpcResult<unknown>("task_item_payment_info", { p_task_ids: ids })
+          : agreementsDb.schema("contracts").rpc("task_item_payment_info", { p_task_ids: ids }),
       )) as TaskItemPaymentInfo[],
   });
 }
@@ -61,9 +65,11 @@ export function useRequestItemCompletion() {
     mutationFn: async (v: { taskId: string; note?: string }) =>
       (await rpcOrThrow(
         "request_item_completion",
-        agreementsDb
-          .schema("contracts")
-          .rpc("request_item_completion", { p_task_id: v.taskId, p_note: v.note?.trim() || null }),
+        API_ENABLED
+          ? apiRpcResult<unknown>("request_item_completion", { p_task_id: v.taskId, p_note: v.note?.trim() || null })
+          : agreementsDb
+              .schema("contracts")
+              .rpc("request_item_completion", { p_task_id: v.taskId, p_note: v.note?.trim() || null }),
       )) as string,
     onSuccess: invalidate,
   });
@@ -104,7 +110,10 @@ export type ApprovalPreview = {
 type LooseRpc = {
   rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
 };
-const contractsRpc = () => agreementsDb.schema("contracts") as unknown as LooseRpc;
+const contractsRpc = () =>
+  API_ENABLED
+    ? { rpc: (fn: string, args?: Record<string, unknown>) => apiRpcResult<unknown>(fn, args) }
+    : (agreementsDb.schema("contracts") as unknown as LooseRpc);
 
 export function useApprovalPreview(requestId: string | null) {
   return useQuery({
@@ -199,28 +208,38 @@ export function useProjectTaskTree(projectId: string) {
     // Another agreement may have taken tasks since the form last opened.
     refetchOnMount: "always",
     queryFn: async () => {
-      const tasksDb = supabase.schema("tasks");
-      const { data: tasks, error } = await tasksDb
-        .from("tasks")
-        .select("id, title, parent_task_id, board_id")
-        .eq("project_id", projectId)
-        .eq("is_archived", false)
-        .eq("is_template", false)
-        .order("sort_order");
-      if (error) throw error;
-
-      const boardIds = [...new Set((tasks ?? []).map((t) => t.board_id))];
       const boardNames: Record<string, string> = {};
-      if (boardIds.length > 0) {
-        const { data: boards, error: boardsError } = await tasksDb
-          .from("boards")
-          .select("id, name")
-          .in("id", boardIds);
-        if (boardsError) throw boardsError;
-        for (const b of boards ?? []) boardNames[b.id] = b.name;
+      let list: ProjectTask[];
+      if (API_ENABLED) {
+        // The same tasks and their boards in one answer.
+        const { data } = await api.get<{
+          data: { tasks: ProjectTask[]; boards: { id: string; name: string }[] };
+        }>(`/tasks/projects/${projectId}/task-tree`);
+        for (const b of data.boards) boardNames[b.id] = b.name;
+        list = data.tasks;
+      } else {
+        const tasksDb = supabase.schema("tasks");
+        const { data: tasks, error } = await tasksDb
+          .from("tasks")
+          .select("id, title, parent_task_id, board_id")
+          .eq("project_id", projectId)
+          .eq("is_archived", false)
+          .eq("is_template", false)
+          .order("sort_order");
+        if (error) throw error;
+
+        const boardIds = [...new Set((tasks ?? []).map((t) => t.board_id))];
+        if (boardIds.length > 0) {
+          const { data: boards, error: boardsError } = await tasksDb
+            .from("boards")
+            .select("id, name")
+            .in("id", boardIds);
+          if (boardsError) throw boardsError;
+          for (const b of boards ?? []) boardNames[b.id] = b.name;
+        }
+        list = tasks ?? [];
       }
 
-      const list: ProjectTask[] = tasks ?? [];
       const children = new Map<string, ProjectTask[]>();
       for (const t of list) {
         if (!t.parent_task_id) continue;
@@ -233,9 +252,11 @@ export function useProjectTaskTree(projectId: string) {
       if (list.length > 0) {
         const linked = (await rpcOrThrow(
           "task_item_payment_info",
-          agreementsDb
-            .schema("contracts")
-            .rpc("task_item_payment_info", { p_task_ids: list.map((t) => t.id) }),
+          API_ENABLED
+            ? apiRpcResult<unknown>("task_item_payment_info", { p_task_ids: list.map((t) => t.id) })
+            : agreementsDb
+                .schema("contracts")
+                .rpc("task_item_payment_info", { p_task_ids: list.map((t) => t.id) }),
         )) as TaskItemPaymentInfo[];
         for (const l of linked) {
           takenBy.set(l.task_id, { agreementId: l.agreement_id, contractorName: l.contractor_name });

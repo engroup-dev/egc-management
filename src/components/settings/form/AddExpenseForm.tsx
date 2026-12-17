@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { expenses as Expense } from "../../../types/global.type";
 
 type Props = {
@@ -20,14 +21,19 @@ const AddExpenseForm: React.FC<Props> = ({ onAdded }) => {
       setSaving(true);
       setError(null);
 
-      const { data, error } = await supabase
-        .from("expenses")
-        .insert([{ name: trimmed }])
-        .select()
-        .single();
+      // A duplicate name comes back as an ApiError with code "23505".
+      const { data, error } = API_ENABLED
+        ? await asResult(
+            api.post<{ data: Expense }>("/expense-categories", { name: trimmed }),
+          )
+        : await supabase
+            .from("expenses")
+            .insert([{ name: trimmed }])
+            .select()
+            .single();
 
       if (error) {
-        if (error.code === "23505") {
+        if ((error as { code?: string }).code === "23505") {
           setError("هذا المصروف موجود مسبقًا");
           return;
         }

@@ -1,5 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import { publicFileUrl, removeFromBucket, uploadToBucket } from "../../lib/fileStorage";
 import {
   HeroSlideAltFormValues,
   HeroSlideFormValues,
@@ -20,9 +22,13 @@ const BUCKET = "site-media";
 const FOLDER = "hero-slides";
 
 export const getHeroSlideUrl = (storagePath: string) =>
-  supabase.storage.from(BUCKET).getPublicUrl(storagePath).data.publicUrl;
+  publicFileUrl(BUCKET, storagePath);
 
 const fetchHeroSlides = async (): Promise<HeroSlide[]> => {
+  if (API_ENABLED) {
+    // Ordered sort_order asc on the server.
+    return (await api.get<{ data: HeroSlide[] }>("/website/hero-slides")).data ?? [];
+  }
   const { data, error } = await supabase
     .schema("website")
     .from("hero_slides")
@@ -36,15 +42,24 @@ const fetchHeroSlides = async (): Promise<HeroSlide[]> => {
 const createHeroSlide = async (
   values: HeroSlideFormValues,
 ): Promise<HeroSlide> => {
-  const { data: lastSlide, error: fetchError } = await supabase
-    .schema("website")
-    .from("hero_slides")
-    .select("sort_order")
-    .order("sort_order", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  let lastSlide: { sort_order: number } | null = null;
+  if (API_ENABLED) {
+    // The list is ordered sort_order asc, so the last row is the highest.
+    const slides =
+      (await api.get<{ data: HeroSlide[] }>("/website/hero-slides")).data ?? [];
+    lastSlide = slides.length ? slides[slides.length - 1] : null;
+  } else {
+    const { data, error: fetchError } = await supabase
+      .schema("website")
+      .from("hero_slides")
+      .select("sort_order")
+      .order("sort_order", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-  if (fetchError) throw new Error(fetchError.message);
+    if (fetchError) throw new Error(fetchError.message);
+    lastSlide = data;
+  }
 
   const nextSortOrder = lastSlide ? lastSlide.sort_order + 1 : 0;
 
@@ -52,15 +67,23 @@ const createHeroSlide = async (
   const ext = extMatch ? extMatch[1] : "jpg";
   const path = `${FOLDER}/${Date.now()}_${Math.floor(Math.random() * 1e6)}.${ext}`;
 
-  const { error: uploadError } = await supabase.storage
-    .from(BUCKET)
-    .upload(path, values.file, {
-      contentType: values.file.type || "image/jpeg",
-      cacheControl: "3600",
-      upsert: false,
-    });
+  await uploadToBucket(BUCKET, path, values.file, values.file.type || "image/jpeg");
 
-  if (uploadError) throw new Error(uploadError.message);
+  if (API_ENABLED) {
+    try {
+      return (
+        await api.post<{ data: HeroSlide }>("/website/hero-slides", {
+          alt_ar: values.alt_ar,
+          alt_en: values.alt_en,
+          storage_path: path,
+          sort_order: nextSortOrder,
+        })
+      ).data;
+    } catch (err) {
+      await removeFromBucket(BUCKET, [path]).catch(() => undefined);
+      throw err;
+    }
+  }
 
   const { data, error } = await supabase
     .schema("website")
@@ -75,7 +98,7 @@ const createHeroSlide = async (
     .single();
 
   if (error) {
-    await supabase.storage.from(BUCKET).remove([path]);
+    await removeFromBucket(BUCKET, [path]).catch(() => undefined);
     throw new Error(error.message);
   }
 
@@ -89,6 +112,10 @@ const updateHeroSlideAlt = async ({
   id: string;
   values: HeroSlideAltFormValues;
 }): Promise<void> => {
+  if (API_ENABLED) {
+    await api.patch(`/website/hero-slides/${id}`, values);
+    return;
+  }
   const { error } = await supabase
     .schema("website")
     .from("hero_slides")
@@ -99,12 +126,12 @@ const updateHeroSlideAlt = async ({
 };
 
 const deleteHeroSlide = async (slide: HeroSlide): Promise<void> => {
-  const { error: storageError } = await supabase.storage
-    .from(BUCKET)
-    .remove([slide.storage_path]);
+  await removeFromBucket(BUCKET, [slide.storage_path]);
 
-  if (storageError) throw new Error(storageError.message);
-
+  if (API_ENABLED) {
+    await api.delete(`/website/hero-slides/${slide.id}`);
+    return;
+  }
   const { error } = await supabase
     .schema("website")
     .from("hero_slides")
@@ -119,6 +146,13 @@ export const withSortOrder = (slides: HeroSlide[]): HeroSlide[] =>
   slides.map((slide, index) => ({ ...slide, sort_order: index }));
 
 const reorderHeroSlides = async (slides: HeroSlide[]): Promise<void> => {
+  if (API_ENABLED) {
+    // Only sort_order changes; the other upserted columns are unchanged.
+    await api.put("/website/hero-slides/order", {
+      rows: slides.map((slide) => ({ id: slide.id, sort_order: slide.sort_order })),
+    });
+    return;
+  }
   const { error } = await supabase
     .schema("website")
     .from("hero_slides")

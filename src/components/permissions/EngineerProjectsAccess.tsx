@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import { useAuth } from "../../hooks/useAuth";
 import type { PermissionUserSummary } from "../../hooks/permissions/useUserPermissionsAdmin";
 import { useAllProjectTeams, ProjectWithTeam } from "../../hooks/team/useAllProjectTeams";
@@ -86,6 +87,17 @@ interface Props {
   allUsers: PermissionUserSummary[];
   onSelectUser: (user: PermissionUserSummary) => void;
   onSwitchToSystemPermissions?: () => void;
+}
+
+/** A role's or department's grants, narrowed to the given permissions. */
+async function fetchLayerGrants(layer: "role" | "department", ownerId: string, permIds: string[]) {
+  const { data } = await api.get<{
+    data: { permission_id: string; allowed: boolean; scope: GrantScope }[];
+  }>(`/permissions/grants/${layer}/${ownerId}`);
+  const wanted = new Set(permIds);
+  return (data ?? [])
+    .filter((g) => wanted.has(g.permission_id))
+    .map((g) => ({ permission_id: g.permission_id, allowed: g.allowed, scope: g.scope }));
 }
 
 export default function EngineerProjectsAccess({
@@ -245,6 +257,17 @@ export default function EngineerProjectsAccess({
     staleTime: 60 * 1000,
     gcTime: 5 * 60 * 1000,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const qs = new URLSearchParams(corePermIds.map((id) => ["permission_ids[]", id])).toString();
+        const { data } = await api.get<{
+          data: { project_id: string; permission_id: string; allowed: boolean }[];
+        }>(`/permissions/users/${activeUser.id}/team-grants?${qs}`);
+        return (data ?? []).map((g) => ({
+          project_id: g.project_id,
+          permission_id: g.permission_id,
+          allowed: g.allowed,
+        }));
+      }
       const { data, error } = await permissionsDb
         .from("team_member_permission_grants")
         .select("project_id, permission_id, allowed")
@@ -266,6 +289,9 @@ export default function EngineerProjectsAccess({
     staleTime: 5 * 60 * 1000,
     gcTime: 15 * 60 * 1000,
     queryFn: async () => {
+      if (API_ENABLED) {
+        return fetchLayerGrants("role", activeUser.role_id as string, corePermIds);
+      }
       const { data, error } = await permissionsDb
         .from("role_permission_grants")
         .select("permission_id, allowed, scope")
@@ -287,6 +313,9 @@ export default function EngineerProjectsAccess({
     staleTime: 5 * 60 * 1000,
     gcTime: 15 * 60 * 1000,
     queryFn: async () => {
+      if (API_ENABLED) {
+        return fetchLayerGrants("department", activeUser.department_id as string, corePermIds);
+      }
       const { data, error } = await permissionsDb
         .from("department_permission_grants")
         .select("permission_id, allowed, scope")
@@ -452,7 +481,15 @@ export default function EngineerProjectsAccess({
 
     try {
       const newAllowed = !currentAllowed;
-      const { error } = await permissionsDb
+      const { error } = API_ENABLED
+        ? await asResult(
+            // granted_by / granted_at are set by the server.
+            api.put(`/projects/${projectId}/team-grants/${activeUser.id}`, {
+              deletes: [],
+              upserts: [{ permission_id: permId, allowed: newAllowed }],
+            }),
+          )
+        : await permissionsDb
         .from("team_member_permission_grants")
         .upsert(
           {
@@ -505,9 +542,16 @@ export default function EngineerProjectsAccess({
         granted_at: new Date().toISOString(),
       }));
 
-      const { error } = await permissionsDb
-        .from("team_member_permission_grants")
-        .upsert(rows as never, { onConflict: "project_id,user_id,permission_id" });
+      const { error } = API_ENABLED
+        ? await asResult(
+            api.put(`/projects/${projectId}/team-grants/${activeUser.id}`, {
+              deletes: [],
+              upserts: rows.map((r) => ({ permission_id: r.permission_id, allowed: r.allowed })),
+            }),
+          )
+        : await permissionsDb
+            .from("team_member_permission_grants")
+            .upsert(rows as never, { onConflict: "project_id,user_id,permission_id" });
 
       if (error) throw error;
 

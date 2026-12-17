@@ -34,6 +34,7 @@ import { useProjectRolesAdmin } from "../../hooks/team/useProjectRolesAdmin";
 import { useAddTeamMember, useRemoveTeamMember, useProjectRoles } from "../../hooks/team/useTeamAssignments";
 import { usePermissionCatalog } from "../../hooks/permissions/usePermissionCatalog";
 import { permissionsDb } from "../../lib/permissionsDb";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import type { GrantScope } from "../../types/permissions.types";
 
 interface Props {
@@ -202,6 +203,21 @@ const AGREEMENT_SUB_PERMISSIONS = [
   "edit_project_agreements",
   "view_all_project_agreements",
 ];
+/**
+ * One person's grants on one project through the API, in one transaction:
+ * upserts (granted_by / granted_at set by the server) and permission ids to delete.
+ */
+function putTeamGrants(
+  projectId: string,
+  userId: string,
+  upserts: { permission_id: string; allowed: boolean }[],
+  deletes: string[] = [],
+) {
+  return api.put<{ data?: null }>(`/projects/${projectId}/team-grants/${userId}`, {
+    deletes,
+    upserts: upserts.map((r) => ({ permission_id: r.permission_id, allowed: r.allowed })),
+  });
+}
 
 export default function MobileBuilderPermissionsTab({
   selectedUser,
@@ -291,11 +307,13 @@ export default function MobileBuilderPermissionsTab({
     setIsSubmittingRole(true);
     setAddError(null);
     try {
-      const { data, error } = await permissionsDb
-        .from("project_roles")
-        .insert({ name: newRoleName.trim() } as never)
-        .select("id, name")
-        .single();
+      const { data, error } = API_ENABLED
+        ? await asResult(api.post<{ data: { id: string; name: string } }>("/project-roles", { name: newRoleName.trim() }))
+        : await permissionsDb
+            .from("project_roles")
+            .insert({ name: newRoleName.trim() } as never)
+            .select("id, name")
+            .single();
 
       if (error) throw error;
 
@@ -365,6 +383,12 @@ export default function MobileBuilderPermissionsTab({
     queryKey: ["user-global-grants-mobile", activeUser?.id],
     enabled: Boolean(activeUser?.id),
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{
+          data: { permission_id: string; allowed: boolean; scope: GrantScope }[];
+        }>(`/permissions/grants/user/${activeUser?.id}`);
+        return (data ?? []).map((g) => ({ permission_id: g.permission_id, allowed: g.allowed, scope: g.scope }));
+      }
       const { data, error } = await permissionsDb
         .from("user_permission_grants")
         .select("permission_id, allowed, scope")
@@ -392,7 +416,22 @@ export default function MobileBuilderPermissionsTab({
 
     const newVal = !isMobileAccessAllowed;
     try {
-      const { error } = await permissionsDb
+      const { error } = API_ENABLED
+        ? await asResult(
+            // granted_by / granted_at are set by the server.
+            api.put(`/permissions/grants/user/${activeUser.id}`, {
+              deletes: [],
+              upserts: [
+                {
+                  permission_id: mobilePermId,
+                  allowed: newVal,
+                  scope: "all_projects",
+                  note: newVal ? "تفعيل الدخول لتطبيق الهاتف" : "حظر الدخول لتطبيق الهاتف",
+                },
+              ],
+            }),
+          )
+        : await permissionsDb
         .from("user_permission_grants")
         .upsert(
           {
@@ -425,6 +464,12 @@ export default function MobileBuilderPermissionsTab({
     queryKey: ["user-tm-grants", activeUser?.id],
     enabled: Boolean(activeUser?.id),
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{
+          data: { project_id: string; permission_id: string; allowed: boolean; note: string | null }[];
+        }>(`/permissions/users/${activeUser?.id}/team-grants`);
+        return data ?? [];
+      }
       const { data, error } = await permissionsDb
         .from("team_member_permission_grants")
         .select("project_id, permission_id, allowed, note")
@@ -576,7 +621,15 @@ export default function MobileBuilderPermissionsTab({
       }
     }
 
-    if (missingRows.length > 0) {
+    if (missingRows.length > 0 && API_ENABLED) {
+      // asResult: a refused save still refetches, as the Supabase result below did.
+      asResult(putTeamGrants(activeProjectId, activeUser.id, missingRows))
+        .then(() => {
+          refetchTeamGrants();
+          queryClient.invalidateQueries({ queryKey: ["effective-permissions"] });
+        })
+        .catch((err) => console.error("Error auto-syncing project rights:", err));
+    } else if (missingRows.length > 0) {
       permissionsDb
         .from("team_member_permission_grants")
         .upsert(missingRows as never, {
@@ -647,24 +700,36 @@ export default function MobileBuilderPermissionsTab({
 
     if (right.id === "add_task" || right.id === "view_tasks") {
       try {
-        const { data: space } = await permissionsDb
-          .schema("tasks")
-          .from("spaces")
-          .select("id")
-          .eq("project_id", activeProjectId)
-          .maybeSingle();
-        if (space) {
-          await permissionsDb
+        if (API_ENABLED) {
+          const { data: space } = await api.get<{ data: { id: string } | null }>(
+            `/tasks/projects/${activeProjectId}/space`,
+          );
+          if (space) {
+            await api.put(`/tasks/spaces/${space.id}/members`, {
+              user_id: activeUser.id,
+              access_level: newVal ? (right.id === "add_task" ? "full" : "view") : "view",
+            });
+          }
+        } else {
+          const { data: space } = await permissionsDb
             .schema("tasks")
-            .from("space_members")
-            .upsert(
-              {
-                space_id: space.id,
-                user_id: activeUser.id,
-                access_level: newVal ? (right.id === "add_task" ? "full" : "view") : "view",
-              } as never,
-              { onConflict: "space_id,user_id" },
-            );
+            .from("spaces")
+            .select("id")
+            .eq("project_id", activeProjectId)
+            .maybeSingle();
+          if (space) {
+            await permissionsDb
+              .schema("tasks")
+              .from("space_members")
+              .upsert(
+                {
+                  space_id: space.id,
+                  user_id: activeUser.id,
+                  access_level: newVal ? (right.id === "add_task" ? "full" : "view") : "view",
+                } as never,
+                { onConflict: "space_id,user_id" },
+              );
+          }
         }
       } catch (e) {
         console.warn("Could not sync tasks.space_members:", e);
@@ -672,9 +737,11 @@ export default function MobileBuilderPermissionsTab({
     }
 
     try {
-      const { error } = await permissionsDb
-        .from("team_member_permission_grants")
-        .upsert(rowsToUpsert as never, { onConflict: "project_id,user_id,permission_id" });
+      const { error } = API_ENABLED
+        ? await asResult(putTeamGrants(activeProjectId, activeUser.id, rowsToUpsert))
+        : await permissionsDb
+            .from("team_member_permission_grants")
+            .upsert(rowsToUpsert as never, { onConflict: "project_id,user_id,permission_id" });
 
       if (error) throw error;
 
@@ -733,9 +800,11 @@ export default function MobileBuilderPermissionsTab({
 
       if (rows.length === 0) return;
 
-      const { error } = await permissionsDb
-        .from("team_member_permission_grants")
-        .upsert(rows as never, { onConflict: "project_id,user_id,permission_id" });
+      const { error } = API_ENABLED
+        ? await asResult(putTeamGrants(activeProjectId, activeUser.id, rows))
+        : await permissionsDb
+            .from("team_member_permission_grants")
+            .upsert(rows as never, { onConflict: "project_id,user_id,permission_id" });
 
       if (error) throw error;
 
@@ -790,19 +859,24 @@ export default function MobileBuilderPermissionsTab({
       // ones, so a half-done copy never widens access.
       try {
         if (rowsToCopy.length > 0) {
-          const { error } = await permissionsDb
-            .from("team_member_permission_grants")
-            .upsert(rowsToCopy as never, { onConflict: "project_id,user_id,permission_id" });
+          const { error } = API_ENABLED
+            ? await asResult(putTeamGrants(activeProjectId, activeUser.id, rowsToCopy))
+            : await permissionsDb
+                .from("team_member_permission_grants")
+                .upsert(rowsToCopy as never, { onConflict: "project_id,user_id,permission_id" });
           if (error) throw error;
         }
 
         if (inventoryRemoveIds.length > 0) {
-          const { error: removeError } = await permissionsDb
-            .from("team_member_permission_grants")
-            .delete()
-            .eq("project_id", activeProjectId)
-            .eq("user_id", activeUser.id)
-            .in("permission_id", inventoryRemoveIds);
+          // A separate call, so the upsert-then-delete order above holds.
+          const { error: removeError } = API_ENABLED
+            ? await asResult(putTeamGrants(activeProjectId, activeUser.id, [], inventoryRemoveIds))
+            : await permissionsDb
+                .from("team_member_permission_grants")
+                .delete()
+                .eq("project_id", activeProjectId)
+                .eq("user_id", activeUser.id)
+                .in("permission_id", inventoryRemoveIds);
           if (removeError) throw removeError;
         }
       } finally {
@@ -854,11 +928,13 @@ export default function MobileBuilderPermissionsTab({
       }
 
       // Clean up grants, only once the user is off the project entirely.
-      const { error } = await permissionsDb
-        .from("team_member_permission_grants")
-        .delete()
-        .eq("project_id", activeProjectId)
-        .eq("user_id", activeUser.id);
+      const { error } = API_ENABLED
+        ? await asResult(api.delete(`/projects/${activeProjectId}/team-grants/${activeUser.id}`))
+        : await permissionsDb
+            .from("team_member_permission_grants")
+            .delete()
+            .eq("project_id", activeProjectId)
+            .eq("user_id", activeUser.id);
       if (error) throw error;
 
       await refetchTeamGrants();
@@ -909,11 +985,22 @@ export default function MobileBuilderPermissionsTab({
         .filter(Boolean);
 
       if (defaultRows.length > 0) {
-        await permissionsDb
-          .from("team_member_permission_grants")
-          .upsert(defaultRows as never, {
-            onConflict: "project_id,user_id,permission_id",
-          });
+        if (API_ENABLED) {
+          // Errors ignored, as the Supabase result below is.
+          await asResult(
+            putTeamGrants(
+              selectedProjectIdToAdd,
+              activeUser.id,
+              defaultRows as { permission_id: string; allowed: boolean }[],
+            ),
+          );
+        } else {
+          await permissionsDb
+            .from("team_member_permission_grants")
+            .upsert(defaultRows as never, {
+              onConflict: "project_id,user_id,permission_id",
+            });
+        }
         await refetchTeamGrants();
       }
 

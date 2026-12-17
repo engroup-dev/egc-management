@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import { apiRpc } from "../../lib/apiRpc";
 import { invalidateSchedule } from "../../hooks/tasks/useTaskSchedule";
 import { FileStack, ChevronRight, List, ChartGantt, Workflow, SquareKanban, Download, Link2, ArrowLeftRight } from "lucide-react";
 import { useTaskBoard, type TaskBoardData, type TaskRow } from "../../hooks/tasks/useTaskBoard";
@@ -191,6 +193,30 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
     });
 
     try {
+      if (API_ENABLED) {
+        // created_by is the signed-in user on the server.
+        const { data: created } = await api.post<{ data: TaskRow }>("/tasks", {
+          board_id: data.board.id,
+          parent_task_id: null,
+          title: trimmed,
+          status_id: firstOpenStatus.id,
+          project_id: data.projectId,
+          sort_order: maxSort + 1,
+          duration_days: 1,
+        });
+        if (created && data.projectId && !data.board.is_template) {
+          await apiRpc("publish_desktop_task", { p_task_id: created.id }).catch((publishError) =>
+            console.warn("publish_desktop_task", publishError),
+          );
+        }
+        if (created) {
+          queryClient.setQueryData<TaskBoardData>(["task-board", data.board.id], (prev) =>
+            prev ? { ...prev, tasks: prev.tasks.map((t) => (t.id === tempId ? created : t)) } : prev,
+          );
+        }
+        return;
+      }
+
       const { data: inserted, error } = await supabase
         .schema("tasks")
         .from("tasks")

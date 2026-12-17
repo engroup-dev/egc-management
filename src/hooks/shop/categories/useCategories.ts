@@ -4,11 +4,15 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { Categories } from "../../../types/global.type";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { ShopCategoryFormValues } from "../../../types/schema/shop/category.schema";
 
 export const shopCategoriesKey = ["shop", "categories"] as const;
 
 async function fetchShopCategories(): Promise<Categories[]> {
+  if (API_ENABLED) {
+    return (await api.get<{ data: Categories[] }>("/shop/categories")).data ?? [];
+  }
   const { data, error } = await supabase.from("shop_categories").select("*");
   if (error) {
     console.error("Error fetching shop categories:", error);
@@ -44,15 +48,17 @@ export function useCategories() {
     setMutationError(null);
 
     try {
-      const { data, error: insertError } = await supabase
-        .from("shop_categories")
-        .insert([category])
-        .select()
-        .single();
+      const { data, error: insertError } = API_ENABLED
+        ? await asResult<Categories>(api.post("/shop/categories", category))
+        : await supabase
+            .from("shop_categories")
+            .insert([category])
+            .select()
+            .single();
 
       if (insertError) {
         console.error("Error adding shop category:", insertError);
-        setMutationError(insertError);
+        setMutationError(insertError as PostgrestError);
         return null;
       }
 
@@ -76,16 +82,23 @@ export function useCategories() {
       setActive(id, isActive);
 
       try {
-        const { data, error: updateError } = await supabase
-          .from("shop_categories")
-          .update({ is_active: isActive })
-          .eq("id", id)
-          .select()
-          .single();
+        // PATCH answers {ok}; re-read the row the Supabase path returned.
+        const { data, error: updateError } = API_ENABLED
+          ? await asResult<Categories>(
+              api
+                .patch(`/shop/categories/${id}`, { is_active: isActive })
+                .then(() => api.get<{ data: Categories }>(`/shop/categories/${id}`)),
+            )
+          : await supabase
+              .from("shop_categories")
+              .update({ is_active: isActive })
+              .eq("id", id)
+              .select()
+              .single();
 
         if (updateError) {
           console.error("Error toggling category status:", updateError);
-          setMutationError(updateError);
+          setMutationError(updateError as PostgrestError);
           setActive(id, !isActive);
           return null;
         }

@@ -1,5 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 // =====================================================================
 // Job-function roles only.
@@ -41,6 +42,11 @@ export const jobRolesQueryOptions = () =>
   queryOptions<JobRole[]>({
     queryKey: JOB_ROLES_KEY,
     queryFn: async () => {
+      if (API_ENABLED) {
+        // Party-type roles already filtered out, ordered by name.
+        const res = await api.get<{ data: JobRole[] }>("/permissions/job-roles");
+        return res.data ?? [];
+      }
       const { data: roles, error } = await supabase
         .from("roles")
         .select("id, name, code")
@@ -96,6 +102,12 @@ export function useRoleHolders(roleId: string | undefined) {
     queryKey: ["role-holders", roleId ?? "none"],
     enabled: Boolean(roleId),
     queryFn: async () => {
+      if (API_ENABLED) {
+        const res = await api.get<{ data: RoleHolder[] }>(
+          `/roles/${roleId}/holders`,
+        );
+        return res.data ?? [];
+      }
       const { data: memberships, error } = await supabase
         .from("user_roles")
         .select("user_id")

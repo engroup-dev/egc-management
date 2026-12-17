@@ -5,6 +5,8 @@ import {
   DistributionProgress,
 } from "../../hooks/projects/useProjectsDistribute";
 import { supabase } from "../../lib/supabaseClient";
+import { API_AUTH } from "../../lib/apiClient";
+import { getApiAuthUser } from "../../lib/authUser";
 import LoadingPage from "../../components/ui/LoadingPage";
 import ErrorPage from "../../components/ui/errorPage";
 import StepsHeader from "../../components/ui/StepsHeader";
@@ -161,7 +163,7 @@ const ProjectsDistributePage = () => {
 
       const {
         data: { user },
-      } = await supabase.auth.getUser();
+      } = API_AUTH ? getApiAuthUser() : await supabase.auth.getUser();
       if (!user) {
         window.alert("لم يتم التعرف على المستخدم. الرجاء تسجيل الدخول.");
         return;

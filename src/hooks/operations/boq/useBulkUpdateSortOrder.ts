@@ -1,6 +1,7 @@
 import { PostgrestError } from "@supabase/supabase-js";
 import { useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { SortableTable } from "./sortOrder";
 
 export type UpsertRow = { id: string; sort_order: number } & Record<
@@ -31,10 +32,18 @@ export function useBulkUpdateSortOrder(table: SortableTable) {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from(table)
-      .upsert(updates as never[], { onConflict: "id" });
+    // The API takes just {id, sort_order}; its paths use hyphens
+    // (template_types -> template-types).
+    const { error } = API_ENABLED
+      ? ((await asResult(
+          api.put(`/boq/${table.replace(/_/g, "-")}/order`, {
+            rows: updates.map(({ id, sort_order }) => ({ id, sort_order })),
+          }),
+        )) as { error: PostgrestError | null })
+      : await supabase
+          .schema("boq")
+          .from(table)
+          .upsert(updates as never[], { onConflict: "id" });
 
     setLoading(false);
     if (error) {

@@ -5,6 +5,14 @@ import {
   saveUserData,
   UserData,
 } from "../lib/userStorage";
+import {
+  api,
+  API_AUTH,
+  ApiError,
+  getApiToken,
+  setApiToken,
+} from "../lib/apiClient";
+import { getAuthUserId, setApiAuthUserId } from "../lib/authUser";
 
 // =====================================================================
 // ONE source of truth for a user's role: user_roles
@@ -64,9 +72,136 @@ async function fetchRoleName(userId: string): Promise<string | null> {
   return role?.name ?? null;
 }
 
+// =====================================================================
+// API_AUTH: sign-in through the EGC API instead of Supabase Auth.
+// Same checks, messages and stored UserData as the Supabase path below;
+// GET /me answers what the users / user_roles reads answer there.
+// =====================================================================
+type MeProfile = {
+  id: string;
+  email: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  first_login: boolean | null;
+  status: string | null;
+  roles: { id: string; name: string; code: string | null }[];
+};
+
+const API_DEVICE_NAME = "egc-management";
+
+// fetchRoleName() reads user_roles with maybeSingle(): no row → null, more
+// than one row → an error, logged, and null. /me lists the rows instead.
+function roleNameFrom(profile: MeProfile | null): string | null {
+  const roles = profile?.roles ?? [];
+  if (roles.length > 1) {
+    console.error("Role fetch error:", "more than one user_roles row");
+    return null;
+  }
+  return roles[0]?.name ?? null;
+}
+
+function userDataFrom(
+  id: string,
+  email: string | null | undefined,
+  profile: MeProfile | null,
+): UserData {
+  return {
+    id,
+    name:
+      profile?.first_name || profile?.last_name
+        ? `${profile?.first_name ?? ""} ${profile?.last_name ?? ""}`.trim()
+        : (email?.split("@")[0] ?? "User"),
+    role: roleNameFrom(profile) || "user",
+    email: email ?? undefined,
+    first_login: profile?.first_login || false,
+    status: profile?.status || "active",
+  };
+}
+
+async function apiLogout(): Promise<void> {
+  try {
+    await api.post("/auth/logout");
+  } catch {
+    // Token already gone or server unreachable: sign out locally anyway.
+  }
+  setApiToken(null);
+  setApiAuthUserId(null);
+  await clearUserData();
+}
+
+async function apiLogin(email: string, password: string): Promise<UserData> {
+  // 1. Authenticate with the API (refusals carry Supabase's own messages)
+  const { data } = await api.post<{
+    data: { token: string; user: { id: string; email: string | null } };
+  }>(
+    "/auth/login",
+    { email, password, device_name: API_DEVICE_NAME },
+    { anonymous: true },
+  );
+  if (!data?.user) throw new Error("No user data returned");
+
+  setApiToken(data.token);
+  setApiAuthUserId(data.user.id);
+
+  // 2. Profile + roles
+  let profile: MeProfile | null = null;
+  try {
+    profile = (await api.get<{ data: MeProfile }>("/me")).data;
+  } catch (profileError) {
+    console.error("Profile fetch error:", profileError);
+  }
+
+  // Block login for any non-active account (inactive, on leave, on holiday, ...)
+  if (profile?.status && profile.status !== "active") {
+    await apiLogout();
+    throw new Error("هذا الحساب غير مفعل حالياً. يرجى التواصل مع الإدارة.");
+  }
+
+  const userData = userDataFrom(data.user.id, data.user.email, profile);
+  await saveUserData(userData);
+  return userData;
+}
+
+async function apiRefreshUserData(): Promise<UserData | null> {
+  if (!getApiToken()) {
+    console.warn("No authenticated user found during refresh");
+    return null;
+  }
+
+  let profile: MeProfile | null = null;
+  try {
+    profile = (await api.get<{ data: MeProfile }>("/me")).data;
+  } catch (err) {
+    // 401: token expired or revoked (already cleared) — signed out.
+    if (err instanceof ApiError && err.status === 401) {
+      console.warn("No authenticated user found during refresh");
+      return null;
+    }
+    // 404: signed in but no users row — carry on like the Supabase path.
+    if (!(err instanceof ApiError && err.status === 404)) throw err;
+    console.error("Profile fetch error:", err);
+  }
+
+  // Status was changed to non-active (e.g. by an admin) since the user logged in — force logout
+  if (profile?.status && profile.status !== "active") {
+    await apiLogout();
+    return null;
+  }
+
+  const id = profile?.id ?? getAuthUserId();
+  if (!id) return null;
+  const email = profile ? profile.email : (await getUserData())?.email;
+
+  const userData = userDataFrom(id, email, profile);
+  await saveUserData(userData);
+  return userData;
+}
+
 export const authService = {
   // Login with email/password
   async login(email: string, password: string): Promise<UserData> {
+    if (API_AUTH) return apiLogin(email, password);
+
     // 1. Authenticate with Supabase
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
@@ -116,6 +251,8 @@ export const authService = {
 
   // Logout
   async logout(): Promise<void> {
+    if (API_AUTH) return apiLogout();
+
     await supabase.auth.signOut();
     await clearUserData();
   },
@@ -133,6 +270,8 @@ export const authService = {
 
   // Refresh user data from Supabase (call when you need fresh data)
   async refreshUserData(): Promise<UserData | null> {
+    if (API_AUTH) return apiRefreshUserData();
+
     const {
       data: { user },
     } = await supabase.auth.getUser();

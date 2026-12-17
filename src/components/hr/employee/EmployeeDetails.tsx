@@ -1,4 +1,5 @@
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { FullEmployee } from "../../../types/extended.type";
 import EmployeeDepartment from "./EmployeeDepartment";
 import EmployeeHeaderCard, {
@@ -15,6 +16,13 @@ interface EmployeeDetailsProps {
 const EmployeeDetails = ({ employee, onUpdated }: EmployeeDetailsProps) => {
   const handleSave = async (data: EmployeeHeaderValues) => {
     try {
+      if (API_ENABLED) {
+        // The server copies status to users.status as well.
+        await api.patch(`/employees/${employee.id}`, data);
+        await onUpdated();
+        return;
+      }
+
       const { error } = await supabase
         .from("employees")
         .update(data)
@@ -52,10 +60,12 @@ const EmployeeDetails = ({ employee, onUpdated }: EmployeeDetailsProps) => {
       Object.entries(data).map(([k, v]) => [k, v === null ? undefined : v])
     ) as Record<string, unknown>;
 
-    const { error } = await supabase
-      .from("employees")
-      .update(sanitized)
-      .eq("id", employee.id);
+    const { error } = API_ENABLED
+      ? await asResult(api.patch(`/employees/${employee.id}`, sanitized))
+      : await supabase
+          .from("employees")
+          .update(sanitized)
+          .eq("id", employee.id);
 
     if (error) throw error;
 

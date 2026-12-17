@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { useAuth } from "../useAuth";
 
 // Project roles on template tasks (tasks.task_role_assignees) — "this task
@@ -22,6 +23,18 @@ export function useTaskRoles(scope: string | undefined, taskIds: string[], enabl
     queryFn: async (): Promise<Map<string, string[]>> => {
       const rolesByTask = new Map<string, string[]>();
       if (taskIds.length === 0) return rolesByTask;
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: { task_id: string; project_role_id: string }[] }>(
+          "/tasks/role-assignees/lookup",
+          { task_ids: taskIds },
+        );
+        for (const row of data ?? []) {
+          const list = rolesByTask.get(row.task_id) ?? [];
+          list.push(row.project_role_id);
+          rolesByTask.set(row.task_id, list);
+        }
+        return rolesByTask;
+      }
       const { data, error } = await tasksDb
         .from("task_role_assignees")
         .select("task_id, project_role_id")
@@ -41,6 +54,14 @@ export function useTaskRoles(scope: string | undefined, taskIds: string[], enabl
       const current = query.data?.get(taskId) ?? [];
       const toAdd = roleIds.filter((id) => !current.includes(id));
       const toRemove = current.filter((id) => !roleIds.includes(id));
+
+      if (API_ENABLED) {
+        // The task's roles become exactly roleIds.
+        if (toAdd.length || toRemove.length) {
+          await api.put(`/tasks/${taskId}/roles`, { project_role_ids: roleIds });
+        }
+        return;
+      }
 
       if (toRemove.length) {
         const { error } = await tasksDb

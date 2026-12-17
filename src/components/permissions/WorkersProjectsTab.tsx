@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
+import { API_ENABLED } from "../../lib/apiClient";
+import { apiRpcResult } from "../../lib/apiRpc";
 
 // RPCs from 20261205100000_workers_projects_choice.sql (not in the generated types yet)
 const db = supabase as unknown as {
@@ -30,7 +32,9 @@ export default function WorkersProjectsTab() {
   const { data, isLoading, error: loadError } = useQuery({
     queryKey: QUERY_KEY,
     queryFn: async () => {
-      const { data, error } = await db.rpc("workers_projects_list");
+      const { data, error } = API_ENABLED
+        ? await apiRpcResult<WorkersProject[]>("workers_projects_list")
+        : await db.rpc("workers_projects_list");
       if (error) throw new Error(error.message);
       return (data ?? []) as WorkersProject[];
     },
@@ -39,10 +43,10 @@ export default function WorkersProjectsTab() {
   const setOn = useMutation({
     mutationFn: async (changes: { id: string; on: boolean }[]) => {
       for (const c of changes) {
-        const { error } = await db.rpc("set_workers_project", {
-          p_project_id: c.id,
-          p_on: c.on,
-        });
+        const args = { p_project_id: c.id, p_on: c.on };
+        const { error } = API_ENABLED
+          ? await apiRpcResult("set_workers_project", args)
+          : await db.rpc("set_workers_project", args);
         if (error) throw new Error(error.message);
       }
     },

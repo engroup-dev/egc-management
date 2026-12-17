@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Plus, FileText, Calendar, Eye, Loader2 } from "lucide-react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { EmployeesDocuments } from "../../../types/global.type";
 import { deleteFileFromSupabase } from "../../../utils/supabaseUpload";
 import { ImageUploadField } from "../../ui/inputs/ImageUploadField";
@@ -28,25 +29,33 @@ function AddDocumentCard({
 
     setAdding(true);
     try {
-      const {
-        data: { user },
-        error: userErr,
-      } = await supabase.auth.getUser();
+      if (API_ENABLED) {
+        // The server sets uploaded_by.
+        await api.post(`/employees/${empId}/documents`, {
+          doc_type: trimmedType,
+          url: fileUrl,
+        });
+      } else {
+        const {
+          data: { user },
+          error: userErr,
+        } = await supabase.auth.getUser();
 
-      if (userErr) throw userErr;
+        if (userErr) throw userErr;
 
-      const payload = {
-        employee_id: empId,
-        doc_type: trimmedType,
-        url: fileUrl,
-        uploaded_by: user?.id ?? null,
-        created_at: new Date().toISOString(),
-      };
+        const payload = {
+          employee_id: empId,
+          doc_type: trimmedType,
+          url: fileUrl,
+          uploaded_by: user?.id ?? null,
+          created_at: new Date().toISOString(),
+        };
 
-      const { error } = await supabase
-        .from("employee_documents")
-        .insert(payload);
-      if (error) throw error;
+        const { error } = await supabase
+          .from("employee_documents")
+          .insert(payload);
+        if (error) throw error;
+      }
 
       setDocType("");
       setFileUrl("");
@@ -164,21 +173,26 @@ const EmployeeDocuments = ({
   const handleChangeUrl = async (docId: string, newUrl: string) => {
     setSavingId(docId);
     try {
-      const {
-        data: { user },
-        error: userErr,
-      } = await supabase.auth.getUser();
-      if (userErr) throw userErr;
-
       const existing = documents.find((d) => d.id === docId);
       const prevUrl = existing?.url ?? "";
 
-      const { error } = await supabase
-        .from("employee_documents")
-        .update({ url: newUrl, uploaded_by: user?.id ?? null })
-        .eq("id", docId);
+      if (API_ENABLED) {
+        // The server sets uploaded_by.
+        await api.patch(`/employee-documents/${docId}`, { url: newUrl });
+      } else {
+        const {
+          data: { user },
+          error: userErr,
+        } = await supabase.auth.getUser();
+        if (userErr) throw userErr;
 
-      if (error) throw error;
+        const { error } = await supabase
+          .from("employee_documents")
+          .update({ url: newUrl, uploaded_by: user?.id ?? null })
+          .eq("id", docId);
+
+        if (error) throw error;
+      }
 
       if (prevUrl && prevUrl !== newUrl) {
         try {

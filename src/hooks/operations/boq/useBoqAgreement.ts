@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../../lib/supabaseClient";
+import { API_ENABLED } from "../../../lib/apiClient";
+import { apiRpc } from "../../../lib/apiRpc";
 
 // RPCs from 20261206100000_boq_type_to_agreement.sql (contracts schema,
 // not in the generated types yet).
@@ -9,6 +11,8 @@ const contracts = () =>
     schema: (s: string) => { rpc: (fn: string, args?: Record<string, unknown>) => RpcResult };
   }).schema("contracts");
 
+// The three boq_type functions stay on Supabase with the API on too: it has
+// no route for them yet.
 async function call<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await contracts().rpc(fn, args);
   if (error) throw new Error(error.message);
@@ -101,7 +105,9 @@ export function useAgreementSections(agreementId: string | null) {
     queryFn: async () => {
       try {
         return (
-          (await call<Record<string, string>>("agreement_item_sections", { p_agreement_id: agreementId })) ?? {}
+          (API_ENABLED
+            ? await apiRpc<Record<string, string>>("agreement_item_sections", { p_agreement_id: agreementId })
+            : await call<Record<string, string>>("agreement_item_sections", { p_agreement_id: agreementId })) ?? {}
         );
       } catch {
         return {} as Record<string, string>;

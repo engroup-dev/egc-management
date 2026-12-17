@@ -1,4 +1,6 @@
 import { supabase } from "../lib/supabaseClient";
+import { API_ENABLED } from "../lib/apiClient";
+import { removeFromBucket, uploadToBucket } from "../lib/fileStorage";
 
 /**
  * Create unique file path for uploaded files
@@ -52,6 +54,8 @@ export async function uploadFileToSupabase(
     // Create unique file path
     const path = createFilePath(folder, file.name);
     const contentType = getContentType(file.name);
+
+    if (API_ENABLED) return (await uploadToBucket(bucket, path, file, contentType)).url;
 
     // Upload file
     const { data, error: uploadError } = await supabase.storage
@@ -136,6 +140,11 @@ export async function deleteFileFromSupabase(
     }
 
     if (!filePath) throw new Error("Invalid file path");
+
+    if (API_ENABLED) {
+      await removeFromBucket(bucket, [filePath]);
+      return;
+    }
 
     const { error } = await supabase.storage.from(bucket).remove([filePath]);
 

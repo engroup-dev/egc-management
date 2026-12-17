@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { supabase } from "./supabaseClient";
+import { API_AUTH, getApiToken, onApiUnauthorized } from "./apiClient";
 
 // =====================================================================
 // One shared answer to "who is signed in", available on the FIRST render.
@@ -20,8 +21,24 @@ import { supabase } from "./supabaseClient";
 
 type Listener = () => void;
 
+// With API_AUTH the signed-in user's id is kept next to the API token
+// (written by authService on sign-in / sign-out), and only counts while
+// that token exists.
+const API_USER_ID_KEY = "egc.api.user_id";
+
 const listeners = new Set<Listener>();
-let currentUserId: string | null = readStoredUserId();
+let currentUserId: string | null = API_AUTH
+  ? readStoredApiUserId()
+  : readStoredUserId();
+
+function readStoredApiUserId(): string | null {
+  try {
+    if (!getApiToken()) return null;
+    return window.localStorage.getItem(API_USER_ID_KEY);
+  } catch {
+    return null;
+  }
+}
 
 function storageKey(): string | null {
   const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -58,14 +75,38 @@ function setUserId(next: string | null) {
   listeners.forEach((l) => l());
 }
 
-// Single listener for the whole app. Covers sign-in, sign-out, token
-// refresh (no-op: same id) and the account being switched underneath us.
-supabase.auth.onAuthStateChange((_event, session) => {
-  setUserId(session?.user?.id ?? null);
-});
+/** API_AUTH: records who signed in (null on sign-out). */
+export function setApiAuthUserId(id: string | null): void {
+  try {
+    if (id) window.localStorage.setItem(API_USER_ID_KEY, id);
+    else window.localStorage.removeItem(API_USER_ID_KEY);
+  } catch {
+    // Storage unavailable: the in-memory id still serves this run.
+  }
+  setUserId(id);
+}
+
+if (API_AUTH) {
+  // The API refused the token (expired / revoked): signed out.
+  onApiUnauthorized(() => setApiAuthUserId(null));
+} else {
+  // Single listener for the whole app. Covers sign-in, sign-out, token
+  // refresh (no-op: same id) and the account being switched underneath us.
+  supabase.auth.onAuthStateChange((_event, session) => {
+    setUserId(session?.user?.id ?? null);
+  });
+}
 
 export function getAuthUserId(): string | null {
   return currentUserId;
+}
+
+/**
+ * API_AUTH stand-in for `await supabase.auth.getUser()` at call sites that
+ * only read the signed-in user's id.
+ */
+export function getApiAuthUser(): { data: { user: { id: string } | null } } {
+  return { data: { user: currentUserId ? { id: currentUserId } : null } };
 }
 
 export function subscribeAuthUserId(listener: Listener): () => void {

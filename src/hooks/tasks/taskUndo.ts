@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Json } from "../../lib/supabase";
 import type { DependencyPair, TaskRow } from "./useTaskBoard";
 import { emitTaskError } from "./taskErrorBus";
@@ -161,10 +162,10 @@ interface PatchStep {
 async function applyPatchSteps(steps: PatchStep[]): Promise<ApplyResult> {
   if (steps.length === 0) return { applied: 0, skipped: 0 };
 
-  const { data: rows, error } = await tasksDb()
-    .from("tasks")
-    .select("*")
-    .in("id", Array.from(new Set(steps.map((s) => s.taskId))));
+  const taskIds = Array.from(new Set(steps.map((s) => s.taskId)));
+  const { data: rows, error } = API_ENABLED
+    ? { data: (await api.post<{ data: TaskRow[] }>("/tasks/lookup", { ids: taskIds })).data, error: null }
+    : await tasksDb().from("tasks").select("*").in("id", taskIds);
   if (error) throw error;
   const rowById = new Map((rows ?? []).map((r) => [r.id, r]));
 
@@ -184,6 +185,13 @@ async function applyPatchSteps(steps: PatchStep[]): Promise<ApplyResult> {
     const group = groups.get(key) ?? { apply: step.apply, ids: [] };
     group.ids.push(step.taskId);
     groups.set(key, group);
+  }
+  if (API_ENABLED) {
+    // One transaction for every row.
+    await api.patch("/tasks", {
+      rows: [...groups.values()].flatMap((g) => g.ids.map((id) => ({ ...g.apply, id }))),
+    });
+    return { applied: live.length, skipped: steps.length - live.length };
   }
   for (const group of groups.values()) {
     const { error: updateError } = await tasksDb().from("tasks").update(group.apply).in("id", group.ids);
@@ -221,10 +229,19 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
 async function applyAssigneeSteps(steps: AssigneeStep[], actorId: string): Promise<ApplyResult> {
   if (steps.length === 0) return { applied: 0, skipped: 0 };
 
-  const { data: rows, error } = await tasksDb()
-    .from("task_assignees")
-    .select("task_id, user_id")
-    .in("task_id", steps.map((s) => s.taskId));
+  const { data: rows, error } = API_ENABLED
+    ? {
+        data: (
+          await api.post<{ data: { task_id: string; user_id: string }[] }>("/tasks/assignees/lookup", {
+            task_ids: steps.map((s) => s.taskId),
+          })
+        ).data,
+        error: null,
+      }
+    : await tasksDb()
+        .from("task_assignees")
+        .select("task_id, user_id")
+        .in("task_id", steps.map((s) => s.taskId));
   if (error) throw error;
   const currentByTask = new Map<string, string[]>();
   for (const r of rows ?? []) currentByTask.set(r.task_id, [...(currentByTask.get(r.task_id) ?? []), r.user_id]);
@@ -234,6 +251,13 @@ async function applyAssigneeSteps(steps: AssigneeStep[], actorId: string): Promi
   const live = steps.filter((s) => sameSet(currentByTask.get(s.taskId) ?? [], s.expect));
   if (live.length === 0) throw new StaleError();
 
+  if (API_ENABLED) {
+    // assigned_by is the signed-in user on the server.
+    for (const step of live) {
+      await api.put(`/tasks/${step.taskId}/assignees`, { user_ids: step.apply });
+    }
+    return { applied: live.length, skipped: steps.length - live.length };
+  }
   for (const step of live) {
     const current = currentByTask.get(step.taskId) ?? [];
     const toRemove = current.filter((id) => !step.apply.includes(id));
@@ -276,14 +300,31 @@ export function recordAssignees(
 // Custom field values
 // ---------------------------------------------------------------------
 async function applyValueStep(taskId: string, fieldDefinitionId: string, expect: Json | undefined, apply: Json | undefined): Promise<ApplyResult> {
-  const { data: row, error } = await tasksDb()
-    .from("task_values")
-    .select("value")
-    .eq("task_id", taskId)
-    .eq("field_definition_id", fieldDefinitionId)
-    .maybeSingle();
+  const { data: row, error } = API_ENABLED
+    ? {
+        data:
+          (
+            await api.post<{ data: { task_id: string; field_definition_id: string; value: Json }[] }>(
+              "/tasks/values/lookup",
+              { task_ids: [taskId], field_ids: [fieldDefinitionId] },
+            )
+          ).data?.[0] ?? null,
+        error: null,
+      }
+    : await tasksDb()
+        .from("task_values")
+        .select("value")
+        .eq("task_id", taskId)
+        .eq("field_definition_id", fieldDefinitionId)
+        .maybeSingle();
   if (error) throw error;
   if (!sameValue("value", row?.value, expect)) throw new StaleError();
+
+  if (API_ENABLED) {
+    const path = `/tasks/${taskId}/values/${fieldDefinitionId}`;
+    await (apply === undefined ? api.delete(path) : api.put(path, { value: apply }));
+    return { applied: 1, skipped: 0 };
+  }
 
   if (apply === undefined) {
     const { error: delError } = await tasksDb()
@@ -318,15 +359,36 @@ const pairKey = (p: DependencyPair) => `${p.blocking_task_id}>${p.blocked_task_i
 
 /** Make each link exist (`present`) or not. A link already that way is skipped. */
 async function applyDependencySteps(pairs: DependencyPair[], present: boolean, actorId: string | null): Promise<ApplyResult> {
-  const { data: rows, error } = await tasksDb()
-    .from("task_dependencies")
-    .select("blocking_task_id, blocked_task_id")
-    .in("blocked_task_id", Array.from(new Set(pairs.map((p) => p.blocked_task_id))));
+  const blockedIds = Array.from(new Set(pairs.map((p) => p.blocked_task_id)));
+  const { data: rows, error } = API_ENABLED
+    ? {
+        // Either side matches on the server; only the exact pairs are compared below.
+        data: (await api.post<{ data: DependencyPair[] }>("/tasks/dependencies/lookup", { task_ids: blockedIds })).data,
+        error: null,
+      }
+    : await tasksDb()
+        .from("task_dependencies")
+        .select("blocking_task_id, blocked_task_id")
+        .in("blocked_task_id", blockedIds);
   if (error) throw error;
   const existing = new Set((rows ?? []).map(pairKey));
 
   const live = pairs.filter((p) => existing.has(pairKey(p)) !== present);
   if (live.length === 0) throw new StaleError();
+
+  if (API_ENABLED) {
+    // restore re-inserts without the problem check; created_by is set server-side.
+    await api.post(present ? "/tasks/dependencies/restore" : "/tasks/dependencies/remove", {
+      pairs: live.map((p) => ({
+        blocking_task_id: p.blocking_task_id,
+        blocked_task_id: p.blocked_task_id,
+        ...(present ? { link_type: p.link_type ?? null } : {}),
+        // chain-zone links keep their flag when brought back
+        ...(present && p.zone_chain !== undefined ? { zone_chain: p.zone_chain } : {}),
+      })),
+    });
+    return { applied: live.length, skipped: pairs.length - live.length };
+  }
 
   if (present) {
     const { error: insError } = await tasksDb()

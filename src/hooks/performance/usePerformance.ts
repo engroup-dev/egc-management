@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { API_ENABLED } from "../../lib/apiClient";
+import { apiRpc } from "../../lib/apiRpc";
 
 // =====================================================================
 // "الأداء والغرامات" — every read and write goes through the database
@@ -15,6 +17,7 @@ type Rpc = {
 const db = supabase as unknown as Rpc;
 
 async function call<T>(fn: string, args?: Record<string, unknown>, schema?: string): Promise<T> {
+  if (API_ENABLED) return apiRpc<T>(fn, args);
   const client = schema ? db.schema(schema) : db;
   const { data, error } = await client.rpc(fn, args);
   if (error) throw new Error(error.message);

@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../lib/supabaseClient";
+import { api, API_ENABLED } from "../lib/apiClient";
 import type { Database } from "../lib/supabase";
 import { Projects } from "../types/global.type";
 import { ProjectFormValues } from "../types/schema/projects.schema";
@@ -9,7 +10,20 @@ import { FullProject } from "../types/extended.type";
 const PROJECTS_LIST_KEY = ["projects-list"] as const;
 const projectDetailKey = (id: string) => ["projects-detail", id] as const;
 
+/** A picked date as the calendar day the user chose (YYYY-MM-DD, local time). */
+function toYmd(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 export async function fetchProjectsList(): Promise<FullProject[]> {
+  if (API_ENABLED) {
+    return (
+      await api.get<{ data: FullProject[] }>("/projects", {
+        query: { embed: "project_balances,project_percentage,accounts" },
+      })
+    ).data;
+  }
   const { data, error } = await supabase
     .from("projects")
     .select("*, project_balances(*), project_percentage(*), accounts(*)")
@@ -41,6 +55,28 @@ export function useProjects() {
     setMutating(true);
     setMutationError(null);
     try {
+      // The server creates the balances, accounts, percentage rows, serial
+      // number and code in the same transaction.
+      if (API_ENABLED) {
+        try {
+          const { data } = await api.post<{ data: Projects }>("/projects", {
+            name: newProject.name,
+            description: newProject.description ?? null,
+            client_id: newProject.client_id,
+            address: newProject.address ?? null,
+            start_date: newProject.start_date ? toYmd(newProject.start_date) : null,
+            latitude: newProject.latitude ?? null,
+            longitude: newProject.longitude ?? null,
+            percentage: newProject.percentage ?? 0,
+          });
+          await queryClient.invalidateQueries({ queryKey: PROJECTS_LIST_KEY });
+          return data;
+        } catch (err) {
+          setMutationError(err instanceof Error ? err : new Error(String(err)));
+          return null;
+        }
+      }
+
       const { data: companyData, error: companyError } = await supabase
         .from("company")
         .select("*")
@@ -172,6 +208,9 @@ export function useProject(id: string) {
   } = useQuery({
     queryKey: projectDetailKey(id),
     queryFn: async () => {
+      if (API_ENABLED) {
+        return (await api.get<{ data: Projects }>(`/projects/${id}`)).data;
+      }
       const { data, error } = await supabase
         .from("projects")
         .select("*")

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type {
   ApplyDefaultsResult,
   DefaultProjectMaterial,
@@ -55,6 +56,13 @@ export function useProjectsInventorySummary() {
   return useQuery({
     queryKey: INVENTORY_KEYS.allSummaries,
     queryFn: async (): Promise<ProjectInventorySummary[]> => {
+      if (API_ENABLED) {
+        // Counted on the server, already in this shape.
+        const { data } = await api.get<{ data: ProjectInventorySummary[] }>(
+          "/inventory/summaries",
+        );
+        return data ?? [];
+      }
       const [projectsRes, itemsRes] = await Promise.all([
         supabase.from("projects").select("id, name").order("name"),
         supabase
@@ -95,6 +103,12 @@ export function useProjectInventoryItems(projectId: string | undefined, enabled 
     queryKey: INVENTORY_KEYS.projectItems(projectId ?? ""),
     enabled: !!projectId && enabled,
     queryFn: async (): Promise<ProjectInventoryItem[]> => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: ProjectInventoryItem[] }>(
+          `/projects/${projectId}/inventory`,
+        );
+        return data ?? [];
+      }
       const { data, error } = await supabase
         .from("project_inventory_items")
         .select(ITEM_COLUMNS)
@@ -113,6 +127,12 @@ export function useProjectMaterialIssues(projectId: string | undefined, enabled 
     queryKey: INVENTORY_KEYS.issues(projectId),
     enabled: !!projectId && enabled,
     queryFn: async (): Promise<ProjectMaterialIssue[]> => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: ProjectMaterialIssue[] }>(
+          `/projects/${projectId}/inventory/issues`,
+        );
+        return data ?? [];
+      }
       const { data, error } = await supabase
         .from("project_material_issues")
         .select(`
@@ -157,6 +177,12 @@ export function useDefaultProjectMaterials() {
   return useQuery({
     queryKey: INVENTORY_KEYS.defaultMaterials,
     queryFn: async (): Promise<DefaultProjectMaterial[]> => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: DefaultProjectMaterial[] }>(
+          "/inventory/default-materials",
+        );
+        return data ?? [];
+      }
       const { data, error } = await supabase
         .from("default_project_materials")
         .select("*")
@@ -186,6 +212,14 @@ export function useApplyDefaultMaterialsToProject() {
       projectId: string;
       squareMeters: number;
     }): Promise<ApplyDefaultsResult> => {
+      if (API_ENABLED) {
+        // A database refusal throws as an ApiError with its message.
+        const { data } = await api.post<{ data: ApplyDefaultsResult }>(
+          `/projects/${projectId}/inventory/defaults`,
+          { square_meters: squareMeters },
+        );
+        return data;
+      }
       const { data, error } = await supabase.rpc("inventory_apply_defaults", {
         p_project_id: projectId,
         p_sqm: squareMeters,

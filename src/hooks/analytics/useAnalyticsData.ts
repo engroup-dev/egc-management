@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { API_ENABLED } from "../../lib/apiClient";
+import { apiRpc } from "../../lib/apiRpc";
 
 // =====================================================================
 // التحليلات ومؤشرات الأداء (migration 20261129110000_analytics_overview.sql)
@@ -81,6 +83,7 @@ export function useAnalyticsOverview(month: string) {
   return useQuery({
     queryKey: ["analytics", "overview", month],
     queryFn: async () => {
+      if (API_ENABLED) return apiRpc<AnalyticsOverview>("analytics_overview", { p_month: month });
       const { data, error } = await (supabase as unknown as Rpc).rpc("analytics_overview", { p_month: month });
       if (error) throw error;
       return data as AnalyticsOverview;

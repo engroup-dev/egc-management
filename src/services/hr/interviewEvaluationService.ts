@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import { resolveEmployeeNames } from "./resolveEmployeeNames";
 import type {
   InterviewEvaluationWithRatings,
@@ -8,6 +9,13 @@ import type {
 const hrDb = () => supabase.schema("hr");
 
 export const listEvaluationsForApplicant = async (applicantId: string) => {
+  if (API_ENABLED) {
+    // The API resolves evaluator_name itself.
+    const { data, error } = await asResult<InterviewEvaluationWithRatings[]>(
+      api.get(`/hr/applicants/${applicantId}/interview-evaluations`),
+    );
+    return { data: data ?? [], error };
+  }
   const { data, error } = await hrDb()
     .from("interview_evaluations")
     .select("*, interview_evaluation_ratings(*)")
@@ -45,6 +53,30 @@ export interface SubmitInterviewEvaluationInput {
 export const submitInterviewEvaluation = async (
   input: SubmitInterviewEvaluationInput,
 ) => {
+  if (API_ENABLED) {
+    // One request, one transaction: evaluation and ratings are saved together or not at all.
+    try {
+      const { data: evaluation } = await api.post<{ data: InterviewEvaluationWithRatings }>(
+        "/hr/interview-evaluations",
+        {
+          applicant_id: input.applicantId,
+          interview_round_id: input.interviewRoundId || null,
+          evaluator_employee_id: input.evaluatorEmployeeId,
+          recommendation: input.recommendation,
+          additional_notes: input.additionalNotes?.trim() || null,
+          ratings: input.ratings.map((r) => ({
+            criteria_id: r.criteriaId,
+            rating_id: r.ratingId,
+            notes: r.notes?.trim() || null,
+          })),
+        },
+      );
+      return { success: true, data: evaluation, message: "تم حفظ تقييم المقابلة بنجاح" };
+    } catch (error) {
+      console.error("Error creating interview evaluation:", error);
+      return { success: false, error, message: "فشل في حفظ تقييم المقابلة" };
+    }
+  }
   const { data: evaluation, error: evaluationError } = await hrDb()
     .from("interview_evaluations")
     .insert({

@@ -1,5 +1,6 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 
 // =====================================================================
@@ -150,11 +151,26 @@ const filterArgs = ({ range, personType, departmentId }: PerformanceFilters) => 
   p_department_id: departmentId,
 });
 
+/** The same filters as query parameters for /tasks/performance/*. */
+const filterQuery = ({ range, personType, departmentId }: PerformanceFilters) => ({
+  from: range.from,
+  to: range.to,
+  person_type: personType,
+  department_id: departmentId,
+});
+
+async function getRows<T>(path: string, query: Record<string, string | null>): Promise<T[]> {
+  return (await api.get<{ data: T[] | null }>(path, { query })).data ?? [];
+}
+
 export function usePerformanceSummary(filters: PerformanceFilters) {
   return useQuery<PerformanceRow[]>({
     queryKey: ["tasks", "performance", "summary", filters.range, filters.personType, filters.departmentId],
     ...TIERS.B,
-    queryFn: () => call<PerformanceRow>("performance_summary", filterArgs(filters)),
+    queryFn: () =>
+      API_ENABLED
+        ? getRows<PerformanceRow>("/tasks/performance/summary", filterQuery(filters))
+        : call<PerformanceRow>("performance_summary", filterArgs(filters)),
     placeholderData: keepPreviousData,
   });
 }
@@ -164,7 +180,10 @@ export function usePerformanceTrend(filters: Omit<PerformanceFilters, "range">) 
   return useQuery<PerformanceTrendPoint[]>({
     queryKey: ["tasks", "performance", "trend", range.from, filters.personType, filters.departmentId],
     ...TIERS.B,
-    queryFn: () => call<PerformanceTrendPoint>("performance_trend", filterArgs({ ...filters, range })),
+    queryFn: () =>
+      API_ENABLED
+        ? getRows<PerformanceTrendPoint>("/tasks/performance/trend", filterQuery({ ...filters, range }))
+        : call<PerformanceTrendPoint>("performance_trend", filterArgs({ ...filters, range })),
     placeholderData: keepPreviousData,
   });
 }
@@ -176,7 +195,9 @@ export function usePerformancePersonTasks(userId: string | null, range: PeriodRa
     enabled: !!userId,
     ...TIERS.B,
     queryFn: () =>
-      call<PerformanceTaskRow>("performance_person_tasks", {
+      API_ENABLED
+        ? getRows<PerformanceTaskRow>(`/tasks/performance/people/${userId}`, { from: range.from, to: range.to })
+        : call<PerformanceTaskRow>("performance_person_tasks", {
         p_user_id: userId,
         p_from: range.from,
         p_to: range.to,
@@ -194,6 +215,13 @@ export function usePerformanceDepartments() {
     queryKey: ["tasks", "performance", "departments"],
     ...TIERS.A,
     queryFn: async () => {
+      if (API_ENABLED) {
+        // Every department, ordered by name; keep the active ones.
+        const { data } = await api.get<{ data: { id: string; name: string; name_ar: string | null; is_active: boolean }[] }>(
+          "/departments",
+        );
+        return (data ?? []).filter((d) => d.is_active).map((d) => ({ id: d.id, label: d.name_ar ?? d.name }));
+      }
       const { data, error } = await supabase
         .from("departments")
         .select("id, name, name_ar")

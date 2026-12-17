@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { supabase } from "../../lib/supabaseClient";
 import { fetchManagementApi } from "../../lib/managementApiClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import type { ProjectIncome } from "../../types/global.type";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -29,6 +31,18 @@ interface Props {
 async function fetchPayload(
   projectId: string,
 ): Promise<IncomesListReportPayload> {
+  if (API_ENABLED) {
+    const [{ data: project }, { data: incomes }] = await Promise.all([
+      api.get<{ data: { name: string } }>(`/projects/${projectId}`),
+      api.get<{ data: ProjectIncome[] }>(`/projects/${projectId}/incomes`),
+    ]);
+    // The API lists newest first; the report runs oldest first.
+    const sorted = [...incomes].sort((a, b) =>
+      (a.income_date ?? "").localeCompare(b.income_date ?? ""),
+    );
+    return buildPayload(project.name, sorted);
+  }
+
   // 1. Fetch project name
   const { data: project, error: projectError } = await supabase
     .from("projects")
@@ -49,7 +63,23 @@ async function fetchPayload(
 
   if (incomesError) throw new Error(incomesError.message);
 
-  const incomeItems: IncomeItem[] = (incomes ?? []).map((i) => ({
+  return buildPayload(project.name, incomes ?? []);
+}
+
+function buildPayload(
+  projectName: string,
+  incomes: Pick<
+    ProjectIncome,
+    | "serial_number"
+    | "amount"
+    | "payment_method"
+    | "fund"
+    | "description"
+    | "client_name"
+    | "income_date"
+  >[],
+): IncomesListReportPayload {
+  const incomeItems: IncomeItem[] = incomes.map((i) => ({
     name: i.client_name ?? i.fund ?? "—",
     serial_number: i.serial_number?.toString() ?? "—",
     description: i.description ?? "",
@@ -62,7 +92,7 @@ async function fetchPayload(
     Math.round(incomeItems.reduce((sum, i) => sum + i.amount, 0) * 100) / 100;
 
   return {
-    project_name: project.name,
+    project_name: projectName,
     report_date: new Date().toLocaleDateString("ar-LY"),
     incomes: incomeItems,
     total_amount,

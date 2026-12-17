@@ -1,6 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
 import type { Database } from "../../lib/supabase";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 // The generated Database type carries a "__InternalSupabase" marker key
 // alongside the real schema names — not a schema `.schema()` accepts.
@@ -48,10 +49,26 @@ interface GenericSupabaseClient extends GenericPostgrestClient {
   schema: (name: string) => GenericPostgrestClient;
 }
 
+/** The counters GET /projects/counts/{source} serves (project_id column only). */
+function apiCountSource(source: ProjectCountSource): string | null {
+  if ((source.projectIdColumn ?? "project_id") !== "project_id") return null;
+  const schema = source.schema ?? "public";
+  if (schema === "public" && source.table === "shop_orders") return "shop_orders";
+  if (schema === "boq" && source.table === "zones") return "zones";
+  return null;
+}
+
 async function fetchProjectCounts(
   source: ProjectCountSource,
 ): Promise<Record<string, number>> {
   const column = source.projectIdColumn ?? "project_id";
+
+  // Any other source stays on Supabase.
+  const apiSource = API_ENABLED ? apiCountSource(source) : null;
+  if (apiSource) {
+    const { data } = await api.get<{ data: Record<string, number> }>(`/projects/counts/${apiSource}`);
+    return data ?? {};
+  }
 
   // Supabase's generated types are one literal signature per
   // schema-and-table; a source whose schema/table/column are runtime

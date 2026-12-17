@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 // Before a template is applied or pushed: which of the project roles its
 // tasks use (tasks.task_role_assignees) are held by somebody on each
@@ -40,6 +41,116 @@ interface RoleGapsResult {
   filled: FilledRole[];
 }
 
+type HolderRow = {
+  project_id: string | null;
+  project_role_id: string | null;
+  user_id: string | null;
+  person_type: string | null;
+  first_name: string | null;
+  last_name: string | null;
+};
+
+/** Groups the target boards by project and splits each role into filled / gap. */
+function groupRoleGaps(
+  taskCountByRole: Map<string, number>,
+  roleNameById: Map<string, string>,
+  boards: { id: string; name: string; space_id: string }[],
+  projectBySpace: Map<string, string | null>,
+  projects: { id: string; name: string }[],
+  holders: HolderRow[],
+): RoleGapsResult {
+  const roleIds = Array.from(taskCountByRole.keys());
+  const projectNameById = new Map(projects.map((p) => [p.id, p.name]));
+
+  const personNameById = new Map<string, string>();
+  const holdersByProjectRole = new Map<string, string[]>();
+  for (const h of holders) {
+    const userId = h.user_id as string;
+    personNameById.set(
+      userId,
+      (`${h.first_name ?? ""} ${h.last_name ?? ""}`.trim() || "—") +
+        (h.person_type === "contractor" ? " (مقاول)" : ""),
+    );
+    const key = `${h.project_id}:${h.project_role_id}`;
+    const list = holdersByProjectRole.get(key) ?? [];
+    list.push(userId);
+    holdersByProjectRole.set(key, list);
+  }
+
+  // one group per project; a board without a project is its own group
+  const groups = new Map<string, { projectId: string | null; label: string; boardIds: string[] }>();
+  for (const b of boards) {
+    const projectId = projectBySpace.get(b.space_id) ?? null;
+    const groupKey = projectId ?? `board:${b.id}`;
+    const group = groups.get(groupKey) ?? {
+      projectId,
+      label: projectId ? (projectNameById.get(projectId) ?? b.name) : b.name,
+      boardIds: [],
+    };
+    group.boardIds.push(b.id);
+    groups.set(groupKey, group);
+  }
+
+  const gaps: RoleGap[] = [];
+  const filled: FilledRole[] = [];
+  for (const [groupKey, group] of groups) {
+    for (const roleId of roleIds) {
+      const roleName = roleNameById.get(roleId) ?? "—";
+      const holderIds = group.projectId ? (holdersByProjectRole.get(`${group.projectId}:${roleId}`) ?? []) : [];
+      if (holderIds.length > 0) {
+        filled.push({
+          label: group.label,
+          roleName,
+          holderNames: Array.from(new Set(holderIds)).map((id) => personNameById.get(id) ?? "—"),
+        });
+      } else {
+        gaps.push({
+          key: `${groupKey}:${roleId}`,
+          groupKey,
+          projectId: group.projectId,
+          label: group.label,
+          boardIds: group.boardIds,
+          roleId,
+          roleName,
+          taskCount: taskCountByRole.get(roleId) ?? 0,
+        });
+      }
+    }
+  }
+
+  return { gaps, filled };
+}
+
+interface RoleGapsPayload {
+  role_assignees: { task_id: string; project_role_id: string }[];
+  roles: { id: string; name: string }[];
+  boards: { id: string; name: string; space_id: string }[];
+  spaces: { id: string; project_id: string | null }[];
+  projects: { id: string; name: string }[];
+  holders: HolderRow[];
+}
+
+/** POST /tasks/role-gaps, built into gaps the same way as the Supabase reads below. */
+async function fetchRoleGapsFromApi(templateTaskIds: string[], targetBoardIds: string[]): Promise<RoleGapsResult> {
+  const { data } = await api.post<{ data: RoleGapsPayload }>("/tasks/role-gaps", {
+    template_task_ids: templateTaskIds,
+    target_board_ids: targetBoardIds,
+  });
+  if (data.role_assignees.length === 0) return { gaps: [], filled: [] };
+  const taskCountByRole = new Map<string, number>();
+  for (const row of data.role_assignees) {
+    taskCountByRole.set(row.project_role_id, (taskCountByRole.get(row.project_role_id) ?? 0) + 1);
+  }
+  return groupRoleGaps(
+    taskCountByRole,
+    new Map(data.roles.map((r) => [r.id, r.name])),
+    data.boards,
+    new Map(data.spaces.map((sp) => [sp.id, sp.project_id])),
+    data.projects,
+    data.holders,
+  );
+}
+
 export function useRoleGaps(templateTaskIds: string[], targetBoardIds: string[]) {
   const taskKey = [...templateTaskIds].sort().join(",");
   const boardKey = [...targetBoardIds].sort().join(",");
@@ -48,6 +159,7 @@ export function useRoleGaps(templateTaskIds: string[], targetBoardIds: string[])
     queryKey: ["role-gaps", taskKey, boardKey],
     enabled: templateTaskIds.length > 0 && targetBoardIds.length > 0,
     queryFn: async (): Promise<RoleGapsResult> => {
+      if (API_ENABLED) return fetchRoleGapsFromApi(templateTaskIds, targetBoardIds);
       const tasksDb = supabase.schema("tasks");
 
       const { data: roleRows, error: roleError } = await tasksDb
@@ -92,65 +204,7 @@ export function useRoleGaps(templateTaskIds: string[], targetBoardIds: string[])
       ]);
       if (projectsError) throw projectsError;
       if (holdersError) throw holdersError;
-      const projectNameById = new Map((projects ?? []).map((p) => [p.id, p.name]));
-
-      const personNameById = new Map<string, string>();
-      const holdersByProjectRole = new Map<string, string[]>();
-      for (const h of holders ?? []) {
-        const userId = h.user_id as string;
-        personNameById.set(
-          userId,
-          (`${h.first_name ?? ""} ${h.last_name ?? ""}`.trim() || "—") +
-            (h.person_type === "contractor" ? " (مقاول)" : ""),
-        );
-        const key = `${h.project_id}:${h.project_role_id}`;
-        const list = holdersByProjectRole.get(key) ?? [];
-        list.push(userId);
-        holdersByProjectRole.set(key, list);
-      }
-
-      // one group per project; a board without a project is its own group
-      const groups = new Map<string, { projectId: string | null; label: string; boardIds: string[] }>();
-      for (const b of boards ?? []) {
-        const projectId = projectBySpace.get(b.space_id) ?? null;
-        const groupKey = projectId ?? `board:${b.id}`;
-        const group = groups.get(groupKey) ?? {
-          projectId,
-          label: projectId ? (projectNameById.get(projectId) ?? b.name) : b.name,
-          boardIds: [],
-        };
-        group.boardIds.push(b.id);
-        groups.set(groupKey, group);
-      }
-
-      const gaps: RoleGap[] = [];
-      const filled: FilledRole[] = [];
-      for (const [groupKey, group] of groups) {
-        for (const roleId of roleIds) {
-          const roleName = roleNameById.get(roleId) ?? "—";
-          const holderIds = group.projectId ? (holdersByProjectRole.get(`${group.projectId}:${roleId}`) ?? []) : [];
-          if (holderIds.length > 0) {
-            filled.push({
-              label: group.label,
-              roleName,
-              holderNames: Array.from(new Set(holderIds)).map((id) => personNameById.get(id) ?? "—"),
-            });
-          } else {
-            gaps.push({
-              key: `${groupKey}:${roleId}`,
-              groupKey,
-              projectId: group.projectId,
-              label: group.label,
-              boardIds: group.boardIds,
-              roleId,
-              roleName,
-              taskCount: taskCountByRole.get(roleId) ?? 0,
-            });
-          }
-        }
-      }
-
-      return { gaps, filled };
+      return groupRoleGaps(taskCountByRole, roleNameById, boards ?? [], projectBySpace, projects ?? [], holders ?? []);
     },
   });
 

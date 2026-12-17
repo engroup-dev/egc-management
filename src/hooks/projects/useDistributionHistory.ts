@@ -1,5 +1,6 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import { PostgrestError } from "@supabase/supabase-js";
 
@@ -51,6 +52,24 @@ export const distributionHistoryKey = [
 ] as const;
 
 async function fetchDistributionHistory(): Promise<DistributionPeriod[]> {
+  if (API_ENABLED) {
+    // Items arrive with employee_name already joined (null when unknown).
+    type ApiPeriod = Omit<DistributionPeriod, "items"> & {
+      items: (Omit<PeriodItem, "employee_name"> & {
+        employee_name: string | null;
+      })[];
+    };
+    const { data } = await api.get<{ data: ApiPeriod[] }>(
+      "/distribution/periods",
+    );
+    return (data ?? []).map((p) => ({
+      ...p,
+      items: (p.items ?? []).map((i) => ({
+        ...i,
+        employee_name: i.employee_name ?? undefined,
+      })),
+    }));
+  }
   const { data, error } = await supabase
     .from("project_percentage_periods")
     .select(
@@ -129,6 +148,26 @@ export function useDistributionHistory() {
     reversedBy: string,
     note: string,
   ): Promise<{ success: boolean; error?: string }> => {
+    if (API_ENABLED) {
+      // One call: the server undoes every balance change in one
+      // transaction and records the signed-in user as reversed_by, so
+      // `reversedBy` is not sent. A second reversal is refused (422/409).
+      try {
+        await api.post(`/distribution/periods/${period.id}/reverse`, { note });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["company"] }),
+          queryClient.invalidateQueries({ queryKey: ["projects"] }),
+          queryClient.invalidateQueries({ queryKey: ["projects-list"] }),
+        ]);
+        return { success: true };
+      } catch (err: unknown) {
+        console.error("Reversal error:", err);
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : "حدث خطأ غير متوقع",
+        };
+      }
+    }
     try {
       // ── 1. Fetch company accounts ────────────────────────────────────────
       const { data: companyAccounts, error: caError } = await supabase

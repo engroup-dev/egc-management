@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Database } from "../../lib/supabase";
 
 // task_links (build plan §4.14) is "the ERP bridge" — every record_type it
@@ -40,14 +41,35 @@ export interface LinkedRecordInfo {
   url: string | null;
 }
 
+// The API answers the same columns; a failed read reads as missing, as the
+// Supabase calls below (which ignore their error) do.
+function apiLinkedRecord<T>(recordType: LinkRecordType, recordId: string): Promise<{ data: T | null }> {
+  return api
+    .get<{ data: T | null }>(`/tasks/linked-records/${recordType}/${recordId}`)
+    .then((r) => ({ data: r.data ?? null }))
+    .catch(() => ({ data: null }));
+}
+
+function apiLinkableRecords<T>(recordType: LinkRecordType, projectId: string): Promise<{ data: T[] | null }> {
+  return api
+    .get<{ data: T[] }>(`/projects/${projectId}/linkable-records/${recordType}`)
+    .then((r) => ({ data: r.data ?? [] }))
+    .catch(() => ({ data: null }));
+}
+
 async function fetchRecordInfo(recordType: LinkRecordType, recordId: string): Promise<LinkedRecordInfo> {
   switch (recordType) {
     case "shop_order": {
-      const { data } = await supabase
-        .from("shop_orders")
-        .select("id, project_id, note, vendor_ref, status")
-        .eq("id", recordId)
-        .maybeSingle();
+      const { data } = API_ENABLED
+        ? await apiLinkedRecord<{ id: string; project_id: string; note: string | null; vendor_ref: string | null; status: string }>(
+            recordType,
+            recordId,
+          )
+        : await supabase
+            .from("shop_orders")
+            .select("id, project_id, note, vendor_ref, status")
+            .eq("id", recordId)
+            .maybeSingle();
       if (!data) return { label: "طلب شراء محذوف", url: null };
       return {
         label: data.vendor_ref || data.note || `طلب #${data.id.slice(0, 8)} — ${data.status}`,
@@ -55,11 +77,16 @@ async function fetchRecordInfo(recordType: LinkRecordType, recordId: string): Pr
       };
     }
     case "expense": {
-      const { data } = await supabase
-        .from("project_expenses")
-        .select("id, project_id, description, total_amount")
-        .eq("id", recordId)
-        .maybeSingle();
+      const { data } = API_ENABLED
+        ? await apiLinkedRecord<{ id: string; project_id: string; description: string | null; total_amount: number }>(
+            recordType,
+            recordId,
+          )
+        : await supabase
+            .from("project_expenses")
+            .select("id, project_id, description, total_amount")
+            .eq("id", recordId)
+            .maybeSingle();
       if (!data) return { label: "مصروف محذوف", url: null };
       return {
         label: data.description || `مصروف — ${data.total_amount}`,
@@ -67,11 +94,16 @@ async function fetchRecordInfo(recordType: LinkRecordType, recordId: string): Pr
       };
     }
     case "project_map": {
-      const { data } = await supabase
-        .from("project_maps")
-        .select("id, project_id, description, amount")
-        .eq("id", recordId)
-        .maybeSingle();
+      const { data } = API_ENABLED
+        ? await apiLinkedRecord<{ id: string; project_id: string; description: string | null; amount: number }>(
+            recordType,
+            recordId,
+          )
+        : await supabase
+            .from("project_maps")
+            .select("id, project_id, description, amount")
+            .eq("id", recordId)
+            .maybeSingle();
       if (!data) return { label: "بند خريطة محذوف", url: null };
       return {
         label: data.description || `بند خريطة — ${data.amount}`,
@@ -103,30 +135,36 @@ export interface LinkableRecord {
 async function searchLinkableRecords(recordType: LinkRecordType, projectId: string): Promise<LinkableRecord[]> {
   switch (recordType) {
     case "shop_order": {
-      const { data } = await supabase
-        .from("shop_orders")
-        .select("id, note, vendor_ref, status")
-        .eq("project_id", projectId)
-        .order("created_at", { ascending: false })
-        .limit(30);
+      const { data } = API_ENABLED
+        ? await apiLinkableRecords<{ id: string; note: string | null; vendor_ref: string | null; status: string }>(recordType, projectId)
+        : await supabase
+            .from("shop_orders")
+            .select("id, note, vendor_ref, status")
+            .eq("project_id", projectId)
+            .order("created_at", { ascending: false })
+            .limit(30);
       return (data ?? []).map((r) => ({ id: r.id, label: r.vendor_ref || r.note || `طلب #${r.id.slice(0, 8)} — ${r.status}` }));
     }
     case "expense": {
-      const { data } = await supabase
-        .from("project_expenses")
-        .select("id, description, total_amount")
-        .eq("project_id", projectId)
-        .order("created_at", { ascending: false })
-        .limit(30);
+      const { data } = API_ENABLED
+        ? await apiLinkableRecords<{ id: string; description: string | null; total_amount: number }>(recordType, projectId)
+        : await supabase
+            .from("project_expenses")
+            .select("id, description, total_amount")
+            .eq("project_id", projectId)
+            .order("created_at", { ascending: false })
+            .limit(30);
       return (data ?? []).map((r) => ({ id: r.id, label: r.description || `مصروف — ${r.total_amount}` }));
     }
     case "project_map": {
-      const { data } = await supabase
-        .from("project_maps")
-        .select("id, description, amount")
-        .eq("project_id", projectId)
-        .order("created_at", { ascending: false })
-        .limit(30);
+      const { data } = API_ENABLED
+        ? await apiLinkableRecords<{ id: string; description: string | null; amount: number }>(recordType, projectId)
+        : await supabase
+            .from("project_maps")
+            .select("id, description, amount")
+            .eq("project_id", projectId)
+            .order("created_at", { ascending: false })
+            .limit(30);
       return (data ?? []).map((r) => ({ id: r.id, label: r.description || `بند خريطة — ${r.amount}` }));
     }
     default:

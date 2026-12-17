@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 import { LinkIcon, X } from "lucide-react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { useLinkedRecordInfo, RECORD_TYPE_LABELS } from "../../../hooks/tasks/useLinkedRecord";
 import type { TaskLink } from "../../../hooks/tasks/useTaskDetail";
 
@@ -15,6 +16,13 @@ function useLiveStatus(link: TaskLink) {
     queryKey: ["task-link-status", link.id],
     queryFn: async () => {
       if (link.record_type !== "shop_order") return null;
+      if (API_ENABLED) {
+        // A failed read shows no status, as the Supabase read (error unchecked) does.
+        return api
+          .get<{ data: { status: string } | null }>(`/tasks/linked-records/shop_order/${link.record_id}`)
+          .then((r) => r.data?.status ?? null)
+          .catch(() => null);
+      }
       const { data } = await supabase
         .from("shop_orders")
         .select("status")
@@ -29,6 +37,16 @@ function useCoversMultiple(link: TaskLink) {
   return useQuery({
     queryKey: ["task-link-fanout", link.record_type, link.record_id],
     queryFn: async () => {
+      if (API_ENABLED) {
+        // A failed count reads as one link, as the unchecked Supabase count below.
+        const count = await api
+          .get<{ data: { count: number } }>("/tasks/links/count", {
+            query: { record_type: link.record_type, record_id: link.record_id },
+          })
+          .then((r) => r.data?.count ?? null)
+          .catch(() => null);
+        return (count ?? 1) > 1;
+      }
       const { count } = await supabase
         .schema("tasks")
         .from("task_links")

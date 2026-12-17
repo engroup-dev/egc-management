@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, ApiError } from "../../lib/apiClient";
 import type { Database } from "../../lib/supabase";
 import { useAuth } from "../useAuth";
 import { resolveStatusSetId } from "./resolveStatusSetId";
@@ -47,6 +48,103 @@ function dueTime(task: MyWorkTask): number {
   return task.due_date ? new Date(task.due_date).getTime() : Infinity;
 }
 
+interface MinePayload {
+  tasks: MyWorkTask[];
+  boards: { id: string; name: string; status_set_id: string | null; space_id: string; zone_id: string | null }[];
+  projects: { id: string; name: string }[];
+  zones: { id: string; name: string }[];
+  statuses: StatusRow[];
+  template_tasks: { id: string; title: string }[];
+}
+
+/** GET /tasks/mine in the shape of the Supabase reads below. */
+async function fetchMineFromApi() {
+  const { data } = await api.get<{ data: MinePayload }>("/tasks/mine");
+  return {
+    tasks: data.tasks.map(
+      (t): MyWorkTask => ({
+        id: t.id,
+        title: t.title,
+        board_id: t.board_id,
+        project_id: t.project_id,
+        zone_id: t.zone_id,
+        due_date: t.due_date,
+        is_overdue: t.is_overdue,
+        priority: t.priority,
+        status_id: t.status_id,
+        source_template_task_id: t.source_template_task_id,
+      }),
+    ),
+    boardRows: data.boards.map((b) => ({ id: b.id, status_set_id: b.status_set_id, space_id: b.space_id })),
+    projectRows: data.projects,
+    zoneRows: data.zones,
+    statusRows: data.statuses,
+    templateTaskRows: data.template_tasks,
+  };
+}
+
+/** The assigned tasks and what they point to, read straight from the tables. */
+async function fetchMineFromSupabase(userId: string) {
+  const tasksDb = supabase.schema("tasks");
+  const { data: assigneeRows, error: assigneeError } = await tasksDb
+    .from("task_assignees")
+    .select("task_id")
+    .eq("user_id", userId);
+  if (assigneeError) throw assigneeError;
+  const taskIds = (assigneeRows ?? []).map((r) => r.task_id);
+
+  const { data: tasks, error: tasksError } = taskIds.length
+    ? await tasksDb
+        .from("tasks")
+        .select(
+          "id, title, board_id, project_id, zone_id, due_date, is_overdue, priority, status_id, source_template_task_id",
+        )
+        .in("id", taskIds)
+        .eq("is_archived", false)
+        .eq("is_template", false)
+    : { data: [], error: null };
+  if (tasksError) throw tasksError;
+
+  const boardIds = Array.from(new Set((tasks ?? []).map((t) => t.board_id)));
+  const projectIds = Array.from(new Set((tasks ?? []).map((t) => t.project_id).filter(Boolean))) as string[];
+  const zoneIds = Array.from(new Set((tasks ?? []).map((t) => t.zone_id).filter(Boolean))) as string[];
+  const statusIds = Array.from(new Set((tasks ?? []).map((t) => t.status_id)));
+  const templateTaskIds = Array.from(
+    new Set((tasks ?? []).map((t) => t.source_template_task_id).filter(Boolean)),
+  ) as string[];
+
+  const [
+    { data: boardRows, error: boardsError },
+    { data: projectRows, error: projectsError },
+    { data: zoneRows, error: zonesError },
+    { data: statusRows, error: statusesError },
+    { data: templateTaskRows, error: templateTasksError },
+  ] = await Promise.all([
+    boardIds.length
+      ? tasksDb.from("boards").select("id, status_set_id, space_id").in("id", boardIds)
+      : Promise.resolve({ data: [], error: null }),
+    projectIds.length
+      ? supabase.from("projects").select("id, name").in("id", projectIds)
+      : Promise.resolve({ data: [], error: null }),
+    zoneIds.length
+      ? supabase.schema("boq").from("zones").select("id, name").in("id", zoneIds)
+      : Promise.resolve({ data: [], error: null }),
+    statusIds.length
+      ? tasksDb.from("statuses").select("*").in("id", statusIds)
+      : Promise.resolve({ data: [], error: null }),
+    templateTaskIds.length
+      ? tasksDb.from("tasks").select("id, title").in("id", templateTaskIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (boardsError) throw boardsError;
+  if (projectsError) throw projectsError;
+  if (zonesError) throw zonesError;
+  if (statusesError) throw statusesError;
+  if (templateTasksError) throw templateTasksError;
+
+  return { tasks, boardRows, projectRows, zoneRows, statusRows, templateTaskRows };
+}
+
 export function useMyWork() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -59,61 +157,9 @@ export function useMyWork() {
     queryFn: async (): Promise<MyWorkData> => {
       if (!user?.id) throw new Error("no authenticated user");
 
-      const { data: assigneeRows, error: assigneeError } = await tasksDb
-        .from("task_assignees")
-        .select("task_id")
-        .eq("user_id", user.id);
-      if (assigneeError) throw assigneeError;
-      const taskIds = (assigneeRows ?? []).map((r) => r.task_id);
-
-      const { data: tasks, error: tasksError } = taskIds.length
-        ? await tasksDb
-            .from("tasks")
-            .select(
-              "id, title, board_id, project_id, zone_id, due_date, is_overdue, priority, status_id, source_template_task_id",
-            )
-            .in("id", taskIds)
-            .eq("is_archived", false)
-            .eq("is_template", false)
-        : { data: [], error: null };
-      if (tasksError) throw tasksError;
-
-      const boardIds = Array.from(new Set((tasks ?? []).map((t) => t.board_id)));
-      const projectIds = Array.from(new Set((tasks ?? []).map((t) => t.project_id).filter(Boolean))) as string[];
-      const zoneIds = Array.from(new Set((tasks ?? []).map((t) => t.zone_id).filter(Boolean))) as string[];
-      const statusIds = Array.from(new Set((tasks ?? []).map((t) => t.status_id)));
-      const templateTaskIds = Array.from(
-        new Set((tasks ?? []).map((t) => t.source_template_task_id).filter(Boolean)),
-      ) as string[];
-
-      const [
-        { data: boardRows, error: boardsError },
-        { data: projectRows, error: projectsError },
-        { data: zoneRows, error: zonesError },
-        { data: statusRows, error: statusesError },
-        { data: templateTaskRows, error: templateTasksError },
-      ] = await Promise.all([
-        boardIds.length
-          ? tasksDb.from("boards").select("id, status_set_id, space_id").in("id", boardIds)
-          : Promise.resolve({ data: [], error: null }),
-        projectIds.length
-          ? supabase.from("projects").select("id, name").in("id", projectIds)
-          : Promise.resolve({ data: [], error: null }),
-        zoneIds.length
-          ? supabase.schema("boq").from("zones").select("id, name").in("id", zoneIds)
-          : Promise.resolve({ data: [], error: null }),
-        statusIds.length
-          ? tasksDb.from("statuses").select("*").in("id", statusIds)
-          : Promise.resolve({ data: [], error: null }),
-        templateTaskIds.length
-          ? tasksDb.from("tasks").select("id, title").in("id", templateTaskIds)
-          : Promise.resolve({ data: [], error: null }),
-      ]);
-      if (boardsError) throw boardsError;
-      if (projectsError) throw projectsError;
-      if (zonesError) throw zonesError;
-      if (statusesError) throw statusesError;
-      if (templateTasksError) throw templateTasksError;
+      const { tasks, boardRows, projectRows, zoneRows, statusRows, templateTaskRows } = API_ENABLED
+        ? await fetchMineFromApi()
+        : await fetchMineFromSupabase(user.id);
 
       const statusesById = new Map((statusRows ?? []).map((s) => [s.id, s]));
       const isOpen = (statusId: string) => {
@@ -160,6 +206,28 @@ export function useMyWork() {
         const list = taskIdsByBoard.get(t.board_id) ?? [];
         list.push(t.id);
         taskIdsByBoard.set(t.board_id, list);
+      }
+
+      if (API_ENABLED) {
+        const boardIds = [...taskIdsByBoard.keys()].filter((id) => boardsById.has(id));
+        if (!boardIds.length) return;
+        const { data: sets } = await api.post<{ data: { board_id: string; status_set_id: string | null }[] }>(
+          "/tasks/boards/status-sets",
+          { board_ids: boardIds },
+        );
+        const setByBoard = new Map((sets ?? []).map((r) => [r.board_id, r.status_set_id]));
+        for (const boardId of boardIds) {
+          const statusSetId = setByBoard.get(boardId);
+          if (!statusSetId) continue;
+          try {
+            await api.post("/tasks/mark-done", { ids: taskIdsByBoard.get(boardId), status_set_id: statusSetId });
+          } catch (err) {
+            // 422 without field errors: the set has no done status — skipped, as below.
+            if (err instanceof ApiError && err.status === 422 && !err.errors) continue;
+            throw err;
+          }
+        }
+        return;
       }
 
       for (const [boardId, ids] of taskIdsByBoard) {

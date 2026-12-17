@@ -1,12 +1,17 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabaseClient";
+import { api, API_ENABLED } from "../lib/apiClient";
 import { TIERS } from "../lib/queryClient";
 import { PayrollWithRelations } from "../types/extended.type";
 
 const PAYROLL_KEY = ["payroll"] as const;
 
 async function fetchPayroll(): Promise<PayrollWithRelations[]> {
+  if (API_ENABLED) {
+    // Payroll rows of employees, each with employees(first_name, last_name).
+    return (await api.get<{ data: PayrollWithRelations[] }>("/payroll")).data;
+  }
   const { data: employees, error: employeesError } = await supabase
     .from("employees")
     .select("id");
@@ -39,6 +44,22 @@ export function usePayroll() {
     payrollIds: string[],
   ): Promise<{ success: boolean; error?: string }> => {
     if (payrollIds.length === 0) return { success: true };
+
+    if (API_ENABLED) {
+      // One call; the server refuses the whole batch with
+      // "<n> من الرواتب المحددة مدفوعة بالفعل" if any is already paid.
+      try {
+        await api.post("/payroll/mark-paid", { ids: payrollIds });
+        await queryClient.invalidateQueries({ queryKey: PAYROLL_KEY });
+        return { success: true };
+      } catch (err) {
+        console.error("markAsPaid error:", err);
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : "حدث خطأ غير متوقع",
+        };
+      }
+    }
 
     try {
       const { data: existing, error: fetchError } = await supabase

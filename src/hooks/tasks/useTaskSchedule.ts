@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import type { Json } from "../../lib/supabase";
 import type { TaskRow } from "./useTaskBoard";
@@ -94,6 +95,20 @@ function asResult(data: Json): ScheduleResult {
 }
 
 async function callCreate(input: CreateScheduledTaskInput, dryRun: boolean): Promise<ScheduleResult> {
+  if (API_ENABLED) {
+    const { data } = await api.post<{ data: ScheduleResult }>("/tasks/scheduled", {
+      board_id: input.boardId,
+      title: input.title,
+      duration_days: input.durationDays,
+      mode: input.placement,
+      ...(input.parentTaskId ? { parent_task_id: input.parentTaskId } : {}),
+      ...(input.anchorTaskId ? { anchor_task_id: input.anchorTaskId } : {}),
+      ...(input.startDate ? { start_date: input.startDate } : {}),
+      push_successors: input.pushSuccessors ?? true,
+      dry_run: dryRun,
+    });
+    return data;
+  }
   const { data, error } = await tasksDb().rpc("create_scheduled_task", {
     p_board_id: input.boardId,
     p_title: input.title,
@@ -110,6 +125,17 @@ async function callCreate(input: CreateScheduledTaskInput, dryRun: boolean): Pro
 }
 
 async function callUpdate(taskId: string, change: ScheduleChange, dryRun = false): Promise<ScheduleResult> {
+  if (API_ENABLED) {
+    // The server passes only the keys sent, as the rpc call below does.
+    const { data } = await api.post<{ data: ScheduleResult }>(`/tasks/${taskId}/schedule`, {
+      ...(change.startDate !== undefined ? { start_date: change.startDate } : {}),
+      ...(change.durationDays !== undefined ? { duration_days: change.durationDays } : {}),
+      ...(change.dueDate !== undefined ? { due_date: change.dueDate } : {}),
+      ...(change.lagDays !== undefined ? { lag_days: change.lagDays } : {}),
+      dry_run: dryRun,
+    });
+    return data;
+  }
   const { data, error } = await tasksDb().rpc("update_task_schedule", {
     p_task_id: taskId,
     ...(change.startDate !== undefined ? { p_start_date: change.startDate } : {}),
@@ -274,6 +300,25 @@ export function useBoardScheduleTasks(boardId: string | null | undefined) {
     queryKey: ["board-schedule", boardId],
     enabled: !!boardId,
     queryFn: async (): Promise<BoardSchedule> => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{
+          data: {
+            is_template: boolean;
+            tasks: Omit<BoardScheduleTask, "successorCount">[];
+            dependencies: { blocking_task_id: string; blocked_task_id: string }[];
+          };
+        }>(`/tasks/boards/${boardId}/schedule`);
+        const onBoard = new Set(data.tasks.map((t) => t.id));
+        const followers = new Map<string, number>();
+        for (const d of data.dependencies) {
+          if (!onBoard.has(d.blocked_task_id)) continue;
+          followers.set(d.blocking_task_id, (followers.get(d.blocking_task_id) ?? 0) + 1);
+        }
+        return {
+          tasks: data.tasks.map((t) => ({ ...t, successorCount: followers.get(t.id) ?? 0 })),
+          isTemplate: data.is_template,
+        };
+      }
       const { data: board, error: boardError } = await tasksDb()
         .from("boards")
         .select("is_template")

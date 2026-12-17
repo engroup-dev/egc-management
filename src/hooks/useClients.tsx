@@ -5,6 +5,7 @@ import { Clients, Projects } from "../types/global.type";
 import { ClientFormValues } from "../types/schema/clients.schema";
 import { adminCreateUser } from "../lib/adminApi";
 import { PostgrestError } from "@supabase/supabase-js";
+import { api, API_ENABLED } from "../lib/apiClient";
 
 // The Client role. Was written out as a bare uuid in two places; one
 // constant so they cannot drift apart.
@@ -13,6 +14,15 @@ const CLIENT_ROLE_ID = "803c44ac-0af1-4586-81a2-67e1bc7eb7ef";
 export const crmClientsKey = ["crm", "clients"] as const;
 
 async function fetchClients(): Promise<Clients[]> {
+  if (API_ENABLED) {
+    try {
+      const { data } = await api.get<{ data: Clients[] }>("/crm/clients");
+      return data ?? [];
+    } catch (error) {
+      console.error("error fetching clients", error);
+      throw error;
+    }
+  }
   const { data, error } = await supabase.from("clients").select("*");
   if (error) {
     console.error("error fetching clients", error);
@@ -83,7 +93,8 @@ export function useClients() {
         // divergence.
         //
         // Written with the signed-in client, like the rows below.
-        if (userId) {
+        // With the API, POST /crm/clients below gives the role instead.
+        if (userId && !API_ENABLED) {
           const { error: userRoleError } = await supabase
             .from("user_roles")
             .upsert(
@@ -97,6 +108,30 @@ export function useClients() {
             setMutating(false);
             return { data: null, error: userRoleError };
           }
+        }
+      }
+
+      if (API_ENABLED) {
+        // One transaction on the server: the client role on the user, the
+        // code from the client role (number moved on), and filling the
+        // sign-up's client row when the login already has one.
+        try {
+          const { data } = await api.post<{ data: Clients }>("/crm/clients", {
+            first_name: payload.firstName,
+            last_name: payload.lastName,
+            email: payload.email ?? undefined,
+            phone_number: payload.phone ?? "",
+            user_id: userId,
+          });
+          setMutating(false);
+          queryClient.invalidateQueries({ queryKey: ["crm"] });
+          return { data, error: null };
+        } catch (error) {
+          console.error("error inserting client", error);
+          const err = error instanceof Error ? error : new Error(String(error));
+          setMutationError(err);
+          setMutating(false);
+          return { data: null, error: err };
         }
       }
 
@@ -206,6 +241,16 @@ export function useClients() {
 export const crmClientKey = (id: string) => ["crm", "client", id] as const;
 
 async function fetchClient(id: string): Promise<Clients | null> {
+  if (API_ENABLED) {
+    try {
+      // 404 throws, as .single() did.
+      const { data } = await api.get<{ data: Clients }>(`/clients/${id}`);
+      return data ?? null;
+    } catch (error) {
+      console.error("error fetching clients", error);
+      throw error;
+    }
+  }
   const { data, error } = await supabase
     .from("clients")
     .select("*")
@@ -238,6 +283,15 @@ export const crmClientProjectsKey = (clientId: string | undefined) =>
   ["crm", "client-projects", clientId ?? ""] as const;
 
 async function fetchClientProjects(clientId: string): Promise<Projects[]> {
+  if (API_ENABLED) {
+    try {
+      const { data } = await api.get<{ data: Projects[] }>(`/crm/clients/${clientId}/projects`);
+      return data ?? [];
+    } catch (error) {
+      console.error("Error fetching projects:", error);
+      throw error;
+    }
+  }
   const { data, error } = await supabase
     .from("projects")
     .select("*")

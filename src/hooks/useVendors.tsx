@@ -2,9 +2,14 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Vendor } from "../types/global.type";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabaseClient";
+import { api, API_ENABLED } from "../lib/apiClient";
 import { VendorsWithSpecializations } from "../types/extended.type";
 
 const fetchVendorsList = async (): Promise<VendorsWithSpecializations[]> => {
+  if (API_ENABLED) {
+    return (await api.get<{ data: VendorsWithSpecializations[] }>("/vendors"))
+      .data;
+  }
   const { data, error } = await supabase
     .from("vendors")
     .select(
@@ -42,6 +47,14 @@ export function useVendors() {
 }
 
 async function fetchVendorsNoUser(): Promise<Vendor[]> {
+  if (API_ENABLED) {
+    // The Supabase query below never excluded merged vendors; keep that.
+    return (
+      await api.get<{ data: Vendor[] }>("/vendors", {
+        query: { no_user: 1, include_merged: 1 },
+      })
+    ).data;
+  }
   const { data, error } = await supabase
     .from("vendors")
     .select("*")

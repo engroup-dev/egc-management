@@ -1,5 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { useMyPermissions } from "../permissions/useCan";
 import { LOG_PERMISSIONS } from "../../config/logs";
 import type {
@@ -42,6 +43,20 @@ const orUndefined = <T,>(value: T | null | undefined): T | undefined =>
     : value;
 
 /**
+ * A /logs query string. Arrays repeat their key with [] (the api client's
+ * `query` only takes scalars); left-out filters are skipped.
+ */
+function logQuery(params: Record<string, string | number | string[] | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) value.forEach((v) => qs.append(`${key}[]`, v));
+    else qs.append(key, String(value));
+  }
+  return qs.toString();
+}
+
+/**
  * The history of one record (an order, a payment, an employee, a project…),
  * newest first. Only rows from log groups the user may read come back;
  * the database enforces that, not this hook.
@@ -57,6 +72,11 @@ export function useHistory(
     staleTime: 15_000,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => {
+      if (API_ENABLED) {
+        const qs = logQuery({ ref_type: refType, ref_id: refId as string, limit: HISTORY_PAGE, before: pageParam });
+        const { data } = await api.get<{ data: LogEvent[] }>(`/logs/history?${qs}`);
+        return data ?? [];
+      }
       const { data, error } = await supabase.rpc("get_history", {
         p_ref_type: refType,
         p_ref_id: refId as string,
@@ -80,6 +100,20 @@ export function useActivityLog(filters: ActivityFilters, enabled = true) {
     placeholderData: keepPreviousData,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => {
+      if (API_ENABLED) {
+        const qs = logQuery({
+          groups: orUndefined(filters.groups),
+          log_names: orUndefined(filters.logNames),
+          project_id: orUndefined(filters.projectId),
+          actor_id: orUndefined(filters.actorId),
+          from: orUndefined(filters.from),
+          to: orUndefined(filters.to),
+          limit: ACTIVITY_PAGE,
+          before: pageParam,
+        });
+        const { data } = await api.get<{ data: LogEvent[] }>(`/logs/activity?${qs}`);
+        return data ?? [];
+      }
       const { data, error } = await supabase.rpc("get_activity", {
         p_groups: orUndefined(filters.groups),
         p_log_names: orUndefined(filters.logNames),
@@ -109,6 +143,20 @@ export function useTaskActivityLog(filters: TaskLogFilters, enabled = true) {
     placeholderData: keepPreviousData,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => {
+      if (API_ENABLED) {
+        const qs = logQuery({
+          space_id: orUndefined(filters.spaceId),
+          project_id: orUndefined(filters.projectId),
+          actor_id: orUndefined(filters.actorId),
+          actions: orUndefined(filters.actions),
+          from: orUndefined(filters.from),
+          to: orUndefined(filters.to),
+          limit: TASK_LOG_PAGE,
+          before: pageParam,
+        });
+        const { data } = await api.get<{ data: LogEvent[] }>(`/logs/tasks?${qs}`);
+        return data ?? [];
+      }
       const { data, error } = await supabase.rpc("get_task_activity", {
         p_space_id: orUndefined(filters.spaceId),
         p_project_id: orUndefined(filters.projectId),
@@ -138,25 +186,41 @@ export function useLogFilterOptions() {
     queryKey: ["logs", "filter-options"],
     staleTime: 5 * 60_000,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{
+          data: {
+            projects: { id: string; name: string; code: string | null }[];
+            users: { id: string; first_name: string | null; last_name: string | null; party_type: string | null }[];
+          };
+        }>("/logs/filter-options");
+        return toFilterOptions(data.projects, data.users);
+      }
       const [projects, users] = await Promise.all([
         supabase.from("projects").select("id, name, code").order("serial_number", { ascending: true }),
         supabase.from("users").select("id, first_name, last_name, party_type").order("first_name"),
       ]);
       if (projects.error) throw projects.error;
       if (users.error) throw users.error;
-      return {
-        projects: (projects.data ?? []).map((p) => ({
-          value: p.id,
-          label: p.code ? `${p.code} — ${p.name}` : p.name,
-        })),
-        users: (users.data ?? []).map((u) => {
-          const name = `${u.first_name ?? ""} ${u.last_name ?? ""}`.trim() || "—";
-          const party = PARTY_LABEL[u.party_type as string];
-          return { value: u.id, label: party ? `${name} (${party})` : name };
-        }),
-      };
+      return toFilterOptions(projects.data ?? [], users.data ?? []);
     },
   });
+}
+
+function toFilterOptions(
+  projects: { id: string; name: string; code: string | null }[],
+  users: { id: string; first_name: string | null; last_name: string | null; party_type?: string | null }[],
+) {
+  return {
+    projects: projects.map((p) => ({
+      value: p.id,
+      label: p.code ? `${p.code} — ${p.name}` : p.name,
+    })),
+    users: users.map((u) => {
+      const name = `${u.first_name ?? ""} ${u.last_name ?? ""}`.trim() || "—";
+      const party = PARTY_LABEL[u.party_type as string];
+      return { value: u.id, label: party ? `${name} (${party})` : name };
+    }),
+  };
 }
 
 /** Failed log writes in the last 7 days (logs.write_errors). */
@@ -166,6 +230,10 @@ export function useLogHealth(enabled = true) {
     enabled,
     staleTime: 60_000,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: LogHealth[] }>("/logs/health");
+        return (data ?? [])[0] ?? null;
+      }
       const { data, error } = await supabase.rpc("get_log_health");
       if (error) throw error;
       return ((data ?? []) as unknown as LogHealth[])[0] ?? null;

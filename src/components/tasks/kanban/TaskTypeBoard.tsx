@@ -13,6 +13,7 @@ import {
 } from "@dnd-kit/core";
 import { Check, Plus } from "lucide-react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import type { StatusRow, TaskRow, TaskTypeLite } from "../../../hooks/tasks/useTaskBoard";
 import type { AssignablePerson } from "../../../hooks/tasks/useAssignablePeople";
 import type { DependencyFlags } from "../../../hooks/tasks/dependencyFlags";
@@ -277,6 +278,10 @@ function NewTypeColumn() {
       const nameAr = name.trim();
       // `name` is the stable key logic may read; a type made here has no
       // system meaning, so the Arabic name serves.
+      if (API_ENABLED) {
+        await api.post("/tasks/types", { name: nameAr, name_ar: nameAr, color });
+        return;
+      }
       const { error } = await supabase.schema("tasks").from("task_types").insert({ name: nameAr, name_ar: nameAr, color });
       if (error) throw error;
     },

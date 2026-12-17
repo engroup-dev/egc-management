@@ -5,6 +5,7 @@ import Dialog from "../ui/Dialog";
 import Button from "../ui/Button";
 import LoadingSpinner from "../ui/LoadingSpinner";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import {
   agreementErrorMessage,
   useCreateAgreementPayment,
@@ -50,6 +51,18 @@ function AgreementPaymentDialogBody({
   const bank = useQuery({
     queryKey: ["contractor-bank", contractorId],
     queryFn: async () => {
+      if (API_ENABLED) {
+        return (
+          await api.get<{
+            data: {
+              bank_name: string | null;
+              bank_number: string | null;
+              bank_holder_name: string | null;
+              bank_account_aproved: boolean | null;
+            };
+          }>(`/contractors/${contractorId}`)
+        ).data;
+      }
       const { data, error } = await supabase
         .from("contractors")
         .select("bank_name, bank_number, bank_holder_name, bank_account_aproved")

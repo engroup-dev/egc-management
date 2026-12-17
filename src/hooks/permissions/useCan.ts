@@ -1,8 +1,9 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_AUTH, API_ENABLED, getApiToken } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
-import { useAuthUserId } from "../../lib/authUser";
+import { getAuthUserId, useAuthUserId } from "../../lib/authUser";
 import type { EffectivePermissionRow } from "../../types/permissions.types";
 
 // =====================================================================
@@ -106,16 +107,34 @@ export const myPermissionsQueryOptions = (
       // underneath us) the resolver would see auth.uid() = null and deny
       // everything. Fail instead, so React Query retries and the
       // previously cached answer stays on screen.
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!userId || sessionData.session?.user?.id !== userId) {
-        throw new Error("session not attached yet");
+      if (API_AUTH) {
+        // The API token is the session; authUser's id only counts while it exists.
+        if (!userId || !getApiToken() || getAuthUserId() !== userId) {
+          throw new Error("session not attached yet");
+        }
+      } else {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (!userId || sessionData.session?.user?.id !== userId) {
+          throw new Error("session not attached yet");
+        }
       }
-      const { data, error } = await permissionsDb.rpc(
-        "my_effective_permissions",
-        projectId ? { p_project_id: projectId } : {},
-      );
-      if (error) throw error;
-      const allowedNames = ((data ?? []) as EffectivePermissionRow[])
+      let rows: EffectivePermissionRow[];
+      if (API_ENABLED) {
+        // Same rows as my_effective_permissions, resolved for the token's user.
+        const res = await api.get<{ data: EffectivePermissionRow[] }>(
+          "/me/permissions",
+          { query: { project_id: projectId } },
+        );
+        rows = res.data ?? [];
+      } else {
+        const { data, error } = await permissionsDb.rpc(
+          "my_effective_permissions",
+          projectId ? { p_project_id: projectId } : {},
+        );
+        if (error) throw error;
+        rows = (data ?? []) as EffectivePermissionRow[];
+      }
+      const allowedNames = rows
         .filter((row) => row.allowed)
         .map((row) => row.permission_name);
 

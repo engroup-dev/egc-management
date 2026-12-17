@@ -7,6 +7,7 @@ import {
   ReactNode,
 } from "react";
 import { supabase } from "../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../lib/apiClient";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -41,6 +42,14 @@ function isBelowRequired(current: string, required: string): boolean {
   }
   return false; // equal → not outdated
 }
+
+type UpdateRow = { version: string; is_must: boolean };
+
+/** The latest desktop update row from the API's public endpoint (this runs before sign-in). */
+const fetchUpdateFromApi = () =>
+  asResult<UpdateRow | null>(
+    api.get<{ data: UpdateRow | null }>("/app-version/desktop", { anonymous: true }),
+  );
 
 /**
  * Gets the current app version.
@@ -88,13 +97,15 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     setStatus("checking");
 
     try {
-      const { data, error } = await supabase
-        .from("update")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .eq("type", "desktop")
-        .limit(1)
-        .maybeSingle();
+      const { data, error } = API_ENABLED
+        ? await fetchUpdateFromApi()
+        : await supabase
+            .from("update")
+            .select("*")
+            .order("created_at", { ascending: false })
+            .eq("type", "desktop")
+            .limit(1)
+            .maybeSingle();
 
       if (error || !data) {
         // Fail-open: can't reach DB → let user through

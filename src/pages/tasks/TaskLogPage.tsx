@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import ActivityTable from "../../components/logs/ActivityTable";
 import TaskLogFiltersDialog, {
   EMPTY_TASK_LOG_FILTERS,
@@ -16,6 +17,11 @@ function useSpaceOptions() {
     queryKey: ["logs", "tasks", "space-options"],
     staleTime: 5 * 60_000,
     queryFn: async () => {
+      if (API_ENABLED) {
+        // Live, non-template spaces ordered by name, as below.
+        const { data } = await api.get<{ data: { id: string; name: string }[] }>("/tasks/spaces");
+        return (data ?? []).map((s) => ({ value: s.id, label: s.name }));
+      }
       const { data, error } = await supabase
         .schema("tasks")
         .from("spaces")

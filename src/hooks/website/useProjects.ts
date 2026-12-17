@@ -1,5 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import { removeFromBucket } from "../../lib/fileStorage";
 import {
   NewProjectFormValues,
   PROJECT_STATUS_OPTIONS,
@@ -33,6 +35,10 @@ const BUCKET = "site-media";
 const PROJECTS_QUERY_KEY = ["website", "projects"];
 
 const fetchProjects = async (): Promise<Project[]> => {
+  if (API_ENABLED) {
+    // By sort_order, with categories(name_ar, name_en).
+    return (await api.get<{ data: Project[] }>("/website/projects")).data ?? [];
+  }
   const { data, error } = await supabase
     .schema("website")
     .from("projects")
@@ -44,6 +50,9 @@ const fetchProjects = async (): Promise<Project[]> => {
 };
 
 const fetchProject = async (id: string): Promise<Project> => {
+  if (API_ENABLED) {
+    return (await api.get<{ data: Project }>(`/website/projects/${id}`)).data;
+  }
   const { data, error } = await supabase
     .schema("website")
     .from("projects")
@@ -58,6 +67,20 @@ const fetchProject = async (id: string): Promise<Project> => {
 const createProject = async (
   values: NewProjectFormValues,
 ): Promise<Project> => {
+  if (API_ENABLED) {
+    // The server puts it after the last project (max sort_order + 1).
+    const { status, year, ...rest } = values;
+    const statusOption = PROJECT_STATUS_OPTIONS.find((o) => o.value === status);
+    return (
+      await api.post<{ data: Project }>("/website/projects", {
+        ...rest,
+        year: yearToDate(year),
+        status_ar: statusOption?.ar ?? null,
+        status_en: statusOption?.en ?? null,
+      })
+    ).data;
+  }
+
   const { data: lastProject, error: fetchError } = await supabase
     .schema("website")
     .from("projects")
@@ -100,6 +123,17 @@ const updateProject = async ({
   const { status, year, ...rest } = values;
   const statusOption = PROJECT_STATUS_OPTIONS.find((o) => o.value === status);
 
+  if (API_ENABLED) {
+    return (
+      await api.patch<{ data: Project }>(`/website/projects/${id}`, {
+        ...rest,
+        year: yearToDate(year),
+        status_ar: statusOption?.ar ?? null,
+        status_en: statusOption?.en ?? null,
+      })
+    ).data;
+  }
+
   const { data, error } = await supabase
     .schema("website")
     .from("projects")
@@ -118,6 +152,14 @@ const updateProject = async ({
 };
 
 const deleteProject = async (project: Project): Promise<void> => {
+  if (API_ENABLED) {
+    // Rows go first (one transaction), then the files it reports.
+    const res = await api.delete<{ data: string[] }>(
+      `/website/projects/${project.id}`,
+    );
+    await removeFromBucket(BUCKET, res.data ?? []);
+    return;
+  }
   const { data: images, error: imagesFetchError } = await supabase
     .schema("website")
     .from("project_images")
@@ -127,12 +169,7 @@ const deleteProject = async (project: Project): Promise<void> => {
   if (imagesFetchError) throw new Error(imagesFetchError.message);
 
   const paths = (images ?? []).map((image) => image.storage_path);
-  if (paths.length > 0) {
-    const { error: removeError } = await supabase.storage
-      .from(BUCKET)
-      .remove(paths);
-    if (removeError) throw new Error(removeError.message);
-  }
+  await removeFromBucket(BUCKET, paths);
 
   const { error: imagesDeleteError } = await supabase
     .schema("website")
@@ -156,6 +193,16 @@ export const withSortOrder = (projects: Project[]): Project[] =>
   projects.map((project, index) => ({ ...project, sort_order: index }));
 
 const reorderProjects = async (projects: Project[]): Promise<void> => {
+  if (API_ENABLED) {
+    // Only sort_order changes; the other upserted columns are unchanged.
+    await api.put("/website/projects/order", {
+      rows: projects.map((project) => ({
+        id: project.id,
+        sort_order: project.sort_order,
+      })),
+    });
+    return;
+  }
   const { error } = await supabase
     .schema("website")
     .from("projects")

@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import { REALTIME_ENABLED, subscribePrivate } from "../../lib/realtime";
+import type { Database } from "../../lib/supabase";
 
 const SESSIONS_QUERY_KEY = ["user-sessions"];
 
@@ -41,26 +44,11 @@ const PLATFORM_LABELS: Record<string, string> = {
 // the app pings every 5 minutes while open, so allow some slack.
 const ONLINE_THRESHOLD_MS = 10 * 60 * 1000;
 
-const fetchUserSessions = async (): Promise<UserSessionRow[]> => {
-  const { data: sessions, error: sessionsError } = await supabase
-    .schema("app")
-    .from("user_sessions")
-    .select("*")
-    .order("last_seen_at", { ascending: false });
+type SessionRecord = Database["app"]["Tables"]["user_sessions"]["Row"];
+type SessionUser = { id: string; first_name: string; last_name: string | null; email: string | null };
 
-  if (sessionsError) throw sessionsError;
-  if (!sessions || sessions.length === 0) return [];
-
-  const userIds = Array.from(new Set(sessions.map((s) => s.user_id)));
-
-  const { data: users, error: usersError } = await supabase
-    .from("users")
-    .select("id, first_name, last_name, email")
-    .in("id", userIds);
-
-  if (usersError) throw usersError;
-
-  const usersById = new Map((users ?? []).map((u) => [u.id, u]));
+const toRows = (sessions: SessionRecord[], users: SessionUser[]): UserSessionRow[] => {
+  const usersById = new Map(users.map((u) => [u.id, u]));
   const now = Date.now();
 
   return sessions.map((s) => {
@@ -88,12 +76,49 @@ const fetchUserSessions = async (): Promise<UserSessionRow[]> => {
   });
 };
 
+const fetchUserSessions = async (): Promise<UserSessionRow[]> => {
+  if (API_ENABLED) {
+    // Sessions (latest seen first) and their users in one call.
+    const res = await api.get<{ data: { sessions: SessionRecord[]; users: SessionUser[] } }>("/sessions");
+    const sessions = res.data?.sessions ?? [];
+    if (sessions.length === 0) return [];
+    return toRows(sessions, res.data?.users ?? []);
+  }
+
+  const { data: sessions, error: sessionsError } = await supabase
+    .schema("app")
+    .from("user_sessions")
+    .select("*")
+    .order("last_seen_at", { ascending: false });
+
+  if (sessionsError) throw sessionsError;
+  if (!sessions || sessions.length === 0) return [];
+
+  const userIds = Array.from(new Set(sessions.map((s) => s.user_id)));
+
+  const { data: users, error: usersError } = await supabase
+    .from("users")
+    .select("id, first_name, last_name, email")
+    .in("id", userIds);
+
+  if (usersError) throw usersError;
+
+  return toRows(sessions, users ?? []);
+};
+
 export const useUserSessions = () => {
   const queryClient = useQueryClient();
 
   // Push updates: any insert/update/delete on app.user_sessions (new session,
   // heartbeat, etc.) refetches immediately instead of waiting on the interval.
   useEffect(() => {
+    // Reverb: session.changed on "sessions" (company accounts only).
+    if (REALTIME_ENABLED) {
+      return subscribePrivate("sessions", "session.changed", () => {
+        queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
+      });
+    }
+
     const channel = supabase
       .channel("user-sessions-changes")
       .on(

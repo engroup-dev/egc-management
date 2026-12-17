@@ -2,8 +2,9 @@ import { useState } from "react";
 import { PDFDocument } from "pdf-lib";
 import { agreementsDb } from "../../../lib/agreementsDb";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { fetchManagementApi } from "../../../lib/managementApiClient";
-import { attachmentUrl } from "../../agreements/useAgreements";
+import { fetchableFileUrl } from "../../../lib/fileStorage";
 import type { AgreementDetail } from "../../../types/agreements.types";
 import { ContractPayment } from "../../../types/contracts.type";
 import { itemsAtVersion } from "../../../utils/agreements/versions";
@@ -194,7 +195,7 @@ export async function appendAttachmentsToPdf(
 
   for (const att of attachments) {
     try {
-      const url = attachmentUrl(att.file_path);
+      const url = fetchableFileUrl("attachments", att.file_path);
       const res = await fetch(url);
       if (!res.ok) continue;
 
@@ -293,6 +294,10 @@ export async function buildContractorPaymentPdfData(
   const details = new Map(
     await Promise.all(
       ids.map(async (id) => {
+        if (API_ENABLED) {
+          const { data } = await api.get<{ data: AgreementDetail | null }>(`/agreements/${id}`);
+          return [id, data] as const;
+        }
         const { data, error } = await agreementsDb
           .schema("contracts")
           .rpc("agreement_detail", { p_agreement_id: id });
@@ -340,17 +345,34 @@ export async function buildContractorPaymentPdfData(
 
 type FileRow = { file_path: string; file_name: string | null; mime_type: string | null; entity_id: string };
 
+type EngineerFiles = { files: FileRow[]; notes: { id: string; engineer_note: string | null }[] };
+
+/** Both from the API in one answer: the payments' own files and the engineer's notes. */
+async function fetchEngineerFiles(paymentIds: string[]): Promise<EngineerFiles> {
+  const all: EngineerFiles = { files: [], notes: [] };
+  // The ids go in the URL: in chunks, so it stays short.
+  for (let i = 0; i < paymentIds.length; i += 100) {
+    const ids = new URLSearchParams(paymentIds.slice(i, i + 100).map((id) => ["payment_ids[]", id]));
+    const { data } = await api.get<{ data: EngineerFiles }>(`/agreement-payments/engineer-files?${ids}`);
+    all.files.push(...data.files);
+    all.notes.push(...data.notes);
+  }
+  return all;
+}
+
 /** Each payment's own attachments (entity "payment"), by payment id. */
 async function loadPaymentFiles(paymentIds: string[]) {
   const byPayment = new Map<string, FileRow[]>();
   if (paymentIds.length === 0) return byPayment;
   try {
-    const { data } = await supabase
-      .from("attachments")
-      .select("file_path, file_name, mime_type, entity_id")
-      .eq("entity_type", "payment")
-      .in("entity_id", paymentIds)
-      .order("created_at", { ascending: true });
+    const { data } = API_ENABLED
+      ? { data: (await fetchEngineerFiles(paymentIds)).files }
+      : await supabase
+          .from("attachments")
+          .select("file_path, file_name, mime_type, entity_id")
+          .eq("entity_type", "payment")
+          .in("entity_id", paymentIds)
+          .order("created_at", { ascending: true });
     for (const f of (data ?? []) as FileRow[]) {
       byPayment.set(f.entity_id, [...(byPayment.get(f.entity_id) ?? []), f]);
     }
@@ -365,16 +387,18 @@ async function loadPaymentNotes(paymentIds: string[]) {
   const notes = new Map<string, string>();
   if (paymentIds.length === 0) return notes;
   try {
-    const { data } = await (
-      agreementsDb.schema("contracts") as unknown as {
-        from: (t: string) => {
-          select: (c: string) => { in: (col: string, v: string[]) => PromiseLike<{ data: unknown }> };
-        };
-      }
-    )
-      .from("payments")
-      .select("id, engineer_note")
-      .in("id", paymentIds);
+    const { data } = API_ENABLED
+      ? { data: (await fetchEngineerFiles(paymentIds)).notes }
+      : await (
+          agreementsDb.schema("contracts") as unknown as {
+            from: (t: string) => {
+              select: (c: string) => { in: (col: string, v: string[]) => PromiseLike<{ data: unknown }> };
+            };
+          }
+        )
+          .from("payments")
+          .select("id, engineer_note")
+          .in("id", paymentIds);
     for (const r of (data ?? []) as { id: string; engineer_note: string | null }[]) {
       if (r.engineer_note) notes.set(r.id, r.engineer_note);
     }

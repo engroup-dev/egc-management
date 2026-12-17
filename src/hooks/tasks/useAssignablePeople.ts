@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 
 // Backs every assignee picker in the tasks module (AssigneeCell and its
@@ -19,6 +20,15 @@ export function useAssignablePeople() {
   const query = useQuery({
     queryKey: ["assignable-people"],
     queryFn: async (): Promise<AssignablePerson[]> => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: AssignablePerson[] }>("/assignable-people");
+        return (data ?? []).map((p) => ({
+          id: p.id,
+          first_name: p.first_name,
+          last_name: p.last_name,
+          person_type: p.person_type,
+        }));
+      }
       const { data, error } = await supabase
         .from("assignable_people")
         .select("id, first_name, last_name, person_type");

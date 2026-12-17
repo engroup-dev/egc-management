@@ -1,5 +1,6 @@
 import { adminCreateUser } from "../../lib/adminApi";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { Employees } from "../../types/global.type";
 import { UserFormValues } from "../../types/schema/users.schema";
 
@@ -68,9 +69,10 @@ export const createEmployee = async (data: UserFormValues) => {
     return t === "" ? null : t;
   };
 
-  const uploaded_by = await supabase.auth
-    .getUser()
-    .then(({ data }) => data.user?.id ?? null);
+  // The API stamps uploaded_by itself.
+  const uploaded_by = API_ENABLED
+    ? null
+    : await supabase.auth.getUser().then(({ data }) => data.user?.id ?? null);
 
   // Created by the admin-users Edge Function, which checks the
   // create_employee permission and rejects a contractor/vendor/client role.
@@ -113,6 +115,71 @@ export const createEmployee = async (data: UserFormValues) => {
       error: new Error("No user id created"),
       message: "فشل في إنشاء المستخدم - معرف المستخدم غير متاح",
     };
+  }
+
+  if (API_ENABLED) {
+    // One request, one transaction: the server numbers the employee from the
+    // role (atomically bumping roles.number), inserts the employee, the
+    // certification line, user_roles, users.role_id and the CV / id_proof
+    // documents (uploaded_by = the signed-in user).
+    try {
+      await api.post<{ data: { id: string; employee_id: string } }>(
+        "/employees",
+        {
+          user_id: userId,
+          role_id: String(data.roleId ?? "").trim() || ENGINEER_ROLE_ID,
+          certification: [
+            data.university,
+            data.highestQualification,
+            data.graduationYear,
+          ]
+            .filter(
+              (v) => v !== undefined && v !== null && String(v).trim() !== "",
+            )
+            .join(" - "),
+          first_name: data.firstName ?? "",
+          last_name: data.lastName ?? null,
+          email: data.email ?? "",
+          phone_number: data.phone ?? "",
+          base_salary: data.baseSalary ?? 0,
+          department_id: normalizeEmptyToNull(data.departmentId),
+          dob: normalizeEmptyToNull(data.dob),
+          place_of_birth: data.placeOfBirth ?? null,
+          blood_type: data.bloodType ?? null,
+          nationality: data.nationality ?? null,
+          gender: data.gender ?? null,
+          personal_email: data.personalEmail ?? null,
+          alternate_phone: data.alternatePhone ?? null,
+          address: data.address ?? null,
+          emergency_contact: data.emergencyContact ?? null,
+          emergency_contact_phone: data.emergencyContactPhone ?? null,
+          emergency_contact_relation: data.emergencyContactRelation ?? null,
+          employee_type: data.employeeType ?? null,
+          date_of_joining: normalizeEmptyToNull(data.dateOfJoining),
+          manager_id: normalizeEmptyToNull(data.managerId),
+          status: data.status ?? null,
+          salary_type: data.salaryType ?? null,
+          bank_name: data.bankName ?? null,
+          bank_account_number: data.bankAccountNumber ?? null,
+          highest_qualification: data.highestQualification ?? null,
+          university: data.university ?? null,
+          graduation_year: data.graduationYear ?? null,
+          gpa: data.gpa ?? null,
+          resume_url: data.resumeUrl ?? null,
+          id_proof_url: data.idProofUrl ?? null,
+          personal_photo_url: data.personalPhotoUrl ?? null,
+        },
+      );
+    } catch (profileError) {
+      console.error("Error creating employee profile:", profileError);
+      return {
+        success: false,
+        error: profileError,
+        message: "فشل في إنشاء ملف الموظف",
+      };
+    }
+
+    return { success: true, data: userData, message: "تم إنشاء المستخدم بنجاح" };
   }
 
   // certification will be inserted after the employee profile is created

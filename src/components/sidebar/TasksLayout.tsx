@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useSidebar } from "../../contexts/SidebarContext";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import { useTasksSidebar, type SpaceType } from "../../hooks/tasks/useTasksSidebar";
 import { setTaskErrorListener } from "../../hooks/tasks/taskErrorBus";
@@ -188,14 +189,22 @@ const TasksLayoutInner = () => {
     setSearching(true);
     searchTimer.current = window.setTimeout(async () => {
       const boardIds = Array.from(boardContext.keys());
-      const { data: rows, error } = await supabase
-        .schema("tasks")
-        .from("tasks")
-        .select("id, title, board_id")
-        .in("board_id", boardIds)
-        .eq("is_archived", false)
-        .ilike("title", `%${term}%`)
-        .limit(8);
+      const { data: rows, error } = API_ENABLED
+        ? await asResult(
+            api.post<{ data: { id: string; title: string; board_id: string }[] }>("/tasks/search", {
+              board_ids: boardIds,
+              q: term,
+              limit: 8,
+            }),
+          )
+        : await supabase
+            .schema("tasks")
+            .from("tasks")
+            .select("id, title, board_id")
+            .in("board_id", boardIds)
+            .eq("is_archived", false)
+            .ilike("title", `%${term}%`)
+            .limit(8);
 
       if (!error) {
         setSearchResults(

@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import { publicFileUrl, removeFromBucket, uploadToBucket } from "../../lib/fileStorage";
 import {
   ProjectImageAltFormValues,
   ProjectImageFormValues,
@@ -25,11 +27,21 @@ const projectImagesQueryKey = (projectId: string) => [
 ];
 
 export const getProjectImageUrl = (storagePath: string) =>
-  supabase.storage.from(BUCKET).getPublicUrl(storagePath).data.publicUrl;
+  publicFileUrl(BUCKET, storagePath);
 
 const fetchProjectImages = async (
   projectId: string,
 ): Promise<ProjectImage[]> => {
+  if (API_ENABLED) {
+    // Ordered sort_order asc on the server.
+    return (
+      (
+        await api.get<{ data: ProjectImage[] }>("/website/project-images", {
+          query: { project_id: projectId },
+        })
+      ).data ?? []
+    );
+  }
   const { data, error } = await supabase
     .schema("website")
     .from("project_images")
@@ -50,16 +62,24 @@ const createProjectImage = async ({
   slug: string;
   values: ProjectImageFormValues;
 }): Promise<ProjectImage> => {
-  const { data: lastImage, error: fetchError } = await supabase
-    .schema("website")
-    .from("project_images")
-    .select("sort_order")
-    .eq("project_id", projectId)
-    .order("sort_order", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  let lastImage: { sort_order: number } | null = null;
+  if (API_ENABLED) {
+    // The list is ordered sort_order asc, so the last row is the highest.
+    const images = await fetchProjectImages(projectId);
+    lastImage = images.length ? images[images.length - 1] : null;
+  } else {
+    const { data, error: fetchError } = await supabase
+      .schema("website")
+      .from("project_images")
+      .select("sort_order")
+      .eq("project_id", projectId)
+      .order("sort_order", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-  if (fetchError) throw new Error(fetchError.message);
+    if (fetchError) throw new Error(fetchError.message);
+    lastImage = data;
+  }
 
   const nextSortOrder = lastImage ? lastImage.sort_order + 1 : 0;
 
@@ -67,15 +87,25 @@ const createProjectImage = async ({
   const ext = extMatch ? extMatch[1] : "jpg";
   const path = `projects/${slug}/${Date.now()}_${Math.floor(Math.random() * 1e6)}.${ext}`;
 
-  const { error: uploadError } = await supabase.storage
-    .from(BUCKET)
-    .upload(path, values.file, {
-      contentType: values.file.type || "image/jpeg",
-      cacheControl: "3600",
-      upsert: false,
-    });
+  await uploadToBucket(BUCKET, path, values.file, values.file.type || "image/jpeg");
 
-  if (uploadError) throw new Error(uploadError.message);
+  if (API_ENABLED) {
+    try {
+      return (
+        await api.post<{ data: ProjectImage }>("/website/project-images", {
+          project_id: projectId,
+          alt_ar: values.alt_ar,
+          alt_en: values.alt_en,
+          storage_path: path,
+          is_cover: !lastImage,
+          sort_order: nextSortOrder,
+        })
+      ).data;
+    } catch (err) {
+      await removeFromBucket(BUCKET, [path]).catch(() => undefined);
+      throw err;
+    }
+  }
 
   const { data, error } = await supabase
     .schema("website")
@@ -92,7 +122,7 @@ const createProjectImage = async ({
     .single();
 
   if (error) {
-    await supabase.storage.from(BUCKET).remove([path]);
+    await removeFromBucket(BUCKET, [path]).catch(() => undefined);
     throw new Error(error.message);
   }
 
@@ -106,6 +136,10 @@ const updateProjectImageAlt = async ({
   id: string;
   values: ProjectImageAltFormValues;
 }): Promise<void> => {
+  if (API_ENABLED) {
+    await api.patch(`/website/project-images/${id}`, values);
+    return;
+  }
   const { error } = await supabase
     .schema("website")
     .from("project_images")
@@ -122,6 +156,11 @@ const setCoverProjectImage = async ({
   projectId: string;
   imageId: string;
 }): Promise<void> => {
+  if (API_ENABLED) {
+    // Unsets the project's other covers in the same request.
+    await api.post(`/website/project-images/${imageId}/cover`);
+    return;
+  }
   const { error: unsetError } = await supabase
     .schema("website")
     .from("project_images")
@@ -141,12 +180,12 @@ const setCoverProjectImage = async ({
 };
 
 const deleteProjectImage = async (image: ProjectImage): Promise<void> => {
-  const { error: storageError } = await supabase.storage
-    .from(BUCKET)
-    .remove([image.storage_path]);
+  await removeFromBucket(BUCKET, [image.storage_path]);
 
-  if (storageError) throw new Error(storageError.message);
-
+  if (API_ENABLED) {
+    await api.delete(`/website/project-images/${image.id}`);
+    return;
+  }
   const { error } = await supabase
     .schema("website")
     .from("project_images")
@@ -161,6 +200,13 @@ export const withImageSortOrder = (images: ProjectImage[]): ProjectImage[] =>
   images.map((image, index) => ({ ...image, sort_order: index }));
 
 const reorderProjectImages = async (images: ProjectImage[]): Promise<void> => {
+  if (API_ENABLED) {
+    // Only sort_order changes; the other upserted columns are unchanged.
+    await api.put("/website/project-images/order", {
+      rows: images.map((image) => ({ id: image.id, sort_order: image.sort_order })),
+    });
+    return;
+  }
   const { error } = await supabase
     .schema("website")
     .from("project_images")
@@ -299,15 +345,24 @@ const uploadProjectImages = async ({
     const ext = extMatch ? extMatch[1] : "jpg";
     const path = `projects/${slug}/${Date.now()}_${i}.${ext}`;
 
-    const { error: uploadError } = await supabase.storage
-      .from(BUCKET)
-      .upload(path, file, {
-        contentType: file.type || "image/jpeg",
-        cacheControl: "3600",
-        upsert: false,
-      });
+    await uploadToBucket(BUCKET, path, file, file.type || "image/jpeg");
 
-    if (uploadError) throw new Error(uploadError.message);
+    if (API_ENABLED) {
+      try {
+        await api.post("/website/project-images", {
+          project_id: projectId,
+          alt_ar: `${titleAr} - ${i + 1}`,
+          alt_en: `${titleEn} - ${i + 1}`,
+          storage_path: path,
+          is_cover: i === coverIndex,
+          sort_order: i,
+        });
+      } catch (err) {
+        await removeFromBucket(BUCKET, [path]).catch(() => undefined);
+        throw err;
+      }
+      continue;
+    }
 
     const { error } = await supabase
       .schema("website")
@@ -322,7 +377,7 @@ const uploadProjectImages = async ({
       });
 
     if (error) {
-      await supabase.storage.from(BUCKET).remove([path]);
+      await removeFromBucket(BUCKET, [path]).catch(() => undefined);
       throw new Error(error.message);
     }
   }

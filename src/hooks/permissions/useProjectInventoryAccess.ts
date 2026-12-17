@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import type { EffectivePermissionRow } from "../../types/permissions.types";
 import {
   grantsForLevel,
   levelFromRows,
@@ -43,6 +45,13 @@ export function useProjectInventoryAccess(
     queryKey: projectInventoryAccessKey(userId ?? "none", projectId ?? "none"),
     enabled: Boolean(userId && projectId),
     queryFn: async (): Promise<InventoryLevel> => {
+      if (API_ENABLED) {
+        const res = await api.get<{ data: EffectivePermissionRow[] }>(
+          `/permissions/users/${userId}/effective`,
+          { query: { project_id: projectId } },
+        );
+        return levelFromRows(res.data ?? []);
+      }
       const { data, error } = await permissionsDb.rpc("effective_permissions", {
         p_user_id: userId as string,
         p_project_id: projectId as string,
@@ -74,6 +83,21 @@ export function useSetProjectInventoryAccess() {
 
   return useMutation<void, Error, SetInventoryAccessArgs>({
     mutationFn: async ({ userId, projectId, ids, level, grantedBy }) => {
+      if (API_ENABLED) {
+        // "role" clears both rows; any other level upserts both.
+        const grants = level === "role" ? null : grantsForLevel(level);
+        await api.put(`/projects/${projectId}/team-grants/${userId}`, {
+          deletes: grants ? [] : [ids.view, ids.manage],
+          upserts: grants
+            ? (["view", "manage"] as const).map((key) => ({
+                permission_id: ids[key],
+                allowed: grants[key],
+                note: null,
+              }))
+            : [],
+        });
+        return;
+      }
       if (level === "role") {
         const { error } = await permissionsDb
           .from("team_member_permission_grants")

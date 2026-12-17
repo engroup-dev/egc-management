@@ -2,6 +2,7 @@ import { PostgrestError } from "@supabase/supabase-js";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dispatch, SetStateAction, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { TemplateItemRow, TemplateWorkFull } from "./types";
 import { computeNextSortOrder } from "./sortOrder";
 
@@ -13,12 +14,33 @@ type TemplateWorkRow = {
   template_items: TemplateItemRow[];
 };
 
+// asResult typed as these hooks' PostgrestError state; ApiError carries
+// the same code and message.
+const apiResult = <T = null>(call: Promise<{ data?: T } | null | undefined>) =>
+  asResult<T>(call) as Promise<
+    { data: T; error: null } | { data: null; error: PostgrestError }
+  >;
+
 export const boqTemplateTypeWorksKey = (templateTypeId: string) =>
   ["boq", "template-works", templateTypeId] as const;
 
 async function fetchTemplateTypeWorks(
   templateTypeId: string,
 ): Promise<TemplateWorkFull[]> {
+  if (API_ENABLED) {
+    // Rows come with template_items embedded, ordered by sort_order.
+    const { data } = await api.get<{ data: TemplateWorkRow[] }>(
+      "/boq/template-works",
+      { query: { template_type_id: templateTypeId } },
+    );
+    return (data ?? []).map((w) => ({
+      id: w.id,
+      template_type_id: w.template_type_id,
+      name: w.name,
+      sort_order: w.sort_order,
+      items: w.template_items,
+    }));
+  }
   const { data, error } = await supabase
     .schema("boq")
     .from("template_works")
@@ -96,16 +118,24 @@ export function useCreateTemplateWork() {
     setLoading(true);
     setError(null);
 
-    const { data, error } = await supabase
-      .schema("boq")
-      .from("template_works")
-      .insert({
-        template_type_id: templateTypeId,
-        name: values.name,
-        sort_order: computeNextSortOrder(siblings),
-      })
-      .select("*")
-      .single();
+    const { data, error } = API_ENABLED
+      ? await apiResult<Omit<TemplateWorkRow, "template_items">>(
+          api.post("/boq/template-works", {
+            template_type_id: templateTypeId,
+            name: values.name,
+            sort_order: computeNextSortOrder(siblings),
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("template_works")
+          .insert({
+            template_type_id: templateTypeId,
+            name: values.name,
+            sort_order: computeNextSortOrder(siblings),
+          })
+          .select("*")
+          .single();
 
     setLoading(false);
     if (error) {
@@ -132,11 +162,17 @@ export function useUpdateTemplateWork() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("template_works")
-      .update({ name: values.name })
-      .eq("id", templateWorkId);
+    const { error } = API_ENABLED
+      ? await apiResult(
+          api.patch(`/boq/template-works/${templateWorkId}`, {
+            name: values.name,
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("template_works")
+          .update({ name: values.name })
+          .eq("id", templateWorkId);
 
     setLoading(false);
     if (error) {
@@ -159,6 +195,20 @@ export function useDeleteTemplateWork() {
   async function deleteTemplateWork(work: TemplateWorkFull) {
     setLoading(true);
     setError(null);
+
+    if (API_ENABLED) {
+      // One call: the server deletes its template items with it.
+      const { error } = await apiResult(
+        api.delete(`/boq/template-works/${work.id}`),
+      );
+      setLoading(false);
+      if (error) {
+        setError(error);
+        return { error };
+      }
+      queryClient.invalidateQueries({ queryKey: ["boq"] });
+      return { error: null };
+    }
 
     const itemIds = work.items.map((i) => i.id);
 

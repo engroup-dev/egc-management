@@ -2,6 +2,7 @@ import { PostgrestError } from "@supabase/supabase-js";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dispatch, SetStateAction, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { computeNextSortOrder } from "./sortOrder";
 
 export interface Zone {
@@ -12,10 +13,23 @@ export interface Zone {
   created_at: string;
 }
 
+// asResult typed as these hooks' PostgrestError state; ApiError carries
+// the same code and message.
+const apiResult = <T = null>(call: Promise<{ data?: T } | null | undefined>) =>
+  asResult<T>(call) as Promise<
+    { data: T; error: null } | { data: null; error: PostgrestError }
+  >;
+
 export const boqZonesKey = (projectId: string) =>
   ["boq", "zones", projectId] as const;
 
 async function fetchZones(projectId: string): Promise<Zone[]> {
+  if (API_ENABLED) {
+    const { data } = await api.get<{ data: Zone[] }>("/boq/zones", {
+      query: { project_id: projectId },
+    });
+    return data ?? [];
+  }
   const { data, error } = await supabase
     .schema("boq")
     .from("zones")
@@ -78,16 +92,24 @@ export function useCreateZone() {
     setLoading(true);
     setError(null);
 
-    const { data, error } = await supabase
-      .schema("boq")
-      .from("zones")
-      .insert({
-        project_id: projectId,
-        name: values.name,
-        sort_order: computeNextSortOrder(siblings),
-      })
-      .select("*")
-      .single();
+    const { data, error } = API_ENABLED
+      ? await apiResult<Zone>(
+          api.post("/boq/zones", {
+            project_id: projectId,
+            name: values.name,
+            sort_order: computeNextSortOrder(siblings),
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("zones")
+          .insert({
+            project_id: projectId,
+            name: values.name,
+            sort_order: computeNextSortOrder(siblings),
+          })
+          .select("*")
+          .single();
 
     setLoading(false);
     if (error) {
@@ -111,11 +133,15 @@ export function useUpdateZone() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("zones")
-      .update({ name: values.name })
-      .eq("id", zoneId);
+    const { error } = API_ENABLED
+      ? await apiResult(
+          api.patch(`/boq/zones/${zoneId}`, { name: values.name }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("zones")
+          .update({ name: values.name })
+          .eq("id", zoneId);
 
     setLoading(false);
     if (error) {
@@ -141,11 +167,10 @@ export function useDeleteZone() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("zones")
-      .delete()
-      .eq("id", zoneId);
+    // ApiError.code carries the Postgres code, so the 23503 check holds.
+    const { error } = API_ENABLED
+      ? await apiResult(api.delete(`/boq/zones/${zoneId}`))
+      : await supabase.schema("boq").from("zones").delete().eq("id", zoneId);
 
     setLoading(false);
     if (error) {

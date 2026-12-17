@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FileText, MessageSquareText, Paperclip } from "lucide-react";
 import { agreementsDb } from "../../lib/agreementsDb";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import { attachmentUrl } from "../../hooks/agreements/useAgreements";
 import LoadingSpinner from "../ui/LoadingSpinner";
 
@@ -21,6 +22,13 @@ function usePaymentEngineerFiles(paymentId: string) {
   return useQuery({
     queryKey: ["payment-engineer-files", paymentId],
     queryFn: async () => {
+      if (API_ENABLED) {
+        // A failed read shows nothing, as the two reads below do.
+        const { data } = await asResult(
+          api.get<{ data: { files: FileRow[]; note: string | null } }>(`/agreement-payments/${paymentId}/engineer-files`),
+        );
+        return { files: data?.files ?? [], note: data?.note ?? null };
+      }
       const [files, note] = await Promise.all([
         supabase
           .from("attachments")

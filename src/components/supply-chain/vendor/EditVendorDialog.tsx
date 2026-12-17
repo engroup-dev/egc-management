@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { VendorWithBankApprover } from "../../../types/extended.type";
 import Button from "../../ui/Button";
 import { SearchableSelectField } from "../../ui/inputs/SearchableSelectField";
@@ -114,6 +115,31 @@ const EditVendorDialog = ({
     setSaving(true);
     setError(null);
     try {
+      if (API_ENABLED) {
+        // One request: the fields plus the full speciality set. The server
+        // sets updated_at.
+        await api.patch(`/vendors/${vendor.id}`, {
+          vendor_name: vendorName.trim(),
+          contact_name: contactName.trim() || null,
+          email: email.trim() || null,
+          phone_number: phoneNumber.trim() || null,
+          alt_phone_number: altPhoneNumber.trim() || null,
+          country: country.trim() || null,
+          city: city.trim() || null,
+          address: address.trim() || null,
+          status,
+          speciality_ids: Array.from(
+            new Set(
+              [mainSpecializationId, ...additionalSpecializationIds].filter(
+                Boolean,
+              ),
+            ),
+          ),
+        });
+        onSuccess();
+        return;
+      }
+
       const { error: updateError } = await supabase
         .from("vendors")
         .update({

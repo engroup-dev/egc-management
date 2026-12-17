@@ -6,6 +6,8 @@ import {
 } from "../../hooks/projects/useDistributionHistory";
 import { formatCurrency } from "../../utils/helpper";
 import { supabase } from "../../lib/supabaseClient";
+import { API_AUTH } from "../../lib/apiClient";
+import { getApiAuthUser } from "../../lib/authUser";
 import { useProject } from "../../hooks/useProjects";
 import LoadingPage from "../../components/ui/LoadingPage";
 import ErrorPage from "../../components/ui/errorPage";
@@ -458,7 +460,7 @@ const ProjectDistributionDetailPage = () => {
     if (!reversalTarget) return;
     const {
       data: { user },
-    } = await supabase.auth.getUser();
+    } = API_AUTH ? getApiAuthUser() : await supabase.auth.getUser();
     if (!user) {
       window.alert("لم يتم التعرف على المستخدم");
       return;
@@ -477,7 +479,7 @@ const ProjectDistributionDetailPage = () => {
   const handleReverseAll = async (note: string) => {
     const {
       data: { user },
-    } = await supabase.auth.getUser();
+    } = API_AUTH ? getApiAuthUser() : await supabase.auth.getUser();
     if (!user) {
       window.alert("لم يتم التعرف على المستخدم");
       return;

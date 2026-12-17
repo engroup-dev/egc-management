@@ -1,6 +1,8 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import type { ProjectRoleHolderRow } from "../../types/permissions.types";
 import {
   ALL_PROJECT_TEAMS_KEY,
   PROJECT_ROLE_HOLDER_COLUMNS,
@@ -47,6 +49,17 @@ export const allProjectTeamsQueryOptions = () =>
   queryOptions<ProjectWithTeam[]>({
     queryKey: ALL_PROJECT_TEAMS_KEY,
     queryFn: async () => {
+      if (API_ENABLED) {
+        // One call: projects (by serial_number), every holder, every role name.
+        const { data } = await api.get<{
+          data: {
+            projects: { id: string; name: string; serial_number: number | null; status: string | null }[];
+            holders: ProjectRoleHolderRow[];
+            roles: { id: string; name: string }[];
+          };
+        }>("/team/all");
+        return groupTeams(data.projects, data.holders, data.roles);
+      }
       const [{ data: projects, error: projectsError }, { data: rows, error }] =
         await Promise.all([
           supabase
@@ -72,30 +85,38 @@ export const allProjectTeamsQueryOptions = () =>
         ? await permissionsDb.from("project_roles").select("id, name").in("id", roleIds)
         : { data: [] as never[] };
 
-      const roleById = new Map((roles ?? []).map((r) => [r.id, r.name]));
-
-      const byProject = new Map<string, TeamMember[]>();
-      for (const row of assignments) {
-        const member = toTeamMember(row, roleById.get(row.project_role_id));
-        const list = byProject.get(row.project_id);
-        if (list) list.push(member);
-        else byProject.set(row.project_id, [member]);
-      }
-
-      return (projects ?? []).map((project) => ({
-        projectId: project.id,
-        projectName: project.name,
-        serialNumber: project.serial_number ?? null,
-        status: project.status ?? null,
-        // Alphabetical, for the same reason useProjectTeam sorts this
-        // way: any other order would imply a seniority this model does
-        // not have.
-        members: (byProject.get(project.id) ?? []).sort((a, b) =>
-          a.fullName.localeCompare(b.fullName, "ar"),
-        ),
-      }));
+      return groupTeams(projects ?? [], assignments, roles ?? []);
     },
   });
+
+function groupTeams(
+  projects: { id: string; name: string; serial_number: number | null; status: string | null }[],
+  assignments: ProjectRoleHolderRow[],
+  roles: { id: string; name: string }[],
+): ProjectWithTeam[] {
+  const roleById = new Map(roles.map((r) => [r.id, r.name]));
+
+  const byProject = new Map<string, TeamMember[]>();
+  for (const row of assignments) {
+    const member = toTeamMember(row, roleById.get(row.project_role_id));
+    const list = byProject.get(row.project_id);
+    if (list) list.push(member);
+    else byProject.set(row.project_id, [member]);
+  }
+
+  return projects.map((project) => ({
+    projectId: project.id,
+    projectName: project.name,
+    serialNumber: project.serial_number ?? null,
+    status: project.status ?? null,
+    // Alphabetical, for the same reason useProjectTeam sorts this
+    // way: any other order would imply a seniority this model does
+    // not have.
+    members: (byProject.get(project.id) ?? []).sort((a, b) =>
+      a.fullName.localeCompare(b.fullName, "ar"),
+    ),
+  }));
+}
 
 export function useAllProjectTeams() {
   return useQuery(allProjectTeamsQueryOptions());

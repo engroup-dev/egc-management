@@ -3,6 +3,7 @@ import { useState, useCallback } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { VendorsWithSpecializations } from "../../../types/extended.type";
 
 const VENDORS_SELECT = `
@@ -20,6 +21,13 @@ type ActionError = { message: string };
 export const shopVendorsKey = ["shop", "vendors"] as const;
 
 async function fetchShopVendors(): Promise<VendorsWithSpecializations[]> {
+  if (API_ENABLED) {
+    // Same shape as VENDORS_SELECT, by vendor_name.
+    return (
+      (await api.get<{ data: VendorsWithSpecializations[] }>("/shop/vendors"))
+        .data ?? []
+    );
+  }
   const { data, error } = await supabase
     .from("vendors")
     .select(VENDORS_SELECT)
@@ -86,12 +94,16 @@ export function useVendors() {
       );
 
       try {
-        const { data, error: updateError } = await supabase
-          .from("vendors")
-          .update({ is_shop: isShop })
-          .eq("id", id)
-          .select(VENDORS_SELECT)
-          .single();
+        const { data, error: updateError } = API_ENABLED
+          ? await asResult<VendorsWithSpecializations>(
+              api.patch(`/shop/vendors/${id}`, { is_shop: isShop }),
+            )
+          : await supabase
+              .from("vendors")
+              .update({ is_shop: isShop })
+              .eq("id", id)
+              .select(VENDORS_SELECT)
+              .single();
 
         if (updateError) {
           console.error("Error toggling vendor shop status:", updateError);
@@ -144,16 +156,24 @@ export function useVendors() {
       );
 
       try {
-        const { data, error: updateError } = await supabase
-          .from("vendors")
-          .update({
-            price_limit: payload.price_limit,
-            flow: payload.flow,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", id)
-          .select(VENDORS_SELECT)
-          .single();
+        // The server sets updated_at.
+        const { data, error: updateError } = API_ENABLED
+          ? await asResult<VendorsWithSpecializations>(
+              api.patch(`/shop/vendors/${id}`, {
+                price_limit: payload.price_limit,
+                flow: payload.flow,
+              }),
+            )
+          : await supabase
+              .from("vendors")
+              .update({
+                price_limit: payload.price_limit,
+                flow: payload.flow,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", id)
+              .select(VENDORS_SELECT)
+              .single();
 
         if (updateError) {
           console.error("Error updating vendor limit/flow:", updateError);
@@ -163,7 +183,10 @@ export function useVendors() {
               prev.map((v) => (v.id === id ? prevVendor : v)),
             );
           }
-          return { success: false as const, error: updateError };
+          return {
+            success: false as const,
+            error: updateError as PostgrestError,
+          };
         }
 
         setVendors((prev) =>

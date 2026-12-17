@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessSignature, useMyTaskAccess } from "./useTaskAccess";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { useAuth } from "../useAuth";
 import { callAddTasksToTemplate, callPushTemplateTasks } from "./copyTaskTree";
 
@@ -53,6 +54,20 @@ export function useTemplateSyncStatus(boardId: string | undefined) {
     enabled: !!boardId,
     queryFn: async (): Promise<TemplateSyncStatus> => {
       if (!boardId) throw new Error("no board id");
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: { status: RawStatus; template_boards: { id: string; name: string }[] } }>(
+          `/tasks/boards/${boardId}/template-sync`,
+        );
+        const raw = data.status;
+        return {
+          isTemplate: raw.is_template,
+          templateBoards: data.template_boards ?? [],
+          usingBoardIds: raw.using_board_ids,
+          pendingTaskIds: raw.pending_task_ids,
+          changedTaskIds: raw.changed_task_ids ?? [],
+          removedCount: raw.removed_count ?? 0,
+        };
+      }
       const tasksDb = supabase.schema("tasks");
 
       const { data, error } = await tasksDb.rpc("template_sync_status", { p_board_id: boardId });
@@ -95,6 +110,27 @@ export function useBoardPickerOptions(enabled: boolean) {
     enabled: enabled && !!user?.id && !!access,
     queryFn: async (): Promise<PickerBoard[]> => {
       if (!user?.id || !access) throw new Error("no authenticated user");
+      if (API_ENABLED) {
+        // Every live space comes back; narrowed here by the same edit rule.
+        const { data } = await api.get<{
+          data: {
+            spaces: { id: string; name: string }[];
+            boards: { id: string; name: string; space_id: string; zone_id: string | null }[];
+            zones: { id: string; name: string }[];
+          };
+        }>("/tasks/board-picker");
+        const visibleSpaces = data.spaces.filter((s) => access.spaces[s.id]?.caps.edit);
+        const spaceNameById = new Map(visibleSpaces.map((s) => [s.id, s.name]));
+        if (visibleSpaces.length === 0) return [];
+        const zoneNameById = new Map(data.zones.map((z) => [z.id, z.name]));
+        return data.boards
+          .filter((b) => spaceNameById.has(b.space_id))
+          .map((b) => {
+            const boardName = b.zone_id ? (zoneNameById.get(b.zone_id) ?? b.name) : b.name;
+            return { id: b.id, label: `${spaceNameById.get(b.space_id) ?? ""} / ${boardName}` };
+          })
+          .sort((a, b) => a.label.localeCompare(b.label, "ar"));
+      }
       const tasksDb = supabase.schema("tasks");
 
       const { data: spaces, error: spacesError } = await tasksDb
@@ -197,6 +233,10 @@ export function useTemplateSyncActions() {
 
   const dismiss = useMutation({
     mutationFn: async ({ boardId, taskIds }: { boardId: string; taskIds: string[] }) => {
+      if (API_ENABLED) {
+        await api.post("/tasks/templates/dismiss-push", { task_ids: taskIds });
+        return boardId;
+      }
       const { error } = await supabase
         .schema("tasks")
         .from("tasks")
@@ -290,6 +330,9 @@ export function useTemplateChanges(templateBoardId: string | undefined, enabled:
     queryKey: ["template-changes", templateBoardId],
     enabled: enabled && !!templateBoardId,
     queryFn: async (): Promise<TemplateChanges> => {
+      if (API_ENABLED) {
+        return (await api.get<{ data: TemplateChanges }>(`/tasks/templates/${templateBoardId}/changes`)).data;
+      }
       const { data, error } = await supabase
         .schema("tasks")
         .rpc("template_changes", { p_template_board_id: templateBoardId as string });
@@ -324,6 +367,15 @@ export function useTemplateChangeActions() {
       /** {boardId: {roleId: [userIds]}} — picks for roles nobody holds. */
       roleOverrides?: Record<string, Record<string, string[]>>;
     }): Promise<TemplateSyncReport> => {
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: TemplateSyncReport }>(`/tasks/templates/${input.templateBoardId}/sync`, {
+          task_ids: input.taskIds,
+          target_board_ids: input.targetBoardIds,
+          removed_ids: input.removedIds,
+          role_overrides: input.roleOverrides ?? {},
+        });
+        return data;
+      }
       const { data, error } = await supabase.schema("tasks").rpc("sync_template_changes", {
         p_template_board_id: input.templateBoardId,
         p_task_ids: input.taskIds,
@@ -339,6 +391,13 @@ export function useTemplateChangeActions() {
 
   const dismiss = useMutation({
     mutationFn: async (input: { templateBoardId: string; taskIds: string[]; removedIds: string[] }) => {
+      if (API_ENABLED) {
+        await api.post(`/tasks/templates/${input.templateBoardId}/dismiss`, {
+          task_ids: input.taskIds,
+          removed_ids: input.removedIds,
+        });
+        return;
+      }
       const { error } = await supabase.schema("tasks").rpc("dismiss_template_changes", {
         p_template_board_id: input.templateBoardId,
         p_task_ids: input.taskIds,

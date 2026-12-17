@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { supabase } from "./supabaseClient";
+import { api, API_ENABLED } from "./apiClient";
 import { permissionsDb } from "./permissionsDb";
 import { TIERS } from "./queryClient";
 import { PERMISSION_CATALOG_KEY } from "../hooks/permissions/usePermissionCatalog";
@@ -20,6 +21,11 @@ export async function prefetchAppCatalogs(qc: QueryClient): Promise<void> {
     qc.prefetchQuery({
       queryKey: PERMISSION_CATALOG_KEY,
       queryFn: async () => {
+        if (API_ENABLED) {
+          // Active rows, ordered by area then name, as below.
+          const { data } = await api.get<{ data: unknown[] }>("/permissions/catalog");
+          return data ?? [];
+        }
         const { data, error } = await permissionsDb
           .from("permission_catalog")
           .select("*")
@@ -34,6 +40,11 @@ export async function prefetchAppCatalogs(qc: QueryClient): Promise<void> {
     qc.prefetchQuery({
       queryKey: drawingKeys.mapTypes,
       queryFn: async () => {
+        if (API_ENABLED) {
+          // The API lists them by name descending; this cache holds them ascending.
+          const { data } = await api.get<{ data: unknown[] }>("/map-types");
+          return [...(data ?? [])].reverse();
+        }
         const { data, error } = await supabase
           .from("map_types")
           .select("*")
@@ -46,6 +57,17 @@ export async function prefetchAppCatalogs(qc: QueryClient): Promise<void> {
     qc.prefetchQuery({
       queryKey: ["assignable-people"],
       queryFn: async () => {
+        if (API_ENABLED) {
+          const { data } = await api.get<{
+            data: { id: string; first_name: string; last_name: string | null; person_type: string }[];
+          }>("/assignable-people");
+          return (data ?? []).map((p) => ({
+            id: p.id,
+            first_name: p.first_name,
+            last_name: p.last_name,
+            person_type: p.person_type,
+          }));
+        }
         const { data, error } = await supabase
           .from("assignable_people")
           .select("id, first_name, last_name, person_type");
@@ -57,6 +79,12 @@ export async function prefetchAppCatalogs(qc: QueryClient): Promise<void> {
     qc.prefetchQuery({
       queryKey: ["task-type-options"],
       queryFn: async () => {
+        if (API_ENABLED) {
+          const { data } = await api.get<{
+            data: { id: string; name: string; name_ar: string; color: string | null }[];
+          }>("/tasks/types");
+          return (data ?? []).map((t) => ({ id: t.id, name: t.name, name_ar: t.name_ar, color: t.color }));
+        }
         const { data, error } = await supabase
           .schema("tasks")
           .from("task_types")

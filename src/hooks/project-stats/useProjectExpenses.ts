@@ -2,13 +2,35 @@
 
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import { ProjectExpense } from "../../types/project-stats/types";
+
+// The API names the joins after their tables; this screen reads them singular.
+type ApiStatsExpense = Omit<ProjectExpense, "contractor" | "vendor"> & {
+  contractors: ProjectExpense["contractor"];
+  vendors: ProjectExpense["vendor"];
+};
+
+async function fetchStatsExpensesFromApi(projectId: string): Promise<ProjectExpense[]> {
+  const { data } = await api.get<{ data: ApiStatsExpense[] }>(
+    `/projects/${projectId}/expenses`,
+    { query: { active: 1 } }, // exclude soft-deleted rows
+  );
+  return data
+    .map(({ contractors, vendors, ...row }) => ({
+      ...row,
+      contractor: contractors,
+      vendor: vendors,
+    }) as ProjectExpense)
+    .sort((a, b) => (b.expense_date ?? "").localeCompare(a.expense_date ?? ""));
+}
 
 export const projectStatsExpensesQueryOptions = (projectId: string) =>
   queryOptions({
     queryKey: ["projects", "stats-expenses", projectId],
     queryFn: async (): Promise<ProjectExpense[]> => {
+      if (API_ENABLED) return fetchStatsExpensesFromApi(projectId);
       const { data, error } = await supabase
         .from("project_expenses")
         .select(

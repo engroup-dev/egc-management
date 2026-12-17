@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { ExistingGrant } from "../../components/permissions/permissionModel";
 
 export const PERMISSION_USERS_ADMIN_KEY = ["permission-users-admin"];
@@ -22,6 +23,13 @@ export interface PermissionUserSummary {
   overrides: ExistingGrant[];
 }
 
+// Active users first, then Arabic alphabetical order
+function byStatusThenName(a: PermissionUserSummary, b: PermissionUserSummary) {
+  if (a.status === "active" && b.status !== "active") return -1;
+  if (a.status !== "active" && b.status === "active") return 1;
+  return a.full_name.localeCompare(b.full_name, "ar");
+}
+
 /**
  * Fetches all internal company users (`party_type = 'company'`) enriched with:
  * - their primary job role (`user_roles -> roles`)
@@ -32,6 +40,13 @@ export function usePermissionUsers() {
   return useQuery<PermissionUserSummary[]>({
     queryKey: PERMISSION_USERS_ADMIN_KEY,
     queryFn: async () => {
+      if (API_ENABLED) {
+        // Already joined and counted on the server; sorted here as below.
+        const res = await api.get<{ data: PermissionUserSummary[] }>(
+          "/permissions/users",
+        );
+        return [...(res.data ?? [])].sort(byStatusThenName);
+      }
       const [
         usersRes,
         userRolesRes,
@@ -123,12 +138,7 @@ export function usePermissionUsers() {
             overrides,
           };
         })
-        .sort((a, b) => {
-          // Active users first, then Arabic alphabetical order
-          if (a.status === "active" && b.status !== "active") return -1;
-          if (a.status !== "active" && b.status === "active") return 1;
-          return a.full_name.localeCompare(b.full_name, "ar");
-        });
+        .sort(byStatusThenName);
     },
   });
 }

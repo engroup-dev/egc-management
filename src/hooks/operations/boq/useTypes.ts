@@ -2,6 +2,7 @@ import { PostgrestError } from "@supabase/supabase-js";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dispatch, SetStateAction, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { computeNextSortOrder } from "./sortOrder";
 
 export interface BOQType {
@@ -14,6 +15,13 @@ export interface BOQType {
   template_type_id: string | null;
 }
 
+// asResult typed as these hooks' PostgrestError state; ApiError carries
+// the same code and message.
+const apiResult = <T = null>(call: Promise<{ data?: T } | null | undefined>) =>
+  asResult<T>(call) as Promise<
+    { data: T; error: null } | { data: null; error: PostgrestError }
+  >;
+
 /**
  * Plain (non-hook) fetch for every version of a type name within a project,
  * callable on-demand (e.g. from a report dialog's submit handler).
@@ -22,6 +30,13 @@ export async function fetchTypesByName(
   projectId: string,
   name: string,
 ): Promise<BOQType[]> {
+  if (API_ENABLED) {
+    const { data } = await api.get<{ data: BOQType[] }>("/boq/types", {
+      query: { project_id: projectId, name },
+    });
+    // The endpoint orders by sort_order; versions are wanted ascending.
+    return [...(data ?? [])].sort((a, b) => a.version - b.version);
+  }
   const { data, error } = await supabase
     .schema("boq")
     .from("types")
@@ -41,6 +56,12 @@ export const boqTypesKey = (projectId: string) =>
   ["boq", "types", projectId] as const;
 
 async function fetchTypes(projectId: string): Promise<BOQType[]> {
+  if (API_ENABLED) {
+    const { data } = await api.get<{ data: BOQType[] }>("/boq/types", {
+      query: { project_id: projectId },
+    });
+    return data ?? [];
+  }
   const { data, error } = await supabase
     .schema("boq")
     .from("types")
@@ -104,17 +125,26 @@ export function useCreateType() {
     setLoading(true);
     setError(null);
 
-    const { data, error } = await supabase
-      .schema("boq")
-      .from("types")
-      .insert({
-        project_id: projectId,
-        name: values.name,
-        version: values.version,
-        sort_order: computeNextSortOrder(siblings),
-      })
-      .select("*")
-      .single();
+    const { data, error } = API_ENABLED
+      ? await apiResult<BOQType>(
+          api.post("/boq/types", {
+            project_id: projectId,
+            name: values.name,
+            version: values.version,
+            sort_order: computeNextSortOrder(siblings),
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("types")
+          .insert({
+            project_id: projectId,
+            name: values.name,
+            version: values.version,
+            sort_order: computeNextSortOrder(siblings),
+          })
+          .select("*")
+          .single();
 
     setLoading(false);
     if (error) {
@@ -141,11 +171,18 @@ export function useUpdateType() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("types")
-      .update({ name: values.name, version: values.version })
-      .eq("id", typeId);
+    const { error } = API_ENABLED
+      ? await apiResult(
+          api.patch(`/boq/types/${typeId}`, {
+            name: values.name,
+            version: values.version,
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("types")
+          .update({ name: values.name, version: values.version })
+          .eq("id", typeId);
 
     setLoading(false);
     if (error) {
@@ -168,6 +205,18 @@ export function useDeleteType() {
   async function deleteType(typeId: string) {
     setLoading(true);
     setError(null);
+
+    if (API_ENABLED) {
+      // One call: the server deletes the type's works and items with it.
+      const { error } = await apiResult(api.delete(`/boq/types/${typeId}`));
+      setLoading(false);
+      if (error) {
+        setError(error);
+        return { error };
+      }
+      queryClient.invalidateQueries({ queryKey: ["boq"] });
+      return { error: null };
+    }
 
     const { data: works, error: fetchError } = await supabase
       .schema("boq")

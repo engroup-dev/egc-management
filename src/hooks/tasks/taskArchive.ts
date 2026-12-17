@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { emitDoneNotice, recordAction } from "./taskUndo";
 
 // Deleting a task archives it with its subtasks (tasks.set_tasks_archived,
@@ -9,6 +10,12 @@ import { emitDoneNotice, recordAction } from "./taskUndo";
 
 async function setArchived(taskIds: string[], archived: boolean): Promise<string[]> {
   if (taskIds.length === 0) return [];
+
+  if (API_ENABLED) {
+    // The server walks the subtasks; answers every id changed.
+    const { data } = await api.post<{ data: string[] }>("/tasks/archive", { ids: taskIds, archived });
+    return data ?? [];
+  }
 
   // Direct table update with recursive descendant subtasks
   const tasksDb = supabase.schema("tasks");

@@ -1,8 +1,9 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { ProjectExpenses } from "../../../types/global.type";
+import { ProjectExpenses, Projects } from "../../../types/global.type";
 import { VendorWithBankApprover } from "../../../types/extended.type";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { TIERS } from "../../../lib/queryClient";
 
 export interface ProjectExpenseGroup {
@@ -21,7 +22,48 @@ type VendorData = {
 export const supplyChainVendorKey = (vendorId: string) =>
   ["supply-chain", "vendor", vendorId] as const;
 
+type ExpenseWithProject = ProjectExpenses & {
+  projects: Pick<Projects, "id" | "name" | "serial_number"> | null;
+};
+
+function groupExpensesByProject(
+  flat: ExpenseWithProject[],
+): ProjectExpenseGroup[] {
+  // Group by project
+  const groupMap = new Map<string, ProjectExpenseGroup>();
+  for (const expense of flat) {
+    const project = expense.projects;
+    const projectId = project?.id ?? "unknown";
+
+    if (!groupMap.has(projectId)) {
+      groupMap.set(projectId, {
+        projectId,
+        projectName: project?.name ?? "Unknown Project",
+        projectSerialNumber: project?.serial_number ?? null,
+        expenses: [],
+      });
+    }
+    const group = groupMap.get(projectId);
+    if (group) {
+      group.expenses.push(expense);
+    }
+  }
+
+  return Array.from(groupMap.values());
+}
+
 async function fetchSupplyChainVendor(vendorId: string): Promise<VendorData> {
+  if (API_ENABLED) {
+    const [vendor, expenses] = await Promise.all([
+      api.get<{ data: VendorWithBankApprover }>(`/vendors/${vendorId}`),
+      api.get<{ data: ExpenseWithProject[] }>(`/vendors/${vendorId}/expenses`),
+    ]);
+    return {
+      vendor: vendor.data,
+      expenses: expenses.data,
+      groupedExpenses: groupExpensesByProject(expenses.data),
+    };
+  }
   const { data, error } = await supabase
     .from("vendors")
     .select(
@@ -57,30 +99,10 @@ async function fetchSupplyChainVendor(vendorId: string): Promise<VendorData> {
 
   const flat = expensesData ?? [];
 
-  // Group by project
-  const groupMap = new Map<string, ProjectExpenseGroup>();
-  for (const expense of flat) {
-    const project = expense.projects;
-    const projectId = project?.id ?? "unknown";
-
-    if (!groupMap.has(projectId)) {
-      groupMap.set(projectId, {
-        projectId,
-        projectName: project?.name ?? "Unknown Project",
-        projectSerialNumber: project?.serial_number ?? null,
-        expenses: [],
-      });
-    }
-    const group = groupMap.get(projectId);
-    if (group) {
-      group.expenses.push(expense);
-    }
-  }
-
   return {
     vendor: data as unknown as VendorWithBankApprover,
     expenses: flat,
-    groupedExpenses: Array.from(groupMap.values()),
+    groupedExpenses: groupExpensesByProject(flat),
   };
 }
 

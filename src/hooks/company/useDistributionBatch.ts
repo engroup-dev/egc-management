@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -55,8 +56,26 @@ type RawItem = {
 export const batchDetailKey = (date: string) =>
   ["company", "distribution-batch", date] as const;
 
-async function fetchBatchDetail(date: string): Promise<BatchDetail> {
-  // Fetch all periods for this date, with their items + employee info
+type RawPeriod = {
+  id: string;
+  project_id: string;
+  currency: string | null;
+  status: string;
+  total_amount: number;
+  project: { id: string; name: string; serial_number: number | null } | null;
+  items: unknown[];
+};
+
+// All periods for this date, newest first, with their items + employee info.
+async function fetchBatchPeriods(date: string): Promise<RawPeriod[]> {
+  if (API_ENABLED) {
+    // Items embed `employee` in the same shape the select below produces.
+    const { data } = await api.get<{ data: RawPeriod[] }>(
+      "/distribution/periods",
+      { query: { end_date: date } },
+    );
+    return data ?? [];
+  }
   const { data: periods, error: periodsError } = await supabase
     .from("project_percentage_periods")
     .select(
@@ -74,6 +93,11 @@ async function fetchBatchDetail(date: string): Promise<BatchDetail> {
     .order("created_at", { ascending: false });
 
   if (periodsError) throw periodsError;
+  return periods ?? [];
+}
+
+async function fetchBatchDetail(date: string): Promise<BatchDetail> {
+  const periods = await fetchBatchPeriods(date);
 
   // ── Build project map ──────────────────────────────────────────────────
   const projectMap = new Map<string, BatchDetailProject>();

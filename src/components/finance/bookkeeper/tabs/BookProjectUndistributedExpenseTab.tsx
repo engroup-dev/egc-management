@@ -10,6 +10,7 @@ import {
 } from "../../../../hooks/finance/distribution/useUndistributedExpensePayments";
 import { useCan } from "../../../../hooks/permissions/useCan";
 import { supabase } from "../../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../../lib/apiClient";
 import { TIERS } from "../../../../lib/queryClient";
 import { translatePaymentMethod } from "../../../../utils/translations";
 import { fetchManagementApi } from "../../../../lib/managementApiClient";
@@ -494,6 +495,12 @@ function useProjectName(projectId: string) {
   const { data } = useQuery({
     queryKey: ["finance", "book-project", projectId, "name"],
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: { name: string | null } }>(
+          `/projects/${projectId}`,
+        );
+        return data?.name ?? null;
+      }
       const { data, error } = await supabase
         .from("projects")
         .select("name")
@@ -510,6 +517,15 @@ function useProjectIncomes(projectId: string) {
   const { data } = useQuery({
     queryKey: ["finance", "book-project", projectId, "incomes"],
     queryFn: async (): Promise<IncomeRow[]> => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: IncomeRow[] }>(
+          `/projects/${projectId}/incomes`,
+        );
+        // The API lists newest first; this tab runs by serial, ascending.
+        return [...(data ?? [])].sort(
+          (a, b) => Number(a.serial_number) - Number(b.serial_number),
+        );
+      }
       const { data, error } = await supabase
         .from("project_incomes")
         .select(

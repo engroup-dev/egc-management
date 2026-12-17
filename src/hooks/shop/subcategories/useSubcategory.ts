@@ -3,12 +3,17 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { Subcategories } from "../../../types/global.type";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { shopSubcategoriesKey } from "./useSubcategories";
 
 export const shopSubcategoryKey = (id: string) =>
   ["shop", "subcategory", id] as const;
 
 async function fetchShopSubcategory(id: string): Promise<Subcategories | null> {
+  if (API_ENABLED) {
+    return (await api.get<{ data: Subcategories }>(`/shop/subcategories/${id}`))
+      .data;
+  }
   const { data, error } = await supabase
     .from("shop_subcategories")
     .select("*")
@@ -53,16 +58,23 @@ export function useSubcategory(id: string) {
     setMutationError(null);
 
     try {
-      const { data, error: updateError } = await supabase
-        .from("shop_subcategories")
-        .update(updates)
-        .eq("id", id)
-        .select()
-        .single();
+      // PATCH answers {ok}; re-read the row the Supabase path returned.
+      const { data, error: updateError } = API_ENABLED
+        ? await asResult<Subcategories>(
+            api
+              .patch(`/shop/subcategories/${id}`, updates)
+              .then(() => api.get<{ data: Subcategories }>(`/shop/subcategories/${id}`)),
+          )
+        : await supabase
+            .from("shop_subcategories")
+            .update(updates)
+            .eq("id", id)
+            .select()
+            .single();
 
       if (updateError) {
         console.error("Error updating shop subcategory:", updateError);
-        setMutationError(updateError);
+        setMutationError(updateError as PostgrestError);
         return null;
       }
 
@@ -83,14 +95,13 @@ export function useSubcategory(id: string) {
     setMutationError(null);
 
     try {
-      const { error: deleteError } = await supabase
-        .from("shop_subcategories")
-        .delete()
-        .eq("id", id);
+      const { error: deleteError } = API_ENABLED
+        ? await asResult(api.delete(`/shop/subcategories/${id}`))
+        : await supabase.from("shop_subcategories").delete().eq("id", id);
 
       if (deleteError) {
         console.error("Error deleting shop subcategory:", deleteError);
-        setMutationError(deleteError);
+        setMutationError(deleteError as PostgrestError);
         return false;
       }
 

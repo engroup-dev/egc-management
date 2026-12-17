@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Json } from "../../lib/supabase";
 import { emitDoneNotice, recordAction } from "./taskUndo";
 import { invalidateSchedule } from "./useTaskSchedule";
@@ -49,6 +50,10 @@ const EMPTY: FlowState = {
 const tasksDb = () => supabase.schema("tasks");
 
 async function rpcSavePositions(boardId: string, positions: FlowPosition[], replace: boolean) {
+  if (API_ENABLED) {
+    await api.post(`/tasks/boards/${boardId}/flow/positions`, { positions, replace });
+    return;
+  }
   const { error } = await tasksDb().rpc("save_flow_positions", {
     p_board_id: boardId,
     p_positions: positions as unknown as Json,
@@ -58,12 +63,20 @@ async function rpcSavePositions(boardId: string, positions: FlowPosition[], repl
 }
 
 async function rpcSetMode(boardId: string, mode: FlowMode) {
+  if (API_ENABLED) {
+    await api.put(`/tasks/boards/${boardId}/flow/layout`, { mode });
+    return;
+  }
   const { error } = await tasksDb().rpc("set_flow_layout", { p_board_id: boardId, p_mode: mode });
   if (error) throw error;
 }
 
 async function rpcSetHighlight(taskIds: string[], color: HighlightColor | null) {
   if (taskIds.length === 0) return;
+  if (API_ENABLED) {
+    await api.post("/tasks/highlights", { task_ids: taskIds, color });
+    return;
+  }
   const { error } = await tasksDb().rpc("set_task_highlight", { p_task_ids: taskIds, p_color: color });
   if (error) throw error;
 }
@@ -79,15 +92,52 @@ async function restoreHighlights(taskIds: string[], before: Map<string, Highligh
 }
 
 async function rpcTaskToItem(taskId: string, targetId: string): Promise<string> {
+  if (API_ENABLED) {
+    const { data } = await api.post<{ data: { item_id: string } }>(`/tasks/${taskId}/to-checklist-item`, {
+      target_task_id: targetId,
+    });
+    return data.item_id;
+  }
   const { data, error } = await tasksDb().rpc("task_to_checklist_item", { p_task_id: taskId, p_target_task_id: targetId });
   if (error) throw error;
   return (data as unknown as { item_id: string }).item_id;
 }
 
 async function rpcItemToTask(itemId: string): Promise<string> {
+  if (API_ENABLED) {
+    return (await api.post<{ data: { task_id: string } }>(`/tasks/checklist-items/${itemId}/to-task`)).data.task_id;
+  }
   const { data, error } = await tasksDb().rpc("checklist_item_to_task", { p_item_id: itemId });
   if (error) throw error;
   return (data as unknown as { task_id: string }).task_id;
+}
+
+/** POST /tasks/boards/{id}/flow in the shape the Supabase reads below build. */
+async function fetchFlowStateFromApi(boardId: string, taskIds: string[]): Promise<FlowState> {
+  const { data } = await api.post<{
+    data: {
+      layout: { mode: string | null; keep_after_blockers: boolean | null } | null;
+      positions: FlowPosition[];
+      highlights: { task_id: string; color: string }[];
+      checklists: { id: string; task_id: string }[];
+      checklist_items: Omit<FlowChecklistItem, "task_id">[];
+    };
+  }>(`/tasks/boards/${boardId}/flow`, { task_ids: taskIds });
+
+  const taskOfList = new Map(data.checklists.map((l) => [l.id, l.task_id]));
+  const itemsByTask = new Map<string, FlowChecklistItem[]>();
+  for (const it of data.checklist_items) {
+    const taskId = taskOfList.get(it.checklist_id) as string;
+    itemsByTask.set(taskId, [...(itemsByTask.get(taskId) ?? []), { ...it, task_id: taskId }]);
+  }
+
+  return {
+    mode: (data.layout?.mode as FlowMode | undefined) ?? "tidy",
+    keepAfterBlockers: !!data.layout?.keep_after_blockers,
+    positions: new Map(data.positions.map((p) => [p.task_id, { x: p.x, y: p.y }])),
+    highlights: new Map(data.highlights.map((h) => [h.task_id, h.color as HighlightColor])),
+    itemsByTask,
+  };
 }
 
 export function useFlowState(boardId: string | undefined, taskIds: string[]) {
@@ -98,6 +148,7 @@ export function useFlowState(boardId: string | undefined, taskIds: string[]) {
     queryKey,
     enabled: !!boardId,
     queryFn: async (): Promise<FlowState> => {
+      if (API_ENABLED) return fetchFlowStateFromApi(boardId as string, taskIds);
       const db = tasksDb();
       const [layoutRes, posRes, hiRes, listRes] = await Promise.all([
         db.from("flow_layouts").select("mode, keep_after_blockers").eq("board_id", boardId as string).maybeSingle(),
@@ -192,6 +243,10 @@ export function useFlowState(boardId: string | undefined, taskIds: string[]) {
     mutationFn: async (on: boolean) => {
       if (!boardId) return;
       patchCache((s) => ({ ...s, keepAfterBlockers: on }));
+      if (API_ENABLED) {
+        await api.put(`/tasks/boards/${boardId}/flow/layout`, { keep_after_blockers: on });
+        return;
+      }
       const { error } = await tasksDb().rpc("set_flow_layout", { p_board_id: boardId, p_keep_after_blockers: on });
       if (error) throw error;
     },
@@ -221,8 +276,11 @@ export function useFlowState(boardId: string | undefined, taskIds: string[]) {
       const before = new Map(state.highlights);
       const ids = Array.from(before.keys());
       patchCache((s) => ({ ...s, highlights: new Map() }));
-      const { error } = await tasksDb().rpc("clear_board_highlights", { p_board_id: boardId });
-      if (error) throw error;
+      if (API_ENABLED) await api.delete(`/tasks/boards/${boardId}/highlights`);
+      else {
+        const { error } = await tasksDb().rpc("clear_board_highlights", { p_board_id: boardId });
+        if (error) throw error;
+      }
       recordAction("إزالة كل الألوان", () => restoreHighlights(ids, before), () => rpcSetHighlight(ids, null));
     },
     onSettled: refresh,
@@ -279,6 +337,10 @@ export function useFlowState(boardId: string | undefined, taskIds: string[]) {
             itemsByTask.set(taskId, items.map((i) => (i.id === itemId ? { ...i, is_checked: checked } : i)));
         return { ...s, itemsByTask };
       });
+      if (API_ENABLED) {
+        await api.patch(`/tasks/checklist-items/${itemId}`, { is_checked: checked });
+        return;
+      }
       const { error } = await tasksDb().from("checklist_items").update({ is_checked: checked }).eq("id", itemId);
       if (error) throw error;
     },

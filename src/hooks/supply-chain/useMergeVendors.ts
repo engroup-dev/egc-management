@@ -1,6 +1,7 @@
 import { PostgrestError } from "@supabase/supabase-js";
 import { useState } from "react";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 
 export interface MergeVendorsInput {
   survivorId: string;
@@ -26,6 +27,37 @@ export function useMergeVendors() {
   async function mergeVendors(input: MergeVendorsInput) {
     setLoading(true);
     setError(null);
+
+    if (API_ENABLED) {
+      // The server stamps created_by.
+      const { data, error: apiError } = await asResult<unknown>(
+        api.post("/vendors/merge", {
+          survivor_id: input.survivorId,
+          loser_id: input.loserId,
+          vendor_name: input.vendorName,
+          contact_name: input.contactName,
+          email: input.email,
+          phone_number: input.phoneNumber,
+          alt_phone_number: input.altPhoneNumber,
+          whatsapp_number: input.whatsappNumber,
+          country: input.country,
+          city: input.city,
+          address: input.address,
+          bank_id: input.bankId,
+          bank_number: input.bankNumber,
+          bank_holder_name: input.bankHolderName,
+        }),
+      );
+
+      if (apiError) {
+        setError(apiError);
+        setLoading(false);
+        return { error: apiError };
+      }
+
+      setLoading(false);
+      return { error: null, result: data };
+    }
 
     const {
       data: { user },

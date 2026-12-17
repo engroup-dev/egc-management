@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 // The day each project's task plan ends: the latest due date among its live
 // tasks (not archived, not on an archived board, not template tasks) — what
@@ -15,6 +16,16 @@ export function useProjectTaskEnds(projectIds: string[]) {
     queryKey: ["project-task-ends", ids],
     enabled: ids.length > 0,
     queryFn: async (): Promise<Map<string, string>> => {
+      if (API_ENABLED) {
+        // One request; projects without a dated live task are absent.
+        const { data } = await api.post<{ data: { project_id: string; end_date: string | null }[] }>(
+          "/tasks/project-ends",
+          { project_ids: ids },
+        );
+        const ends = new Map<string, string>();
+        for (const row of data ?? []) if (row.end_date) ends.set(row.project_id, row.end_date.slice(0, 10));
+        return ends;
+      }
       const tasksDb = supabase.schema("tasks");
       const rows = await Promise.all(
         ids.map(async (id) => {

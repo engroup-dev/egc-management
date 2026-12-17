@@ -3,6 +3,17 @@ import Button from "./ui/Button";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../hooks/useAuth";
 import { fetchManagementApi } from "../lib/managementApiClient";
+import { api, API_ENABLED, asResult } from "../lib/apiClient";
+import type { ProjectIncome } from "../types/global.type";
+
+/** GET /project-incomes/{id}: the income with its project's name and creator. */
+type IncomeForPrint = ProjectIncome & {
+  projects: { name: string } | null;
+  users: { first_name: string | null; last_name: string | null } | null;
+};
+
+const fetchIncomeFromApi = (incomeId: string) =>
+  asResult(api.get<{ data: IncomeForPrint }>(`/project-incomes/${incomeId}`));
 
 interface PrintDepositButtonProps {
   incomeId: string;
@@ -28,11 +39,13 @@ const PrintDepositButton = ({ incomeId }: PrintDepositButtonProps) => {
    */
   const openPrintDialog = async () => {
     try {
-      const { data, error } = await supabase
-        .from("project_incomes")
-        .select("amount")
-        .eq("id", incomeId)
-        .single();
+      const { data, error } = API_ENABLED
+        ? await fetchIncomeFromApi(incomeId)
+        : await supabase
+            .from("project_incomes")
+            .select("amount")
+            .eq("id", incomeId)
+            .single();
 
       if (error || !data) {
         console.error(error);
@@ -55,32 +68,34 @@ const PrintDepositButton = ({ incomeId }: PrintDepositButtonProps) => {
 
     try {
       // Fetch income with related project + user info
-      const { data, error } = await supabase
-        .from("project_incomes")
-        .select(
-          `
-          serial_number,
-          description,
-          currency,
-          amount,
-          payment_method,
-          fund,
-          income_date,
-          client_name,
-          created_by,
+      const { data, error } = API_ENABLED
+        ? await fetchIncomeFromApi(incomeId)
+        : await supabase
+            .from("project_incomes")
+            .select(
+              `
+              serial_number,
+              description,
+              currency,
+              amount,
+              payment_method,
+              fund,
+              income_date,
+              client_name,
+              created_by,
 
-          projects (
-            name
-          ),
+              projects (
+                name
+              ),
 
-          users!created_by (
-            first_name,
-            last_name
-          )
-        `,
-        )
-        .eq("id", incomeId)
-        .single();
+              users!created_by (
+                first_name,
+                last_name
+              )
+            `,
+            )
+            .eq("id", incomeId)
+            .single();
 
       if (error || !data) {
         console.error(error);

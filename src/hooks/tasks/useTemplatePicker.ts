@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Database } from "../../lib/supabase";
 import { useAuth } from "../useAuth";
 import { callApplyTemplateBoard } from "./copyTaskTree";
@@ -37,6 +38,68 @@ export interface TargetBoard {
   label: string; // zone name if bound to one, else the board's own name
 }
 
+interface TemplatePickerPayload {
+  templates: Template[];
+  boards: { id: string; name: string; zone_id: string | null }[];
+  tasks: TemplateTask[];
+  columns: { board_id: string; field_definition_id: string }[];
+  departments: { id: string; name_ar: string | null; name: string }[];
+  assigned_task_ids: string[];
+  field_definitions: { id: string; name_ar: string }[];
+  zones: { id: string; name: string }[];
+}
+
+/** GET /tasks/template-picker in the shape the Supabase reads below build. */
+async function fetchTemplatePickerFromApi(
+  spaceId: string,
+  currentBoardId: string,
+  currentBoardIsTemplate: boolean,
+): Promise<TemplatePickerData> {
+  const { data } = await api.get<{ data: TemplatePickerPayload }>("/tasks/template-picker", {
+    query: { space_id: spaceId, board_id: currentBoardId, board_is_template: currentBoardIsTemplate ? 1 : 0 },
+  });
+
+  // assigned_task_ids is one id per task; the per-task count comes from the rows.
+  const assigneeRows = data.assigned_task_ids.length
+    ? (await api.post<{ data: { task_id: string }[] }>("/tasks/assignees/lookup", { task_ids: data.assigned_task_ids }))
+        .data
+    : [];
+
+  const templateTasksByTemplate = new Map<string, TemplateTask[]>();
+  for (const t of data.tasks) {
+    const list = templateTasksByTemplate.get(t.board_id) ?? [];
+    list.push(t);
+    templateTasksByTemplate.set(t.board_id, list);
+  }
+
+  const assigneeCountByTask = new Map<string, number>();
+  for (const row of assigneeRows) {
+    assigneeCountByTask.set(row.task_id, (assigneeCountByTask.get(row.task_id) ?? 0) + 1);
+  }
+
+  const fieldNameById = new Map(data.field_definitions.map((f) => [f.id, f.name_ar]));
+  const columnNamesByTemplate = new Map<string, string[]>();
+  for (const row of data.columns) {
+    const list = columnNamesByTemplate.get(row.board_id) ?? [];
+    list.push(fieldNameById.get(row.field_definition_id) ?? "");
+    columnNamesByTemplate.set(row.board_id, list);
+  }
+
+  const zoneNameById = new Map(data.zones.map((z) => [z.id, z.name]));
+
+  return {
+    templates: data.templates,
+    templateTasksByTemplate,
+    assigneeCountByTask,
+    columnNamesByTemplate,
+    departmentNamesById: new Map(data.departments.map((d) => [d.id, d.name_ar ?? d.name])),
+    targetBoards: data.boards.map((b) => ({
+      id: b.id,
+      label: b.zone_id ? (zoneNameById.get(b.zone_id) ?? b.name) : b.name,
+    })),
+  };
+}
+
 export interface TemplatePickerData {
   templates: Template[];
   templateTasksByTemplate: Map<string, TemplateTask[]>;
@@ -59,6 +122,7 @@ export function useTemplatePicker(spaceId: string | undefined, currentBoardId: s
     enabled: !!spaceId,
     queryFn: async (): Promise<TemplatePickerData> => {
       if (!spaceId) throw new Error("no space id");
+      if (API_ENABLED) return fetchTemplatePickerFromApi(spaceId, currentBoardId, currentBoardIsTemplate);
 
       const { data: templateRows, error: templatesError } = await tasksDb
         .from("boards")

@@ -1,10 +1,22 @@
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import type { Json } from "../../lib/supabase";
-import type { JobRequestQuestionWithOptions, QuestionType } from "../../types/hr.type";
+import type {
+  JobRequestQuestion,
+  JobRequestQuestionOption,
+  JobRequestQuestionWithOptions,
+  QuestionType,
+} from "../../types/hr.type";
 
 const hrDb = () => supabase.schema("hr");
 
 export const listQuestionsForJobRequest = async (jobRequestId: string) => {
+  if (API_ENABLED) {
+    const { data, error } = await asResult<JobRequestQuestionWithOptions[]>(
+      api.get("/hr/job-request-questions", { query: { job_request_id: jobRequestId } }),
+    );
+    return { data: data ?? [], error };
+  }
   const { data, error } = await hrDb()
     .from("job_request_questions")
     .select("*, job_request_question_options(*)")
@@ -22,6 +34,14 @@ export const copyBankQuestionToJobRequest = async (
   jobRequestId: string,
   bankQuestionId: string,
 ) => {
+  if (API_ENABLED) {
+    return asResult<string>(
+      api.post("/hr/job-request-questions/copy-from-bank", {
+        job_request_id: jobRequestId,
+        bank_question_id: bankQuestionId,
+      }),
+    );
+  }
   return hrDb().rpc("copy_bank_question_to_job_request", {
     p_job_request_id: jobRequestId,
     p_bank_question_id: bankQuestionId,
@@ -39,6 +59,25 @@ export interface AddFreeformQuestionInput {
 }
 
 export const addFreeformQuestion = async (input: AddFreeformQuestionInput) => {
+  if (API_ENABLED) {
+    // One request, one transaction: the question and its options, placed last.
+    try {
+      const { data: question } = await api.post<{ data: JobRequestQuestion }>("/hr/job-request-questions", {
+        job_request_id: input.jobRequestId,
+        question_text: input.questionText.trim(),
+        question_type: input.questionType,
+        is_required: input.isRequired,
+        config: input.config ?? {},
+        weight: input.weight ?? 1,
+        options: input.options ?? [],
+      });
+      return { success: true, data: question, message: "تمت إضافة السؤال بنجاح" };
+    } catch (error) {
+      console.error("Error adding job request question:", error);
+      return { success: false, error, message: "فشل في إضافة السؤال" };
+    }
+  }
+
   const { data: rows } = await hrDb()
     .from("job_request_questions")
     .select("sort_order")
@@ -99,16 +138,19 @@ export const updateJobRequestQuestion = async (
     config?: Json;
   },
 ) => {
+  if (API_ENABLED) return asResult(api.patch(`/hr/job-request-questions/${id}`, fields));
   return hrDb().from("job_request_questions").update(fields).eq("id", id);
 };
 
 export const deleteJobRequestQuestion = async (id: string) => {
+  if (API_ENABLED) return asResult(api.delete(`/hr/job-request-questions/${id}`));
   return hrDb().from("job_request_questions").delete().eq("id", id);
 };
 
 export const reorderJobRequestQuestions = async (
   rows: { id: string; sort_order: number }[],
 ) => {
+  if (API_ENABLED) return asResult(api.put("/hr/job-request-questions/order", { rows }));
   return hrDb()
     .from("job_request_questions")
     .upsert(
@@ -125,6 +167,16 @@ export const addJobRequestQuestionOption = async (
   sortOrder: number,
   score = 0,
 ) => {
+  if (API_ENABLED) {
+    return asResult<JobRequestQuestionOption>(
+      api.post("/hr/job-request-question-options", {
+        job_request_question_id: jobRequestQuestionId,
+        option_text: optionText.trim(),
+        score,
+        sort_order: sortOrder,
+      }),
+    );
+  }
   return hrDb()
     .from("job_request_question_options")
     .insert({
@@ -142,6 +194,11 @@ export const updateJobRequestQuestionOption = async (
   optionText: string,
   score: number,
 ) => {
+  if (API_ENABLED) {
+    return asResult(
+      api.patch(`/hr/job-request-question-options/${id}`, { option_text: optionText.trim(), score }),
+    );
+  }
   return hrDb()
     .from("job_request_question_options")
     .update({ option_text: optionText.trim(), score })
@@ -149,5 +206,6 @@ export const updateJobRequestQuestionOption = async (
 };
 
 export const deleteJobRequestQuestionOption = async (id: string) => {
+  if (API_ENABLED) return asResult(api.delete(`/hr/job-request-question-options/${id}`));
   return hrDb().from("job_request_question_options").delete().eq("id", id);
 };

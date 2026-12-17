@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Database } from "../../lib/supabase";
 import { useAuth } from "../useAuth";
 
@@ -33,6 +34,19 @@ export interface RecurrenceInput {
   missedRunBehavior: MissedRunBehavior;
 }
 
+/** The rule fields as the API takes them (it keeps days_of_week / day_of_month and sets next_run_at the same way). */
+const ruleBody = (input: RecurrenceInput) => ({
+  frequency: input.frequency,
+  interval: input.interval,
+  days_of_week: input.frequency === "weekly" ? input.daysOfWeek : null,
+  day_of_month: input.frequency === "monthly" ? input.dayOfMonth : null,
+  starts_on: input.startsOn,
+  ends_on: input.endsOn,
+  max_occurrences: input.maxOccurrences,
+  create_mode: input.createMode,
+  missed_run_behavior: input.missedRunBehavior,
+});
+
 export function useTaskRecurrence(taskId: string | undefined, boardId: string | undefined) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -44,6 +58,9 @@ export function useTaskRecurrence(taskId: string | undefined, boardId: string | 
     enabled: !!taskId,
     queryFn: async (): Promise<RecurrenceRule | null> => {
       if (!taskId) return null;
+      if (API_ENABLED) {
+        return (await api.get<{ data: RecurrenceRule | null }>(`/tasks/${taskId}/recurrence`)).data;
+      }
       const { data, error } = await tasksDb
         .from("recurrence_rules")
         .select("*")
@@ -59,6 +76,10 @@ export function useTaskRecurrence(taskId: string | undefined, boardId: string | 
   const createRule = useMutation({
     mutationFn: async (input: RecurrenceInput) => {
       if (!taskId || !boardId) throw new Error("task or board not loaded");
+      if (API_ENABLED) {
+        await api.post(`/tasks/${taskId}/recurrence`, { board_id: boardId, ...ruleBody(input) });
+        return;
+      }
       const { error } = await tasksDb.from("recurrence_rules").insert({
         board_id: boardId,
         source_task_id: taskId,
@@ -82,6 +103,10 @@ export function useTaskRecurrence(taskId: string | undefined, boardId: string | 
   const updateRule = useMutation({
     mutationFn: async (input: RecurrenceInput) => {
       if (!query.data) throw new Error("no rule to update");
+      if (API_ENABLED) {
+        await api.patch(`/tasks/recurrence/${query.data.id}`, ruleBody(input));
+        return;
+      }
       const { error } = await tasksDb
         .from("recurrence_rules")
         .update({
@@ -108,6 +133,10 @@ export function useTaskRecurrence(taskId: string | undefined, boardId: string | 
   const toggleActive = useMutation({
     mutationFn: async (isActive: boolean) => {
       if (!query.data) throw new Error("no rule to toggle");
+      if (API_ENABLED) {
+        await api.patch(`/tasks/recurrence/${query.data.id}/active`, { is_active: isActive });
+        return;
+      }
       const { error } = await tasksDb
         .from("recurrence_rules")
         .update({ is_active: isActive })
@@ -120,6 +149,10 @@ export function useTaskRecurrence(taskId: string | undefined, boardId: string | 
   const deleteRule = useMutation({
     mutationFn: async () => {
       if (!query.data) throw new Error("no rule to delete");
+      if (API_ENABLED) {
+        await api.delete(`/tasks/recurrence/${query.data.id}`);
+        return;
+      }
       const { error } = await tasksDb.from("recurrence_rules").delete().eq("id", query.data.id);
       if (error) throw error;
     },

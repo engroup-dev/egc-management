@@ -1,4 +1,5 @@
 import { supabase } from "./supabaseClient";
+import { api as apiClient, API_ENABLED } from "./apiClient";
 import { getOrCreateDeviceId } from "./deviceId";
 
 const APP_ID = "electron";
@@ -18,6 +19,19 @@ export const trackSession = async (userId: string): Promise<void> => {
         : Promise.resolve({ platform: "unknown", osVersion: undefined }),
       getOrCreateDeviceId(),
     ]);
+
+    if (API_ENABLED) {
+      // The API sets user_id (the signed-in user) and last_seen_at (now).
+      await apiClient.post("/me/session", {
+        app_id: APP_ID,
+        app_version: appVersion,
+        platform: systemInfo.platform,
+        os_version: systemInfo.osVersion ?? null,
+        device_id: deviceId,
+        locale: navigator.language ?? null,
+      });
+      return;
+    }
 
     const now = new Date().toISOString();
 

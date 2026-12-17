@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../../lib/apiClient";
 import { VendorsWithSpecializations } from "../../../../types/extended.type";
 import Button from "../../../ui/Button";
 import ConfirmDialog from "../../../ui/ConfirmDialog";
@@ -17,7 +18,16 @@ interface MergeStepConfirmProps {
 
 // One literal `.from(...)` call per table — the Supabase client's generated
 // types don't allow looping over a dynamic table-name variable here.
-function countImpactedRows(loserId: string) {
+async function countImpactedRows(loserId: string) {
+  if (API_ENABLED) {
+    // Errors throw; loadCounts handles them like a Supabase error.
+    const { data } = await api.get<{ data: { project_expenses: number; vendor_quotes: number; shop_orders: number; } }>(`/vendors/${loserId}/merge-counts`);
+    return [
+      { label: "مستخلصات", count: data.project_expenses, error: null },
+      { label: "عروض أسعار", count: data.vendor_quotes, error: null },
+      { label: "طلبات شراء", count: data.shop_orders, error: null },
+    ];
+  }
   return Promise.all([
     supabase
       .from("project_expenses")

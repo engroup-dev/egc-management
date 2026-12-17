@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type {
   EffectivePermissionRow,
   PermissionCatalogRow,
@@ -85,73 +86,96 @@ export function useRoleImpactPreview() {
 
       const holderIds = holders.map((h) => h.id);
 
-      // --- "Before": the resolver's own answer, one call per holder ---
       const beforeByHolder = new Map<string, Map<string, boolean>>();
-      await Promise.all(
-        holderIds.map(async (holderId) => {
-          const { data, error } = await permissionsDb.rpc(
-            "effective_permissions",
-            { p_user_id: holderId },
+      const shielded = new Set<string>();
+
+      if (API_ENABLED) {
+        // One call: the resolver's answer per holder, plus the
+        // "holderId:permissionId" pairs a user or department row shields.
+        const { data: impact } = await api.post<{
+          data: {
+            before: Record<string, Record<string, boolean>>;
+            shielded: string[];
+          };
+        }>("/permissions/role-impact", {
+          holder_ids: holderIds,
+          permission_ids: changedIds,
+        });
+        for (const holderId of holderIds) {
+          beforeByHolder.set(
+            holderId,
+            new Map(Object.entries(impact.before?.[holderId] ?? {})),
           );
-          if (error) throw error;
-          const map = new Map<string, boolean>();
-          for (const row of (data ?? []) as EffectivePermissionRow[]) {
-            map.set(row.permission_name, row.allowed);
-          }
-          beforeByHolder.set(holderId, map);
-        }),
-      );
+        }
+        for (const pair of impact.shielded ?? []) shielded.add(pair);
+      } else {
+        // --- "Before": the resolver's own answer, one call per holder ---
+        await Promise.all(
+          holderIds.map(async (holderId) => {
+            const { data, error } = await permissionsDb.rpc(
+              "effective_permissions",
+              { p_user_id: holderId },
+            );
+            if (error) throw error;
+            const map = new Map<string, boolean>();
+            for (const row of (data ?? []) as EffectivePermissionRow[]) {
+              map.set(row.permission_name, row.allowed);
+            }
+            beforeByHolder.set(holderId, map);
+          }),
+        );
 
-      // --- Which holders are shielded by a more specific layer? -------
-      const { data: userGrants, error: userError } = await permissionsDb
-        .from("user_permission_grants")
-        .select("user_id, permission_id")
-        .in("user_id", holderIds)
-        .in("permission_id", changedIds);
-      if (userError) throw userError;
+        // --- Which holders are shielded by a more specific layer? -------
+        const { data: userGrants, error: userError } = await permissionsDb
+          .from("user_permission_grants")
+          .select("user_id, permission_id")
+          .in("user_id", holderIds)
+          .in("permission_id", changedIds);
+        if (userError) throw userError;
 
-      const shielded = new Set<string>(
-        (userGrants ?? []).map((g) => `${g.user_id}:${g.permission_id}`),
-      );
+        for (const g of userGrants ?? []) {
+          shielded.add(`${g.user_id}:${g.permission_id}`);
+        }
 
-      const { data: employees, error: employeeError } = await permissionsDb
-        .from("employees")
-        .select("id, department_id")
-        .in("id", holderIds);
-      if (employeeError) throw employeeError;
+        const { data: employees, error: employeeError } = await permissionsDb
+          .from("employees")
+          .select("id, department_id")
+          .in("id", holderIds);
+        if (employeeError) throw employeeError;
 
-      const departmentByHolder = new Map(
-        (employees ?? []).map((e) => [e.id, e.department_id]),
-      );
-      const departmentIds = Array.from(
-        new Set(
-          (employees ?? [])
-            .map((e) => e.department_id)
-            .filter((d): d is string => Boolean(d)),
-        ),
-      );
-
-      if (departmentIds.length > 0) {
-        const { data: departmentGrants, error: departmentError } =
-          await permissionsDb
-            .from("department_permission_grants")
-            .select("department_id, permission_id")
-            .in("department_id", departmentIds)
-            .in("permission_id", changedIds);
-        if (departmentError) throw departmentError;
-
-        const departmentPairs = new Set(
-          (departmentGrants ?? []).map(
-            (g) => `${g.department_id}:${g.permission_id}`,
+        const departmentByHolder = new Map(
+          (employees ?? []).map((e) => [e.id, e.department_id]),
+        );
+        const departmentIds = Array.from(
+          new Set(
+            (employees ?? [])
+              .map((e) => e.department_id)
+              .filter((d): d is string => Boolean(d)),
           ),
         );
 
-        for (const holderId of holderIds) {
-          const departmentId = departmentByHolder.get(holderId);
-          if (!departmentId) continue;
-          for (const permissionId of changedIds) {
-            if (departmentPairs.has(`${departmentId}:${permissionId}`)) {
-              shielded.add(`${holderId}:${permissionId}`);
+        if (departmentIds.length > 0) {
+          const { data: departmentGrants, error: departmentError } =
+            await permissionsDb
+              .from("department_permission_grants")
+              .select("department_id, permission_id")
+              .in("department_id", departmentIds)
+              .in("permission_id", changedIds);
+          if (departmentError) throw departmentError;
+
+          const departmentPairs = new Set(
+            (departmentGrants ?? []).map(
+              (g) => `${g.department_id}:${g.permission_id}`,
+            ),
+          );
+
+          for (const holderId of holderIds) {
+            const departmentId = departmentByHolder.get(holderId);
+            if (!departmentId) continue;
+            for (const permissionId of changedIds) {
+              if (departmentPairs.has(`${departmentId}:${permissionId}`)) {
+                shielded.add(`${holderId}:${permissionId}`);
+              }
             }
           }
         }

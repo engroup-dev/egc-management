@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { DependencyPair } from "./useTaskBoard";
 
 // Both ends of every dependency a list of tasks takes part in, reduced to
@@ -83,6 +84,29 @@ async function fetchInChunks<T>(
   return { data: results.flatMap((r) => r.data ?? []), error: null };
 }
 
+// The API's lookups take up to 5000 ids per request.
+const API_CHUNK = 2000;
+
+async function apiLookup<T>(path: string, key: string, ids: string[]): Promise<T[]> {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += API_CHUNK) chunks.push(ids.slice(i, i + API_CHUNK));
+  const results = await Promise.all(chunks.map((chunk) => api.post<{ data: T[] }>(path, { [key]: chunk })));
+  return results.flatMap((r) => r.data ?? []);
+}
+
+/** Both sides of the links touching the tasks, as the two Supabase queries return them. */
+async function apiDependencyRows(taskIds: string[]): Promise<{ waiting: DependencyPair[]; holding: DependencyPair[] }> {
+  const rows = await apiLookup<DependencyPair & { id: string }>("/tasks/dependencies/lookup", "task_ids", taskIds);
+  // A link can come back from two chunks; the same LINK_COLUMNS as below.
+  const unique = Array.from(new Map(rows.map((r) => [r.id, r])).values());
+  const shown = new Set(taskIds);
+  const pick = (r: DependencyPair): DependencyPair => ({ blocked_task_id: r.blocked_task_id, blocking_task_id: r.blocking_task_id });
+  return {
+    waiting: unique.filter((r) => shown.has(r.blocked_task_id)).map(pick),
+    holding: unique.filter((r) => shown.has(r.blocking_task_id)).map(pick),
+  };
+}
+
 /**
  * @param taskIds the tasks being shown
  * @param known tasks already loaded (at least the shown ones), so only the
@@ -103,14 +127,19 @@ export async function loadDependencyFlags(
   };
   if (!taskIds.length) return empty;
 
-  const [waitingResult, holdingResult] = await Promise.all([
-    fetchInChunks<DependencyPair>(taskIds, 100, (chunk) =>
-      tasksDb.from("task_dependencies").select(LINK_COLUMNS).in("blocked_task_id", chunk)
-    ),
-    fetchInChunks<DependencyPair>(taskIds, 100, (chunk) =>
-      tasksDb.from("task_dependencies").select(LINK_COLUMNS).in("blocking_task_id", chunk)
-    ),
-  ]);
+  const [waitingResult, holdingResult] = API_ENABLED
+    ? await apiDependencyRows(taskIds).then(({ waiting, holding }) => [
+        { data: waiting, error: null as unknown },
+        { data: holding, error: null as unknown },
+      ])
+    : await Promise.all([
+        fetchInChunks<DependencyPair>(taskIds, 100, (chunk) =>
+          tasksDb.from("task_dependencies").select(LINK_COLUMNS).in("blocked_task_id", chunk)
+        ),
+        fetchInChunks<DependencyPair>(taskIds, 100, (chunk) =>
+          tasksDb.from("task_dependencies").select(LINK_COLUMNS).in("blocking_task_id", chunk)
+        ),
+      ]);
   if (waitingResult.error) throw waitingResult.error;
   if (holdingResult.error) throw holdingResult.error;
 
@@ -128,9 +157,20 @@ export async function loadDependencyFlags(
     new Set(edges.flatMap((d) => [d.blocking_task_id, d.blocked_task_id]).filter((id) => !taskById.has(id))),
   );
   if (missingIds.length) {
-    const missingRes = await fetchInChunks<DependencyTaskInfo>(missingIds, 100, (chunk) =>
-      tasksDb.from("tasks").select("id, title, status_id, is_archived, board_id").in("id", chunk)
-    );
+    const missingRes = API_ENABLED
+      ? {
+          data: (await apiLookup<DependencyTaskInfo>("/tasks/lookup", "ids", missingIds)).map((t) => ({
+            id: t.id,
+            title: t.title,
+            status_id: t.status_id,
+            is_archived: t.is_archived,
+            board_id: t.board_id,
+          })),
+          error: null as unknown,
+        }
+      : await fetchInChunks<DependencyTaskInfo>(missingIds, 100, (chunk) =>
+          tasksDb.from("tasks").select("id, title, status_id, is_archived, board_id").in("id", chunk)
+        );
     if (missingRes.error) throw missingRes.error;
     for (const t of missingRes.data) taskById.set(t.id, t);
   }
@@ -141,7 +181,12 @@ export async function loadDependencyFlags(
     new Set(Array.from(taskById.values(), (t) => t.status_id).filter((id) => !categories.has(id))),
   );
   if (missingStatusIds.length) {
-    const { data, error } = await tasksDb.from("statuses").select("id, category").in("id", missingStatusIds);
+    const { data, error } = API_ENABLED
+      ? {
+          data: await apiLookup<{ id: string; category: string }>("/tasks/statuses/lookup", "ids", missingStatusIds),
+          error: null,
+        }
+      : await tasksDb.from("statuses").select("id, category").in("id", missingStatusIds);
     if (error) throw error;
     for (const s of data ?? []) categories.set(s.id, s.category);
   }
@@ -195,6 +240,22 @@ export async function loadDependencyFlags(
   }
 
   return { dependencies, blockedTaskIds, dependencyFlags, dependencyLinks };
+}
+
+/** Tasks waiting on this one (their cached detail views go stale on a status change). */
+export async function fetchDependentTaskIds(taskId: string): Promise<{ data: { blocked_task_id: string }[] | null; error: unknown }> {
+  if (API_ENABLED) {
+    try {
+      const { data } = await api.post<{ data: { blocking_task_id: string; blocked_task_id: string }[] }>(
+        "/tasks/dependencies/lookup",
+        { task_ids: [taskId] },
+      );
+      return { data: (data ?? []).filter((r) => r.blocking_task_id === taskId), error: null };
+    } catch (error) {
+      return { data: null, error };
+    }
+  }
+  return supabase.schema("tasks").from("task_dependencies").select("blocked_task_id").eq("blocking_task_id", taskId);
 }
 
 /**

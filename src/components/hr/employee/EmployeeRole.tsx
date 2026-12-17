@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, ApiError } from "../../../lib/apiClient";
 import { FullEmployee } from "../../../types/extended.type";
 import { useCan } from "../../../hooks/permissions/useCan";
 import { settingsRolesQueryOptions } from "../../../hooks/settings/useRoles";
@@ -34,6 +35,25 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
     if (!canEdit) return;
 
     setLoading(true);
+
+    if (API_ENABLED) {
+      // users.role_id and the user_roles row in one transaction.
+      try {
+        await api.put(`/users/${employee.id}/role`, { role_id: roleId });
+      } catch (err) {
+        // 404 = no users row matched, which the updates below let pass too.
+        if (!(err instanceof ApiError && err.status === 404)) {
+          setLoading(false);
+          console.error(err);
+          return;
+        }
+      }
+      setLoading(false);
+      setSelectedRole(roleId);
+      queryClient.invalidateQueries({ queryKey: ["settings", "role"] });
+      await onUpdated?.();
+      return;
+    }
 
     const { error } = await supabase
       .from("users")

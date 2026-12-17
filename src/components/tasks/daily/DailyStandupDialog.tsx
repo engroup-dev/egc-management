@@ -34,6 +34,7 @@ import {
 } from "./dailyStandup";
 import { dueFromDays, nextWorkingDayString } from "../board/workingDays";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { useAuth } from "../../../hooks/useAuth";
 import { useQueryClient } from "@tanstack/react-query";
 import { invalidateSchedule } from "../../../hooks/tasks/useTaskSchedule";
@@ -301,11 +302,16 @@ export default function DailyStandupDialog({
 
         if (noteLines.length > 0) {
           const logBody = `📋 يومية الموقع [${today}]:\n` + noteLines.join("\n");
-          await tasksDb.from("task_comments").insert({
-            task_id: taskId,
-            author_user_id: user.id,
-            body: { text: logBody },
-          });
+          if (API_ENABLED) {
+            // A failed note doesn't stop the rest, as with the Supabase insert (its error is unchecked).
+            await api.post(`/tasks/${taskId}/comments`, { text: logBody }).catch(() => undefined);
+          } else {
+            await tasksDb.from("task_comments").insert({
+              task_id: taskId,
+              author_user_id: user.id,
+              body: { text: logBody },
+            });
+          }
         }
       }
 

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import type { PeriodRange } from "./usePerformance";
 
@@ -47,6 +48,10 @@ export function useTaskDashboard(range: PeriodRange) {
     queryKey: ["tasks", "dashboard", range.from, range.to],
     ...TIERS.B,
     queryFn: async () => {
+      if (API_ENABLED) {
+        return (await api.get<{ data: TaskDashboard }>("/tasks/dashboard", { query: { from: range.from, to: range.to } }))
+          .data;
+      }
       const { data, error } = await tasksRpc().rpc("dashboard_summary", { p_from: range.from, p_to: range.to });
       if (error) throw new Error(error.message);
       return data as TaskDashboard;

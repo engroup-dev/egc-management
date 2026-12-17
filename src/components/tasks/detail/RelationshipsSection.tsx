@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import AnchoredMenu from "../board/AnchoredMenu";
 import { useTemplateMode } from "../TemplateModeContext";
 import type { Relationship } from "../../../hooks/tasks/useTaskDetail";
@@ -56,6 +57,20 @@ export default function RelationshipsSection({
       return;
     }
     searchTimer.current = window.setTimeout(async () => {
+      if (API_ENABLED) {
+        // A failed search shows nothing, as the unchecked Supabase read below.
+        const found = await api
+          .post<{ data: { id: string; title: string }[] }>("/tasks/search", {
+            q: term.trim(),
+            exclude_id: taskId,
+            ...(isTemplate ? { board_ids: [boardId] } : { exclude_templates: true }),
+            limit: 8,
+          })
+          .then((r) => r.data ?? [])
+          .catch(() => []);
+        setResults(found.map((t) => ({ id: t.id, title: t.title })));
+        return;
+      }
       let q = supabase
         .schema("tasks")
         .from("tasks")

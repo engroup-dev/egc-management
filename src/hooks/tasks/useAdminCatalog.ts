@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Database, Json } from "../../lib/supabase";
 
 // =====================================================================
@@ -30,6 +31,15 @@ export interface TagWithUsage extends Tag {
   taskCount: number;
 }
 
+interface CatalogPayload {
+  field_definitions: FieldDefinition[];
+  tags: Tag[];
+  task_types: TaskType[];
+  // id → uses; unused ids are absent, and an empty map may arrive as [].
+  field_board_counts: Record<string, number> | [];
+  tag_task_counts: Record<string, number> | [];
+}
+
 export function useAdminCatalog() {
   const queryClient = useQueryClient();
   const tasksDb = supabase.schema("tasks");
@@ -39,6 +49,16 @@ export function useAdminCatalog() {
   const query = useQuery({
     queryKey,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: CatalogPayload }>("/tasks/catalog");
+        const fieldCounts = data.field_board_counts as Record<string, number>;
+        const tagCounts = data.tag_task_counts as Record<string, number>;
+        return {
+          fields: data.field_definitions.map((f) => ({ ...f, boardCount: fieldCounts[f.id] ?? 0 })) as FieldWithUsage[],
+          tags: data.tags.map((t) => ({ ...t, taskCount: tagCounts[t.id] ?? 0 })) as TagWithUsage[],
+          taskTypes: data.task_types,
+        };
+      }
       const [
         { data: fields, error: fieldsError },
         { data: boardColumns, error: boardColumnsError },
@@ -77,59 +97,91 @@ export function useAdminCatalog() {
 
   const createField = useMutation({
     mutationFn: async (input: { name: string; name_ar: string; type: FieldType; config: Json }) => {
-      const { error } = await tasksDb.from("field_definitions").insert(input);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.post("/tasks/field-definitions", input);
+      } else {
+        const { error } = await tasksDb.from("field_definitions").insert(input);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
   const updateFieldConfig = useMutation({
     mutationFn: async ({ id, config }: { id: string; config: Json }) => {
-      const { error } = await tasksDb.from("field_definitions").update({ config }).eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/field-definitions/${id}/config`, { config });
+      } else {
+        const { error } = await tasksDb.from("field_definitions").update({ config }).eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
   const deleteField = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await tasksDb.from("field_definitions").delete().eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.delete(`/tasks/field-definitions/${id}`);
+      } else {
+        const { error } = await tasksDb.from("field_definitions").delete().eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
 
   const createTag = useMutation({
     mutationFn: async (input: { name: string; color: string }) => {
-      const { error } = await tasksDb.from("tags").insert(input);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.post("/tasks/tags", input);
+      } else {
+        const { error } = await tasksDb.from("tags").insert(input);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
   const deleteTag = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await tasksDb.from("tags").delete().eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.delete(`/tasks/tags/${id}`);
+      } else {
+        const { error } = await tasksDb.from("tags").delete().eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
 
   const createTaskType = useMutation({
     mutationFn: async (input: { name: string; name_ar: string; color: string }) => {
-      const { error } = await tasksDb.from("task_types").insert(input);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.post("/tasks/types", input);
+      } else {
+        const { error } = await tasksDb.from("task_types").insert(input);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
   const updateTaskType = useMutation({
     mutationFn: async ({ id, patch }: { id: string; patch: Partial<TaskType> }) => {
-      const { error } = await tasksDb.from("task_types").update(patch).eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/types/${id}`, patch);
+      } else {
+        const { error } = await tasksDb.from("task_types").update(patch).eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
   const deleteTaskType = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await tasksDb.from("task_types").delete().eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.delete(`/tasks/types/${id}`);
+      } else {
+        const { error } = await tasksDb.from("task_types").delete().eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });

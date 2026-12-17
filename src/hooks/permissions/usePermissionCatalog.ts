@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import type { PermissionCatalogRow } from "../../types/permissions.types";
 
@@ -21,15 +22,24 @@ export function usePermissionCatalog() {
     queryKey: PERMISSION_CATALOG_KEY,
     staleTime: 60 * 1000,
     queryFn: async () => {
-      const { data, error } = await permissionsDb
-        .from("permission_catalog")
-        .select("*")
-        .eq("is_active", true)
-        .order("area")
-        .order("name");
+      let rows: PermissionCatalogRow[];
+      if (API_ENABLED) {
+        // Active rows, ordered by area then name, as below.
+        const res = await api.get<{ data: PermissionCatalogRow[] }>(
+          "/permissions/catalog",
+        );
+        rows = res.data ?? [];
+      } else {
+        const { data, error } = await permissionsDb
+          .from("permission_catalog")
+          .select("*")
+          .eq("is_active", true)
+          .order("area")
+          .order("name");
 
-      if (error) throw error;
-      const rows = (data ?? []) as PermissionCatalogRow[];
+        if (error) throw error;
+        rows = (data ?? []) as PermissionCatalogRow[];
+      }
       if (!rows.some((r) => r.name === "view_analytics_section")) {
         rows.push({
           id: "view_analytics_section",

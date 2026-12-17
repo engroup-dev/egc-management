@@ -22,6 +22,8 @@ const ContractPaymentActionsCell = ({
   // pending, and not edited in the field app since (an edit sets
   // updated_at). Otherwise nothing is written and the approver is told to
   // reopen it, so no one approves an amount they haven't seen.
+  // Stays on Supabase when the API is on: POST /contract-payments/{id}/approve
+  // and /decline check "pending" but not updated_at.
   function decide(fields: Record<string, unknown>) {
     let query = supabase
       .schema("contracts")

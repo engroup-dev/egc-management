@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Plus, X } from "lucide-react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import AnchoredMenu from "../board/AnchoredMenu";
 import { DIRECTION_STYLES, DirectionToggle, type LinkDirection } from "../board/DependencyBadges";
 import { useTemplateMode } from "../TemplateModeContext";
@@ -152,30 +153,41 @@ export default function DependenciesSection({
       // guarantees a same-space match is always found regardless of how
       // many other tasks match elsewhere.
       const scopeBoardIds = isTemplate ? [boardId] : spaceBoardIds;
-      const [{ data: innerData }, { data: outerData }] = await Promise.all([
-        scopeBoardIds.length
-          ? supabase
-              .schema("tasks")
-              .from("tasks")
-              .select("id, title, board_id, project_id")
-              .eq("is_archived", false)
-              .neq("id", taskId)
-              .in("board_id", scopeBoardIds)
-              .ilike("title", `%${trimmed}%`)
-              .limit(6)
-          : Promise.resolve({ data: [] as { id: string; title: string; board_id: string; project_id: string | null }[] }),
-        isTemplate
-          ? Promise.resolve({ data: [] as { id: string; title: string; board_id: string; project_id: string | null }[] })
-          : supabase
-              .schema("tasks")
-              .from("tasks")
-              .select("id, title, board_id, project_id")
-              .eq("is_archived", false)
-              .eq("is_template", false)
-              .neq("id", taskId)
-              .ilike("title", `%${trimmed}%`)
-              .limit(8),
-      ]);
+      type Found = { id: string; title: string; board_id: string; project_id: string | null };
+      // A failed search reads as no matches, as the unchecked Supabase reads below.
+      const search = (body: Record<string, unknown>) =>
+        api
+          .post<{ data: Found[] }>("/tasks/search", { q: trimmed, exclude_id: taskId, ...body })
+          .catch(() => ({ data: null }));
+      const [{ data: innerData }, { data: outerData }] = API_ENABLED
+        ? await Promise.all([
+            scopeBoardIds.length ? search({ board_ids: scopeBoardIds, limit: 6 }) : { data: [] as Found[] },
+            isTemplate ? { data: [] as Found[] } : search({ exclude_templates: true, limit: 8 }),
+          ])
+        : await Promise.all([
+            scopeBoardIds.length
+              ? supabase
+                  .schema("tasks")
+                  .from("tasks")
+                  .select("id, title, board_id, project_id")
+                  .eq("is_archived", false)
+                  .neq("id", taskId)
+                  .in("board_id", scopeBoardIds)
+                  .ilike("title", `%${trimmed}%`)
+                  .limit(6)
+              : Promise.resolve({ data: [] as { id: string; title: string; board_id: string; project_id: string | null }[] }),
+            isTemplate
+              ? Promise.resolve({ data: [] as { id: string; title: string; board_id: string; project_id: string | null }[] })
+              : supabase
+                  .schema("tasks")
+                  .from("tasks")
+                  .select("id, title, board_id, project_id")
+                  .eq("is_archived", false)
+                  .eq("is_template", false)
+                  .neq("id", taskId)
+                  .ilike("title", `%${trimmed}%`)
+                  .limit(8),
+          ]);
       const innerIds = new Set((innerData ?? []).map((r) => r.id));
       const rows = [...(innerData ?? []), ...(outerData ?? []).filter((r) => !innerIds.has(r.id))];
 
@@ -186,14 +198,29 @@ export default function DependenciesSection({
       const projectIds = Array.from(
         new Set(rows.map((r) => r.project_id).filter((id): id is string => !!id)),
       );
-      const [{ data: boardRows }, { data: projectRows }] = await Promise.all([
-        boardIds.length
-          ? supabase.schema("tasks").from("boards").select("id, name, space_id").in("id", boardIds)
-          : Promise.resolve({ data: [] as { id: string; name: string; space_id: string }[] }),
-        projectIds.length
-          ? supabase.from("projects").select("id, name").in("id", projectIds)
-          : Promise.resolve({ data: [] as { id: string; name: string }[] }),
-      ]);
+      const [{ data: boardRows }, { data: projectRows }] = API_ENABLED
+        ? await Promise.all([
+            // Failures read as no names, as the unchecked Supabase reads below.
+            boardIds.length
+              ? api
+                  .post<{ data: { id: string; name: string; space_id: string }[] }>("/tasks/boards/lookup", { ids: boardIds })
+                  .catch(() => ({ data: null }))
+              : { data: [] as { id: string; name: string; space_id: string }[] },
+            projectIds.length
+              ? api
+                  .post<{ data: { projects: { id: string; name: string }[] } }>("/tasks/names", { project_ids: projectIds })
+                  .then((r) => ({ data: r.data.projects }))
+                  .catch(() => ({ data: null }))
+              : { data: [] as { id: string; name: string }[] },
+          ])
+        : await Promise.all([
+            boardIds.length
+              ? supabase.schema("tasks").from("boards").select("id, name, space_id").in("id", boardIds)
+              : Promise.resolve({ data: [] as { id: string; name: string; space_id: string }[] }),
+            projectIds.length
+              ? supabase.from("projects").select("id, name").in("id", projectIds)
+              : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+          ]);
       const boardNameById = new Map((boardRows ?? []).map((b) => [b.id, b.name]));
       const boardSpaceById = new Map((boardRows ?? []).map((b) => [b.id, b.space_id]));
       const projectNameById = new Map((projectRows ?? []).map((p) => [p.id, p.name]));
@@ -317,6 +344,10 @@ function useSpaceBoardIds(spaceId: string) {
   return useQuery({
     queryKey: ["tasks", "space-board-ids", spaceId],
     queryFn: async (): Promise<string[]> => {
+      if (API_ENABLED) {
+        // Every board of the space, archived and template ones included.
+        return (await api.get<{ data: string[] }>(`/tasks/spaces/${spaceId}/board-ids`)).data ?? [];
+      }
       const { data, error } = await supabase
         .schema("tasks")
         .from("boards")

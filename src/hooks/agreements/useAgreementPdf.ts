@@ -2,8 +2,9 @@ import { useState } from "react";
 import { PDFDocument } from "pdf-lib";
 import { supabase } from "../../lib/supabaseClient";
 import { agreementsDb } from "../../lib/agreementsDb";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { fetchManagementApi } from "../../lib/managementApiClient";
-import { attachmentUrl } from "./useAgreements";
+import { fetchableFileUrl } from "../../lib/fileStorage";
 import type { AgreementDetail, AgreementItem, PenaltyRow } from "../../types/agreements.types";
 import {
   changesInVersion,
@@ -37,18 +38,45 @@ const line = (i: AgreementItem) => ({
   total: Number(i.price) || 0,
 });
 
-async function agreementBlock(detail: AgreementDetail) {
-  const a = detail.agreement;
+/** What the full PDF adds to agreement_detail (egc-api: GET /agreements/{id}/report). */
+type AgreementReport = {
+  contractor_phone: string | null;
+  approvals: { id: string; approved_by: string | null; approved_at: string | null; approved_by_name: string | null }[];
+  expense_payments: {
+    serial_number: number | null;
+    payment_no: number | null;
+    amount: number;
+    created_at: string;
+    expense_serial_number: number | null;
+    expense_description: string | null;
+  }[];
+};
+
+const fetchReport = async (agreementId: string) =>
+  (await api.get<{ data: AgreementReport }>(`/agreements/${agreementId}/report`)).data;
+
+async function contractorPhone(contractorId: string, report?: AgreementReport) {
+  if (report) return report.contractor_phone;
+  if (API_ENABLED) {
+    const { data } = await api.get<{ data: { phone_number: string | null } }>(`/contractors/${contractorId}`);
+    return data.phone_number ?? null;
+  }
   const { data: contractor } = await supabase
     .from("contractors")
     .select("phone_number")
-    .eq("id", a.contractor_id)
+    .eq("id", contractorId)
     .maybeSingle();
+  return contractor?.phone_number ?? null;
+}
+
+async function agreementBlock(detail: AgreementDetail, report?: AgreementReport) {
+  const a = detail.agreement;
+  const phone = await contractorPhone(a.contractor_id, report);
   return {
     title: a.title,
     project_name: a.project_name,
     contractor_name: a.contractor_name,
-    contractor_phone: contractor?.phone_number ?? null,
+    contractor_phone: phone,
     description: a.description,
     note: a.note,
     version: a.current_version,
@@ -66,12 +94,33 @@ async function agreementBlock(detail: AgreementDetail) {
   };
 }
 
-async function fullBody(detail: AgreementDetail) {
+/** The approvals, penalties and old expense payments, from the API in one call. */
+async function apiExtras(detail: AgreementDetail) {
+  const a = detail.agreement;
+  const [report, penalties] = await Promise.all([
+    fetchReport(a.id),
+    api.get<{ data: PenaltyRow[] }>("/penalties", { query: { project_id: a.project_id } }),
+  ]);
+  return {
+    report,
+    approvals: report.approvals,
+    approverName: new Map(report.approvals.map((r) => [r.approved_by, r.approved_by_name])),
+    penalties: penalties.data,
+    expenses: report.expense_payments.map((e) => ({
+      serial_number: e.serial_number,
+      payment_no: e.payment_no,
+      amount: e.amount,
+      created_at: e.created_at,
+      project_expenses: { serial_number: e.expense_serial_number, description: e.expense_description },
+    })),
+  };
+}
+
+async function supabaseExtras(detail: AgreementDetail) {
   const a = detail.agreement;
   const paymentIds = detail.payments.map((p) => p.id);
 
-  const [agreement, approvals, penalties, expenses] = await Promise.all([
-    agreementBlock(detail),
+  const [approvals, penalties, expenses] = await Promise.all([
     paymentIds.length
       ? supabase.schema("contracts").from("payments").select("id, approved_by, approved_at").in("id", paymentIds)
       : Promise.resolve({ data: [], error: null }),
@@ -98,14 +147,27 @@ async function fullBody(detail: AgreementDetail) {
     ? await supabase.from("employees").select("id, first_name, last_name").in("id", approverIds)
     : { data: [], error: null };
   if (approversError) throw approversError;
-  const approverName = new Map((approvers ?? []).map((e) => [e.id, fullName(e)]));
-  const approvalOf = new Map((approvals.data ?? []).map((r) => [r.id, r]));
+  return {
+    report: undefined,
+    approvals: approvals.data ?? [],
+    approverName: new Map((approvers ?? []).map((e) => [e.id as string | null, fullName(e)])),
+    penalties: (penalties.data ?? []) as PenaltyRow[],
+    expenses: expenses.data ?? [],
+  };
+}
+
+async function fullBody(detail: AgreementDetail) {
+  const a = detail.agreement;
+  const extras = await (API_ENABLED ? apiExtras(detail) : supabaseExtras(detail));
+  const agreement = await agreementBlock(detail, extras.report);
+  const approverName = extras.approverName;
+  const approvalOf = new Map(extras.approvals.map((r) => [r.id, r]));
 
   // the version each payment was made against: the latest one before it
   const versionAt = (at: string) =>
     detail.versions.filter((v) => v.created_at <= at).reduce((n, v) => Math.max(n, v.version_no), 1);
 
-  const contractorPenalties = ((penalties.data ?? []) as PenaltyRow[]).filter(
+  const contractorPenalties = extras.penalties.filter(
     (x) => x.contractor_id === a.contractor_id,
   );
 
@@ -169,7 +231,7 @@ async function fullBody(detail: AgreementDetail) {
           approved_at: approval?.approved_at ? formatDate(approval.approved_at) : null,
         };
       }),
-    expense_payments: (expenses.data ?? []).map((e) => ({
+    expense_payments: extras.expenses.map((e) => ({
       // "139.1" = expense 139, payment 1 — text, not a number
       serial_number: e.serial_number != null ? String(e.serial_number) : null,
       expense_serial_number: e.project_expenses?.serial_number ?? null,
@@ -204,7 +266,7 @@ async function appendAttachmentsToPdf(
 
   for (const att of attachments) {
     try {
-      const url = attachmentUrl(att.file_path);
+      const url = fetchableFileUrl("attachments", att.file_path);
       const res = await fetch(url);
       if (!res.ok) continue;
 

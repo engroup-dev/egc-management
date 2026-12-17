@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../useAuth";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 export function useRefund(projectId: string) {
   const [loading, setLoading] = useState<boolean>(false);
@@ -14,6 +15,21 @@ export function useRefund(projectId: string) {
 
       if (!user?.id) return { success: false, message: "المستخدم غير مصرح له" };
       if (!refundId) return { success: false, message: "refundId مطلوب" };
+
+      // One call: log, percentage, account and balance reversed together.
+      if (API_ENABLED) {
+        try {
+          await api.delete(`/project-refunds/${refundId}`);
+        } catch (err) {
+          console.error("Error deleting refund", err);
+          setError(err as Error);
+          return {
+            success: false,
+            message: err instanceof Error ? err.message : String(err),
+          };
+        }
+        return { success: true };
+      }
 
       // 1) fetch refund row
       const { data: refundRow, error: refundFetchError } = await supabase

@@ -1,5 +1,6 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -39,6 +40,15 @@ export interface UpdateProjectOverviewInput {
 export const fetchProjectOverview = async (
   projectId: string,
 ): Promise<ProjectOverview> => {
+  if (API_ENABLED) {
+    const { data } = await api.get<{
+      data: Omit<ProjectOverview, "client"> & { clients: ProjectOverview["client"] | null };
+    }>(`/projects/${projectId}`, { query: { embed: "clients" } });
+    return {
+      ...data,
+      client: Array.isArray(data.clients) ? data.clients[0] : data.clients,
+    } as ProjectOverview;
+  }
   const { data, error } = await supabase
     .from("projects")
     .select(
@@ -78,6 +88,18 @@ const updateProjectOverview = async (
   projectId: string,
   input: UpdateProjectOverviewInput,
 ): Promise<void> => {
+  if (API_ENABLED) {
+    await api.patch(`/projects/${projectId}`, {
+      client_id: input.client_id,
+      name: input.name,
+      address: input.address ?? null,
+      description: input.description ?? null,
+      status: input.status,
+      latitude: input.latitude ?? null,
+      longitude: input.longitude ?? null,
+    });
+    return;
+  }
   const { error } = await supabase
     .from("projects")
     .update({

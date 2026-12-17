@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { useAuth } from "../useAuth";
 
 // D8 — Templates admin, list screen (build plan Part 7).
@@ -25,6 +26,12 @@ export function useTemplatesAdmin() {
   const query = useQuery({
     queryKey,
     queryFn: async (): Promise<TemplateBoard[]> => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{
+          data: { id: string; name: string; description: string | null; task_count: number }[];
+        }>("/tasks/templates");
+        return data.map((b) => ({ id: b.id, name: b.name, description: b.description, taskCount: b.task_count }));
+      }
       const { data: boards, error: boardsError } = await tasksDb
         .from("boards")
         .select("id, name, description")
@@ -55,6 +62,10 @@ export function useTemplatesAdmin() {
 
   const create = useMutation({
     mutationFn: async (name: string) => {
+      if (API_ENABLED) {
+        // Server puts it in tasks.template_space_id(), created_by = me.
+        return (await api.post<{ data: { id: string } }>("/tasks/templates", { name })).data.id;
+      }
       const { data: spaceId, error: spaceError } = await tasksDb.rpc("template_space_id");
       if (spaceError) throw spaceError;
       if (!spaceId) throw new Error("templates space is missing");
@@ -72,6 +83,10 @@ export function useTemplatesAdmin() {
 
   const rename = useMutation({
     mutationFn: async ({ id, name }: { id: string; name: string }) => {
+      if (API_ENABLED) {
+        await api.patch(`/tasks/templates/${id}`, { name });
+        return;
+      }
       const { error } = await tasksDb.from("boards").update({ name }).eq("id", id);
       if (error) throw error;
     },
@@ -83,6 +98,10 @@ export function useTemplatesAdmin() {
 
   const remove = useMutation({
     mutationFn: async (id: string) => {
+      if (API_ENABLED) {
+        await api.delete(`/tasks/templates/${id}`);
+        return;
+      }
       const { error } = await tasksDb.from("boards").delete().eq("id", id).eq("is_template", true);
       if (error) throw error;
     },

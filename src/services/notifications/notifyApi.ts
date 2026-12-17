@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 // =====================================================================
 // The notification system's database functions (public.notify_*), typed.
@@ -15,7 +16,13 @@ import { supabase } from "../../lib/supabaseClient";
 type RpcResult<T> = PromiseLike<{ data: T | null; error: { message: string; code?: string } | null }>;
 const rpcClient = supabase as unknown as { rpc: <T>(fn: string, args?: Record<string, unknown>) => RpcResult<T> };
 
+// Every export below goes through call(), so this is the one API branch:
+// POST /notify/{fn} takes the same argument names and answers {data}.
 async function call<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
+  if (API_ENABLED) {
+    const res = await api.post<{ data: T }>(`/notify/${fn}`, args ?? {});
+    return res.data as T;
+  }
   const { data, error } = await rpcClient.rpc<T>(fn, args);
   if (error) throw new Error(error.message);
   return data as T;

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type {
   ExistingGrant,
   GrantDiff,
@@ -29,6 +30,9 @@ import type {
 // only makes the last two layers configurable.
 // =====================================================================
 
+/** Row shape of the project-layer GETs (no scope column). */
+type ProjectGrantRow = { permission_id: string; allowed: boolean; note: string | null };
+
 export const projectDefaultsKey = (projectId: string) => [
   "project-permission-defaults",
   projectId,
@@ -54,6 +58,17 @@ export function useProjectDefaults(projectId: string | undefined) {
     queryKey: projectDefaultsKey(projectId ?? "none"),
     enabled: Boolean(projectId),
     queryFn: async () => {
+      if (API_ENABLED) {
+        const res = await api.get<{ data: ProjectGrantRow[] }>(
+          `/projects/${projectId}/permission-defaults`,
+        );
+        return (res.data ?? []).map((row) => ({
+          permission_id: row.permission_id,
+          allowed: row.allowed,
+          scope: null,
+          note: row.note,
+        }));
+      }
       const { data, error } = await permissionsDb
         .from("project_permission_defaults")
         .select("permission_id, allowed, note")
@@ -93,6 +108,19 @@ export function useSaveProjectDefaults() {
 
   return useMutation({
     mutationFn: async ({ projectId, diff, grantedBy }: SaveDefaultsArgs) => {
+      if (API_ENABLED) {
+        if (diff.deletes.length === 0 && diff.upserts.length === 0) return;
+        // One transaction; granted_by is the signed-in user on the server.
+        await api.put(`/projects/${projectId}/permission-defaults`, {
+          deletes: diff.deletes,
+          upserts: diff.upserts.map((write) => ({
+            permission_id: write.permission_id,
+            allowed: write.allowed,
+            note: write.note,
+          })),
+        });
+        return;
+      }
       if (diff.deletes.length > 0) {
         const { error } = await permissionsDb
           .from("project_permission_defaults")
@@ -142,6 +170,18 @@ export function useTeamMemberGrants(
     queryKey: teamMemberGrantsKey(projectId ?? "none", userId ?? "none"),
     enabled: Boolean(projectId && userId),
     queryFn: async () => {
+      if (API_ENABLED) {
+        const res = await api.get<{ data: ProjectGrantRow[] }>(
+          `/projects/${projectId}/team-grants`,
+          { query: { user_id: userId } },
+        );
+        return (res.data ?? []).map((row) => ({
+          permission_id: row.permission_id,
+          allowed: row.allowed,
+          scope: null,
+          note: row.note,
+        }));
+      }
       const { data, error } = await permissionsDb
         .from("team_member_permission_grants")
         .select("permission_id, allowed, note")
@@ -179,11 +219,21 @@ export function useProjectTeamGrantCounts(projectId: string | undefined) {
     queryKey: projectAllTeamGrantsKey(projectId ?? "none"),
     enabled: Boolean(projectId),
     queryFn: async () => {
-      const { data, error } = await permissionsDb
-        .from("team_member_permission_grants")
-        .select("user_id, allowed")
-        .eq("project_id", projectId as string);
-      if (error) throw error;
+      let data: { user_id: string; allowed: boolean }[] | null;
+      if (API_ENABLED) {
+        // Every member's rows; counted below the same way.
+        const res = await api.get<{ data: { user_id: string; allowed: boolean }[] }>(
+          `/projects/${projectId}/team-grants`,
+        );
+        data = res.data ?? [];
+      } else {
+        const result = await permissionsDb
+          .from("team_member_permission_grants")
+          .select("user_id, allowed")
+          .eq("project_id", projectId as string);
+        if (result.error) throw result.error;
+        data = result.data;
+      }
 
       const counts: Record<string, TeamMemberGrantCount> = {};
       for (const row of data ?? []) {
@@ -218,6 +268,18 @@ export function useSaveTeamMemberGrants() {
       diff,
       grantedBy,
     }: SaveTeamMemberArgs) => {
+      if (API_ENABLED) {
+        if (diff.deletes.length === 0 && diff.upserts.length === 0) return;
+        await api.put(`/projects/${projectId}/team-grants/${userId}`, {
+          deletes: diff.deletes,
+          upserts: diff.upserts.map((write) => ({
+            permission_id: write.permission_id,
+            allowed: write.allowed,
+            note: write.note,
+          })),
+        });
+        return;
+      }
       if (diff.deletes.length > 0) {
         const { error } = await permissionsDb
           .from("team_member_permission_grants")
@@ -295,6 +357,10 @@ export function useDeleteOrphanedTeamGrants() {
       projectId: string;
       userId: string;
     }) => {
+      if (API_ENABLED) {
+        await api.delete(`/projects/${projectId}/team-grants/${userId}`);
+        return;
+      }
       const { error } = await permissionsDb
         .from("team_member_permission_grants")
         .delete()

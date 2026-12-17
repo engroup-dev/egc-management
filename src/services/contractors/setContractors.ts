@@ -1,5 +1,8 @@
 import { adminCreateUser, adminDeleteUser } from "../../lib/adminApi";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
+import { Contractors } from "../../types/global.type";
+import { fetchBankName } from "../../hooks/useBanks";
 import { ContractorFormValues } from "../../types/schema/contractors.schema";
 
 // =====================================================================
@@ -66,19 +69,54 @@ export async function AddContractors(form: ContractorFormValues) {
     }
   }
 
+  if (API_ENABLED) {
+    // One request: the server resolves bank_name, inserts the contractor and
+    // its speciality, and grants the Contractor role to user_id.
+    const apiBankId = (form.bankId ?? "").trim();
+    let contractorId: string;
+    try {
+      const { data } = await api.post<{
+        data: { id: string; user_id: string | null };
+      }>("/contractors", {
+        first_name: form.firstName,
+        last_name: (form.lastName ?? "").trim() || null,
+        email: email || null,
+        phone_number: (form.phone ?? "").trim(),
+        whatsapp_number: (form.whatsappNumber ?? "").trim() || null,
+        user_id: authUserId,
+        bank_id: apiBankId || null,
+        bank_number: (form.bankNumber ?? "").trim() || null,
+        bank_holder_name: (form.bankHolderName ?? "").trim() || null,
+        speciality_ids: form.specializationId ? [form.specializationId] : [],
+      });
+      contractorId = data.id;
+    } catch (contractorErr) {
+      console.error("Error inserting contractor:", contractorErr);
+      return {
+        success: false,
+        error: contractorErr,
+        message: "فشل في إنشاء المقاول",
+      };
+    }
+
+    return {
+      success: true,
+      message: authUserId
+        ? "تم إنشاء المقاول (مع حساب دخول) بنجاح"
+        : "تم إنشاء المقاول بنجاح (بدون حساب دخول)",
+      contractorId,
+      authUserId,
+    };
+  }
+
   // 2) Resolve bank name if a bank was selected
   const bankId = (form.bankId ?? "").trim();
   let bankName: string | null = null;
 
   if (bankId) {
-    const { data: bank, error: bankErr } = await supabase
-      .schema("lookups")
-      .from("banks")
-      .select("name")
-      .eq("id", bankId)
-      .single();
-
-    if (bankErr) {
+    try {
+      bankName = await fetchBankName(bankId);
+    } catch (bankErr) {
       console.error("Error fetching bank:", bankErr);
       return {
         success: false,
@@ -86,8 +124,6 @@ export async function AddContractors(form: ContractorFormValues) {
         message: "فشل في جلب بيانات البنك",
       };
     }
-
-    bankName = bank?.name ?? null;
   }
 
   // 3) Insert contractor with its own id + optional user_id
@@ -173,11 +209,15 @@ export async function AssignUserToContractor({
   const roleId = "20606a44-1f4b-4e0a-af58-abc553b70bc0"; // Contractor role
 
   // 1) Fetch the contractor to get their name/phone for metadata
-  const { data: contractor, error: fetchErr } = await supabase
-    .from("contractors")
-    .select("id, first_name, last_name, phone_number")
-    .eq("id", contractorId)
-    .single();
+  const { data: contractor, error: fetchErr } = API_ENABLED
+    ? await asResult<
+        Pick<Contractors, "id" | "first_name" | "last_name" | "phone_number">
+      >(api.get(`/contractors/${contractorId}`))
+    : await supabase
+        .from("contractors")
+        .select("id, first_name, last_name, phone_number")
+        .eq("id", contractorId)
+        .single();
 
   if (fetchErr || !contractor) {
     console.error(fetchErr);
@@ -213,6 +253,33 @@ export async function AssignUserToContractor({
   }
 
   const authUserId = userData.user.id;
+
+  if (API_ENABLED) {
+    // Links the login and grants the Contractor role in one request.
+    try {
+      await api.post(`/contractors/${contractorId}/user`, {
+        user_id: authUserId,
+        email,
+      });
+    } catch (linkErr) {
+      console.error(linkErr);
+
+      // Auth user was created but linking failed — delete the orphaned login
+      await adminDeleteUser(authUserId);
+      return {
+        success: false,
+        error: linkErr,
+        message: "فشل في ربط الحساب بالمقاول",
+      };
+    }
+
+    return {
+      success: true,
+      message: "تم ربط الحساب بالمقاول بنجاح",
+      authUserId,
+      contractorId,
+    };
+  }
 
   // 3) Link the auth user to the contractor row
   const { error: updateErr } = await supabase

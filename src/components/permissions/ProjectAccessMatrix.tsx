@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { usePermissionUsers, PermissionUserSummary } from "../../hooks/permissions/useUserPermissionsAdmin";
 import { useAllProjectTeams, ProjectWithTeam } from "../../hooks/team/useAllProjectTeams";
 import { usePermissionCatalog } from "../../hooks/permissions/usePermissionCatalog";
@@ -73,6 +74,28 @@ export const AUDIT_PERMISSIONS = [
 
 const PROJECTS_PER_PAGE = 8;
 
+type PermissionMatrix = {
+  roles: { role_id: string; allowed: boolean; scope: GrantScope }[];
+  departments: { department_id: string; allowed: boolean; scope: GrantScope }[];
+  project_defaults: { project_id: string; allowed: boolean }[];
+  team: { project_id: string; user_id: string; allowed: boolean }[];
+};
+
+// The four layer queries below each read one part of GET /permissions/{id}/matrix;
+// calls made while one is in flight share it (nothing is cached past that).
+const matrixInFlight = new Map<string, Promise<PermissionMatrix>>();
+function fetchPermissionMatrix(permissionId: string): Promise<PermissionMatrix> {
+  let pending = matrixInFlight.get(permissionId);
+  if (!pending) {
+    pending = api
+      .get<{ data: PermissionMatrix }>(`/permissions/${permissionId}/matrix`)
+      .then((res) => res.data)
+      .finally(() => matrixInFlight.delete(permissionId));
+    matrixInFlight.set(permissionId, pending);
+  }
+  return pending;
+}
+
 export default function ProjectAccessMatrix({
   onSelectUserForEdit,
 }: {
@@ -118,6 +141,7 @@ export default function ProjectAccessMatrix({
     queryKey: ["matrix-role-grants", selectedPermId],
     enabled: Boolean(selectedPermId),
     queryFn: async () => {
+      if (API_ENABLED) return (await fetchPermissionMatrix(selectedPermId as string)).roles ?? [];
       const { data, error } = await permissionsDb
         .from("role_permission_grants")
         .select("role_id, allowed, scope")
@@ -132,6 +156,7 @@ export default function ProjectAccessMatrix({
     queryKey: ["matrix-dept-grants", selectedPermId],
     enabled: Boolean(selectedPermId),
     queryFn: async () => {
+      if (API_ENABLED) return (await fetchPermissionMatrix(selectedPermId as string)).departments ?? [];
       const { data, error } = await permissionsDb
         .from("department_permission_grants")
         .select("department_id, allowed, scope")
@@ -146,6 +171,7 @@ export default function ProjectAccessMatrix({
     queryKey: ["matrix-project-defaults", selectedPermId],
     enabled: Boolean(selectedPermId),
     queryFn: async () => {
+      if (API_ENABLED) return (await fetchPermissionMatrix(selectedPermId as string)).project_defaults ?? [];
       const { data, error } = await permissionsDb
         .from("project_permission_defaults")
         .select("project_id, allowed")
@@ -160,6 +186,7 @@ export default function ProjectAccessMatrix({
     queryKey: ["matrix-tm-grants", selectedPermId],
     enabled: Boolean(selectedPermId),
     queryFn: async () => {
+      if (API_ENABLED) return (await fetchPermissionMatrix(selectedPermId as string)).team ?? [];
       const { data, error } = await permissionsDb
         .from("team_member_permission_grants")
         .select("project_id, user_id, allowed")

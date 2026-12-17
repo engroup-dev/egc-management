@@ -4,6 +4,7 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { Products, ProductSizes } from "../../../types/global.type";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, ApiError, asResult } from "../../../lib/apiClient";
 import { shopProductsKey } from "./useProducts";
 
 export type ProductWithRelations = Products & {
@@ -56,6 +57,12 @@ export const shopProductKey = (id: string | undefined) =>
   ["shop", "product", id ?? ""] as const;
 
 async function fetchShopProduct(id: string): Promise<ProductWithRelations> {
+  if (API_ENABLED) {
+    // Superset of PRODUCT_SELECT (full size rows).
+    return (
+      await api.get<{ data: ProductWithRelations }>(`/shop/products/${id}`)
+    ).data;
+  }
   const { data, error } = await supabase
     .from("shop_products")
     .select(PRODUCT_SELECT)
@@ -112,16 +119,20 @@ export function useProduct(id: string | undefined) {
       setMutationError(null);
 
       try {
-        const { data, error: updateError } = await supabase
-          .from("shop_products")
-          .update(values)
-          .eq("id", id)
-          .select(PRODUCT_SELECT)
-          .single();
+        const { data, error: updateError } = API_ENABLED
+          ? await asResult<ProductWithRelations>(
+              api.patch(`/shop/products/${id}`, values),
+            )
+          : await supabase
+              .from("shop_products")
+              .update(values)
+              .eq("id", id)
+              .select(PRODUCT_SELECT)
+              .single();
 
         if (updateError) {
           console.error("Error updating product:", updateError);
-          setMutationError(updateError);
+          setMutationError(updateError as PostgrestError);
           return null;
         }
 
@@ -147,16 +158,20 @@ export function useProduct(id: string | undefined) {
       setProduct((prev) => (prev ? { ...prev, is_active: isActive } : prev));
 
       try {
-        const { data, error: updateError } = await supabase
-          .from("shop_products")
-          .update({ is_active: isActive })
-          .eq("id", id)
-          .select(PRODUCT_SELECT)
-          .single();
+        const { data, error: updateError } = API_ENABLED
+          ? await asResult<ProductWithRelations>(
+              api.patch(`/shop/products/${id}`, { is_active: isActive }),
+            )
+          : await supabase
+              .from("shop_products")
+              .update({ is_active: isActive })
+              .eq("id", id)
+              .select(PRODUCT_SELECT)
+              .single();
 
         if (updateError) {
           console.error("Error toggling product status:", updateError);
-          setMutationError(updateError);
+          setMutationError(updateError as PostgrestError);
           setProduct((prev) =>
             prev ? { ...prev, is_active: !isActive } : prev,
           );
@@ -182,15 +197,19 @@ export function useProduct(id: string | undefined) {
       setMutationError(null);
 
       try {
-        const { data, error: insertError } = await supabase
-          .from("shop_product_sizes")
-          .insert([{ ...size, product_id: id }])
-          .select()
-          .single();
+        const { data, error: insertError } = API_ENABLED
+          ? await asResult<ProductSizes>(
+              api.post("/shop/product-sizes", { ...size, product_id: id }),
+            )
+          : await supabase
+              .from("shop_product_sizes")
+              .insert([{ ...size, product_id: id }])
+              .select()
+              .single();
 
         if (insertError) {
           console.error("Error adding size:", insertError);
-          setMutationError(insertError);
+          setMutationError(insertError as PostgrestError);
           return null;
         }
 
@@ -223,16 +242,25 @@ export function useProduct(id: string | undefined) {
       setMutationError(null);
 
       try {
-        const { data, error: updateError } = await supabase
-          .from("shop_product_sizes")
-          .update(values)
-          .eq("id", sizeId)
-          .select()
-          .single();
+        // PATCH answers {ok}; re-read the row the Supabase path returned.
+        const { data, error: updateError } = API_ENABLED
+          ? await asResult<ProductSizes>(
+              api
+                .patch(`/shop/product-sizes/${sizeId}`, values)
+                .then(() =>
+                  api.get<{ data: ProductSizes }>(`/shop/product-sizes/${sizeId}`),
+                ),
+            )
+          : await supabase
+              .from("shop_product_sizes")
+              .update(values)
+              .eq("id", sizeId)
+              .select()
+              .single();
 
         if (updateError) {
           console.error("Error updating size:", updateError);
-          setMutationError(updateError);
+          setMutationError(updateError as PostgrestError);
           return null;
         }
 
@@ -277,14 +305,16 @@ export function useProduct(id: string | undefined) {
       );
 
       try {
-        const { error: deleteError } = await supabase
-          .from("shop_product_sizes")
-          .delete()
-          .eq("id", sizeId);
+        const { error: deleteError } = API_ENABLED
+          ? await asResult(api.delete(`/shop/product-sizes/${sizeId}`))
+          : await supabase
+              .from("shop_product_sizes")
+              .delete()
+              .eq("id", sizeId);
 
         if (deleteError) {
           console.error("Error deleting size:", deleteError);
-          setMutationError(deleteError);
+          setMutationError(deleteError as PostgrestError);
           setProduct(prevProduct);
           return false;
         }
@@ -316,14 +346,18 @@ export function useProduct(id: string | undefined) {
       );
 
       try {
-        const { error: updateError } = await supabase
-          .from("shop_product_sizes")
-          .update({ is_active: isActive })
-          .eq("id", sizeId);
+        const { error: updateError } = API_ENABLED
+          ? await asResult(
+              api.patch(`/shop/product-sizes/${sizeId}`, { is_active: isActive }),
+            )
+          : await supabase
+              .from("shop_product_sizes")
+              .update({ is_active: isActive })
+              .eq("id", sizeId);
 
         if (updateError) {
           console.error("Error toggling size status:", updateError);
-          setMutationError(updateError);
+          setMutationError(updateError as PostgrestError);
           setProduct((prev) =>
             prev
               ? {
@@ -348,14 +382,23 @@ export function useProduct(id: string | undefined) {
     setMutationError(null);
 
     try {
-      const { error: deleteError } = await supabase
-        .from("shop_products")
-        .delete()
-        .eq("id", id);
+      // Sizes go with it (cascade). A 404 (no row matched) counts as done,
+      // as a Supabase delete matching nothing did.
+      const { error: deleteError } = API_ENABLED
+        ? await asResult(
+            api.delete(`/shop/products/${id}`).then(
+              () => null,
+              (err: unknown) => {
+                if (err instanceof ApiError && err.status === 404) return null;
+                throw err;
+              },
+            ),
+          )
+        : await supabase.from("shop_products").delete().eq("id", id);
 
       if (deleteError) {
         console.error("Error deleting product:", deleteError);
-        setMutationError(deleteError);
+        setMutationError(deleteError as PostgrestError);
         return false;
       }
 

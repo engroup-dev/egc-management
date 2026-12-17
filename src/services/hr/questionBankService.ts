@@ -1,10 +1,17 @@
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import type { Json } from "../../lib/supabase";
-import type { QuestionType } from "../../types/hr.type";
+import type {
+  QuestionBank,
+  QuestionBankOption,
+  QuestionBankWithOptions,
+  QuestionType,
+} from "../../types/hr.type";
 
 const hrDb = () => supabase.schema("hr");
 
 export const listQuestionBank = async () => {
+  if (API_ENABLED) return asResult<QuestionBankWithOptions[]>(api.get("/hr/question-bank"));
   return hrDb()
     .from("question_bank")
     .select("*, question_bank_options(*)")
@@ -22,6 +29,25 @@ export interface CreateBankQuestionInput {
 }
 
 export const createBankQuestion = async (input: CreateBankQuestionInput) => {
+  if (API_ENABLED) {
+    // One request, one transaction: the question and its options, placed last.
+    try {
+      const { data: question } = await api.post<{ data: QuestionBank }>("/hr/question-bank", {
+        department: input.department,
+        question_text: input.questionText.trim(),
+        question_type: input.questionType,
+        is_required_default: input.isRequiredDefault,
+        config: input.config ?? {},
+        weight: input.weight ?? 1,
+        options: input.options ?? [],
+      });
+      return { success: true, data: question, message: "تمت إضافة السؤال بنجاح" };
+    } catch (error) {
+      console.error("Error creating bank question:", error);
+      return { success: false, error, message: "فشل في إضافة السؤال" };
+    }
+  }
+
   const { data: rows } = await hrDb()
     .from("question_bank")
     .select("sort_order")
@@ -81,10 +107,12 @@ export const updateBankQuestion = async (
     config?: Json;
   },
 ) => {
+  if (API_ENABLED) return asResult(api.patch(`/hr/question-bank/${id}`, fields));
   return hrDb().from("question_bank").update(fields).eq("id", id);
 };
 
 export const setBankQuestionActive = async (id: string, isActive: boolean) => {
+  if (API_ENABLED) return asResult(api.patch(`/hr/question-bank/${id}`, { is_active: isActive }));
   return hrDb()
     .from("question_bank")
     .update({ is_active: isActive })
@@ -94,6 +122,7 @@ export const setBankQuestionActive = async (id: string, isActive: boolean) => {
 export const reorderBankQuestions = async (
   rows: { id: string; sort_order: number }[],
 ) => {
+  if (API_ENABLED) return asResult(api.put("/hr/question-bank/order", { rows }));
   return hrDb()
     .from("question_bank")
     .upsert(
@@ -110,6 +139,16 @@ export const addBankOption = async (
   sortOrder: number,
   score = 0,
 ) => {
+  if (API_ENABLED) {
+    return asResult<QuestionBankOption>(
+      api.post("/hr/question-bank-options", {
+        bank_question_id: bankQuestionId,
+        option_text: optionText.trim(),
+        score,
+        sort_order: sortOrder,
+      }),
+    );
+  }
   return hrDb()
     .from("question_bank_options")
     .insert({
@@ -127,6 +166,9 @@ export const updateBankOption = async (
   optionText: string,
   score: number,
 ) => {
+  if (API_ENABLED) {
+    return asResult(api.patch(`/hr/question-bank-options/${id}`, { option_text: optionText.trim(), score }));
+  }
   return hrDb()
     .from("question_bank_options")
     .update({ option_text: optionText.trim(), score })
@@ -134,5 +176,6 @@ export const updateBankOption = async (
 };
 
 export const deleteBankOption = async (id: string) => {
+  if (API_ENABLED) return asResult(api.delete(`/hr/question-bank-options/${id}`));
   return hrDb().from("question_bank_options").delete().eq("id", id);
 };

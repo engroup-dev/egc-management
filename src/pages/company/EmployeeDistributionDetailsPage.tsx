@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useDistributionHistory } from "../../hooks/projects/useDistributionHistory";
 import { formatCurrency } from "../../utils/helpper";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import LoadingPage from "../../components/ui/LoadingPage";
 import ErrorPage from "../../components/ui/errorPage";
 
@@ -229,6 +230,21 @@ const distributionEmployeeQueryOptions = (employeeId: string) =>
   queryOptions({
     queryKey: ["company", "distribution-employee", employeeId],
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{
+          data: {
+            first_name: string;
+            last_name: string | null;
+            employee_specialities: { speciality: { name: string } | null }[] | null;
+          };
+        }>(`/distribution/employees/${employeeId}`);
+        return {
+          firstName: data.first_name,
+          lastName: data.last_name,
+          specialization:
+            data.employee_specialities?.[0]?.speciality?.name ?? null,
+        };
+      }
       const { data, error } = await supabase
         .from("employees")
         .select(

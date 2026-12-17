@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { useAuth } from "../useAuth";
 import type { DependencyPair, LinkType } from "./useTaskBoard";
 import { recordAction, recordDependencies, recordDependencySwap } from "./taskUndo";
@@ -28,6 +29,16 @@ const tasksDb = () => supabase.schema("tasks");
 
 /** blocked starts after blocking ends ("fs"), or with it ("ss"). */
 export async function addDependency(pair: DependencyPair, actorId: string | null): Promise<void> {
+  if (API_ENABLED) {
+    // The server runs dependency_problem and refuses with the same messages.
+    await api.post("/tasks/dependencies", {
+      blocking_task_id: pair.blocking_task_id,
+      blocked_task_id: pair.blocked_task_id,
+      link_type: pair.link_type,
+    });
+    recordDependencies("ربط مهمتين", actorId, [pair], "added");
+    return;
+  }
   // Pre-check with the same rules the DB's trigger (prevent_dependency_cycle)
   // enforces — no loops, through the parent/subtask hierarchy too — so a bad
   // pick surfaces a clear Arabic message instead of a raw trigger error. The
@@ -48,6 +59,15 @@ export async function addDependency(pair: DependencyPair, actorId: string | null
 }
 
 export async function removeDependencies(pairs: DependencyPair[], actorId: string | null): Promise<void> {
+  if (API_ENABLED) {
+    if (pairs.length) {
+      await api.post("/tasks/dependencies/remove", {
+        pairs: pairs.map((p) => ({ blocking_task_id: p.blocking_task_id, blocked_task_id: p.blocked_task_id })),
+      });
+    }
+    recordDependencies(pairs.length > 1 ? "إزالة الروابط" : "إزالة ربط", actorId, pairs, "removed");
+    return;
+  }
   for (const pair of pairs) {
     const { error } = await tasksDb()
       .from("task_dependencies")
@@ -68,6 +88,16 @@ export async function reverseDependency(pair: DependencyPair, actorId: string | 
     blocked_task_id: pair.blocking_task_id,
     link_type: pair.link_type,
   };
+  if (API_ENABLED) {
+    // One transaction: a refused reversal leaves the original link.
+    await api.post("/tasks/dependencies/reverse", {
+      blocking_task_id: pair.blocking_task_id,
+      blocked_task_id: pair.blocked_task_id,
+      link_type: pair.link_type,
+    });
+    recordDependencySwap("عكس اتجاه الربط", actorId, pair, reversed);
+    return;
+  }
   const restore = () => tasksDb().from("task_dependencies").insert({ ...pair, created_by: actorId });
 
   const { error: delError } = await tasksDb()
@@ -98,6 +128,14 @@ export async function reverseDependency(pair: DependencyPair, actorId: string | 
 }
 
 async function writeLinkType(pair: DependencyPair, linkType: LinkType): Promise<void> {
+  if (API_ENABLED) {
+    await api.patch("/tasks/dependencies/link-type", {
+      blocking_task_id: pair.blocking_task_id,
+      blocked_task_id: pair.blocked_task_id,
+      link_type: linkType,
+    });
+    return;
+  }
   const { error } = await tasksDb()
     .from("task_dependencies")
     .update({ link_type: linkType })

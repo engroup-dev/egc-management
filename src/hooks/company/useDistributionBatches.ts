@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -35,6 +36,37 @@ export interface DistributionBatch {
 
 type RawItem = { item_type: string; user_id: string | null };
 
+type RawPeriod = {
+  id: string;
+  project_id: string;
+  start_date: string;
+  end_date: string;
+  created_at: string;
+  currency: string | null;
+  type: BatchPeriod["type"];
+  total_amount: number;
+  status: string;
+  company_percentage: number;
+  bank_percentage: number;
+  source_percentage_id: string | null;
+  reversed_at: string | null;
+  reversal_note: string | null;
+  project: { id: string; name: string; serial_number: number | null } | null;
+  items: RawItem[];
+};
+
+/** Same periods from the API, in the order the Supabase query used. */
+async function fetchApiPeriods(): Promise<RawPeriod[]> {
+  const { data } = await api.get<{ data: RawPeriod[] }>("/distribution/periods");
+  // Newest end_date first, then newest created_at. ISO strings compare
+  // correctly as text.
+  return [...(data ?? [])].sort(
+    (a, b) =>
+      b.end_date.localeCompare(a.end_date) ||
+      (b.created_at ?? "").localeCompare(a.created_at ?? ""),
+  );
+}
+
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
 export const distributionBatchesKey = [
@@ -43,6 +75,8 @@ export const distributionBatchesKey = [
 ] as const;
 
 async function fetchDistributionBatches(): Promise<DistributionBatch[]> {
+  if (API_ENABLED) return groupIntoBatches(await fetchApiPeriods());
+
   const { data, error } = await supabase
     .from("project_percentage_periods")
     .select(
@@ -57,9 +91,15 @@ async function fetchDistributionBatches(): Promise<DistributionBatch[]> {
 
   if (error) throw error;
 
+  return groupIntoBatches(data ?? []);
+}
+
+function groupIntoBatches(
+  rows: Omit<RawPeriod, "created_at">[],
+): DistributionBatch[] {
   const batchMap = new Map<string, BatchPeriod[]>();
 
-  for (const row of data ?? []) {
+  for (const row of rows) {
     const date = row.end_date;
 
     const employeeIds = (row.items as RawItem[])

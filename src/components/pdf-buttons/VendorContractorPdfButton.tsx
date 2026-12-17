@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { supabase } from "../../lib/supabaseClient";
 import { fetchManagementApi } from "../../lib/managementApiClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import type { ExpenseWithProject } from "../../types/projects.type";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -26,10 +28,60 @@ interface Props {
 
 // ─── Data Fetching ────────────────────────────────────────────────────────────
 
+// Same endpoints as the contractor / vendor pages (useContractor, useVendors):
+// the row, and its non-deleted expenses with `projects { id, name, serial_number }`.
+async function fetchPayloadFromApi(
+  id: string,
+  type: EntityType,
+): Promise<VendorsContractorsReportPayload> {
+  const base = type === "contractor" ? `/contractors/${id}` : `/vendors/${id}`;
+  const [{ data: entity }, { data: expenses }] = await Promise.all([
+    api.get<{
+      data: {
+        first_name?: string | null;
+        last_name?: string | null;
+        vendor_name?: string | null;
+      };
+    }>(base),
+    api.get<{ data: ExpenseWithProject[] }>(`${base}/expenses`),
+  ]);
+
+  const name =
+    type === "contractor"
+      ? `${entity.first_name} ${entity.last_name ?? ""}`.trim()
+      : (entity.vendor_name ?? "");
+
+  const rows =
+    type === "vendor"
+      ? [...expenses].sort((a, b) => {
+          const nameCompare = (a.projects?.name ?? "").localeCompare(
+            b.projects?.name ?? "",
+            "ar",
+          );
+          if (nameCompare !== 0) return nameCompare;
+          return (a.serial_number ?? 0) - (b.serial_number ?? 0);
+        })
+      : expenses;
+
+  const invoices: InvoiceItem[] = rows.map((e) => ({
+    project_name: e.projects?.name ?? "—",
+    invoice_number: e.serial_number?.toString() ?? "—",
+    amount: Number(e.total_amount ?? 0),
+    date: e.expense_date,
+  }));
+
+  const total_amount =
+    Math.round(invoices.reduce((sum, i) => sum + i.amount, 0) * 100) / 100;
+
+  return { name, total_amount, invoices };
+}
+
 async function fetchPayload(
   id: string,
   type: EntityType,
 ): Promise<VendorsContractorsReportPayload> {
+  if (API_ENABLED) return fetchPayloadFromApi(id, type);
+
   if (type === "contractor") {
     // 1. Fetch contractor name
     const { data: contractor, error: contractorError } = await supabase

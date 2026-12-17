@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { invalidateTaskAccess } from "./useTaskAccess";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Database, Json } from "../../lib/supabase";
 import { useAuth } from "../useAuth";
 import { resolveStatusSetId } from "./resolveStatusSetId";
@@ -13,6 +14,7 @@ import { recordAssignees, recordTaskPatch, recordTaskValue, type TaskPatch } fro
 import { archiveTasks } from "./taskArchive";
 import { invalidateSchedule, saveTaskSchedule, type ScheduleChange } from "./useTaskSchedule";
 import { addDependency as insertDependency, removeDependencies } from "./dependencyEdit";
+import { fetchDependentTaskIds } from "./dependencyFlags";
 
 // =====================================================================
 // D3 — Task detail (slide-over panel), build plan Part 7.
@@ -92,6 +94,114 @@ export interface TaskDetailData {
   customValues: Map<string, Json>;
 }
 
+type Dependency = Database["tasks"]["Tables"]["task_dependencies"]["Row"];
+
+/** GET /tasks/{id}. */
+interface TaskDetailPayload {
+  task: TaskRow;
+  board: { id: string; name: string; space_id: string; zone_id: string | null; status_set_id: string | null };
+  status_set_id: string | null;
+  statuses: StatusRow[];
+  other_statuses: StatusRow[];
+  project_name: string | null;
+  zone_name: string | null;
+  parent: { id: string; title: string } | null;
+  assignee_ids: string[];
+  department: { id: string; name_ar: string | null; name: string } | null;
+  departments: { id: string; name_ar: string | null; name: string }[];
+  links: TaskLink[];
+  requirements: Requirement[];
+  blocking: Dependency[];
+  blocked_by_me: Dependency[];
+  checklists: (Checklist & { checklist_items: ChecklistItem[] })[];
+  subtasks: { id: string; title: string; status_id: string }[];
+  relationships: Relationship[];
+  referenced_tasks: { id: string; title: string; status_id: string; board_id: string }[];
+  attachments: Attachment[];
+  activity: Activity[];
+  comments: Comment[];
+  tags: Tag[];
+  tag_ids: string[];
+  board_columns: { id: string; field_definition_id: string; sort_order: number }[];
+  field_definitions: { id: string; name_ar: string; type: CustomColumn["type"]; config: Json }[];
+  values: { field_definition_id: string; value: Json }[];
+}
+
+/** The detail screen from one API call, built exactly as the Supabase reads build it. */
+async function fetchTaskDetailFromApi(taskId: string): Promise<TaskDetailData> {
+  const { data: d } = await api.get<{ data: TaskDetailPayload }>(`/tasks/${taskId}`);
+  const task = d.task;
+
+  const refTaskById = new Map(d.referenced_tasks.map((t) => [t.id, t]));
+  const statusById = new Map(d.statuses.map((s) => [s.id, s]));
+  // Only the referenced tasks' outside statuses, as the Supabase path fetches.
+  const refStatusIds = new Set(d.referenced_tasks.map((t) => t.status_id));
+  for (const s of d.other_statuses) if (refStatusIds.has(s.id)) statusById.set(s.id, s);
+
+  const toDependencyRef = (id: string, dep: Dependency): DependencyTaskRef | null => {
+    const t = refTaskById.get(id);
+    if (!t) return null;
+    return {
+      id: t.id,
+      title: t.title,
+      statusCategory: statusById.get(t.status_id)?.category ?? "not_started",
+      dependencyId: dep.id,
+      otherBoard: t.board_id !== task.board_id,
+      startTogether: dep.link_type === "ss",
+      zoneChain: !!dep.zone_chain,
+    };
+  };
+
+  const fieldDefById = new Map(d.field_definitions.map((f) => [f.id, f]));
+  const customColumns: CustomColumn[] = d.board_columns
+    .map((c) => {
+      const field = fieldDefById.get(c.field_definition_id);
+      return field
+        ? { boardColumnId: c.id, fieldDefinitionId: field.id, name_ar: field.name_ar, type: field.type, config: field.config }
+        : null;
+    })
+    .filter((c): c is CustomColumn => !!c);
+
+  return {
+    task,
+    breadcrumb: {
+      projectName: d.project_name ?? null,
+      zoneName: d.zone_name ?? null,
+      parentTitle: d.parent?.title ?? null,
+      parentId: d.parent?.id ?? null,
+      boardId: d.board.id,
+      spaceId: d.board.space_id,
+    },
+    statuses: d.statuses,
+    employees: [],
+    employeesById: new Map(),
+    assigneeIds: d.assignee_ids,
+    departmentNamesById: new Map(d.department ? [[d.department.id, d.department.name_ar ?? d.department.name]] : []),
+    allDepartments: d.departments.map((x) => ({ id: x.id, label: x.name_ar ?? x.name })),
+    links: d.links,
+    requirements: d.requirements,
+    blocking: d.blocking
+      .map((dep) => toDependencyRef(dep.blocking_task_id, dep))
+      .filter((x): x is DependencyTaskRef => !!x),
+    blockedByMe: d.blocked_by_me
+      .map((dep) => toDependencyRef(dep.blocked_task_id, dep))
+      .filter((x): x is DependencyTaskRef => !!x),
+    checklists: d.checklists.map(({ checklist_items, ...c }) => ({ ...c, items: checklist_items ?? [] })),
+    subtasks: d.subtasks.map((t) => ({ id: t.id, title: t.title, status: statusById.get(t.status_id) ?? null })),
+    relationships: d.relationships.map((r) => ({
+      ...r,
+      relatedTitle: refTaskById.get(r.related_task_id)?.title ?? "مهمة محذوفة",
+    })),
+    attachments: d.attachments,
+    activity: d.activity,
+    comments: d.comments,
+    allTags: d.tags,
+    tagIds: d.tag_ids,
+    customColumns,
+    customValues: new Map<string, Json>(d.values.map((v) => [v.field_definition_id, v.value])),
+  };
+}
+
 export function useTaskDetail(taskId: string | undefined) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -103,6 +213,7 @@ export function useTaskDetail(taskId: string | undefined) {
     enabled: !!taskId,
     queryFn: async (): Promise<TaskDetailData> => {
       if (!taskId) throw new Error("no task id");
+      if (API_ENABLED) return fetchTaskDetailFromApi(taskId);
 
       const { data: task, error: taskError } = await tasksDb
         .from("tasks")
@@ -352,8 +463,12 @@ export function useTaskDetail(taskId: string | undefined) {
     mutationFn: async (patch: Partial<Pick<TaskRow, "title" | "description" | "status_id" | "priority" | "due_date" | "start_date" | "department_id" | "task_type_id">>) => {
       if (!taskId) return;
       const prevTask = query.data?.task;
-      const { error } = await tasksDb.from("tasks").update(patch).eq("id", taskId);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/${taskId}`, patch);
+      } else {
+        const { error } = await tasksDb.from("tasks").update(patch).eq("id", taskId);
+        if (error) throw error;
+      }
 
       // Description is rich text edited in place — the editor's own undo covers it.
       const undoable: TaskPatch = { ...patch };
@@ -375,10 +490,7 @@ export function useTaskDetail(taskId: string | undefined) {
         // (amber lock / green check, per DependencyRow's own per-item
         // cleared check) would otherwise stay stale until something else
         // happens to invalidate it.
-        const { data: dependents, error: dependentsError } = await tasksDb
-          .from("task_dependencies")
-          .select("blocked_task_id")
-          .eq("blocking_task_id", taskId);
+        const { data: dependents, error: dependentsError } = await fetchDependentTaskIds(taskId);
         if (dependentsError) {
           console.error("Failed to look up dependent tasks to invalidate", dependentsError);
         } else {
@@ -410,10 +522,14 @@ export function useTaskDetail(taskId: string | undefined) {
     mutationFn: async ({ fieldDefinitionId, value }: { fieldDefinitionId: string; value: Json }) => {
       if (!taskId) return;
       const prev = query.data?.customValues.get(fieldDefinitionId);
-      const { error } = await tasksDb
-        .from("task_values")
-        .upsert({ task_id: taskId, field_definition_id: fieldDefinitionId, value }, { onConflict: "task_id,field_definition_id" });
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.put(`/tasks/${taskId}/values/${fieldDefinitionId}`, { value });
+      } else {
+        const { error } = await tasksDb
+          .from("task_values")
+          .upsert({ task_id: taskId, field_definition_id: fieldDefinitionId, value }, { onConflict: "task_id,field_definition_id" });
+        if (error) throw error;
+      }
       recordTaskValue(taskId, fieldDefinitionId, prev, value);
     },
     onSuccess: invalidate,
@@ -425,11 +541,18 @@ export function useTaskDetail(taskId: string | undefined) {
       const current = query.data?.assigneeIds ?? [];
       const toAdd = userIds.filter((id) => !current.includes(id));
       const toRemove = current.filter((id) => !userIds.includes(id));
-      if (toRemove.length) {
+      if (API_ENABLED) {
+        // Exactly the new list; without a signed-in user nobody is added (as below).
+        if (toRemove.length || (toAdd.length && user?.id)) {
+          await api.put(`/tasks/${taskId}/assignees`, {
+            user_ids: user?.id ? userIds : current.filter((id) => userIds.includes(id)),
+          });
+        }
+      } else if (toRemove.length) {
         const { error } = await tasksDb.from("task_assignees").delete().eq("task_id", taskId).in("user_id", toRemove);
         if (error) throw error;
       }
-      if (toAdd.length && user?.id) {
+      if (!API_ENABLED && toAdd.length && user?.id) {
         const { error } = await tasksDb.from("task_assignees").insert(
           toAdd.map((userId) => ({ task_id: taskId, user_id: userId, assigned_by: user.id })),
         );
@@ -454,6 +577,11 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const satisfyRequirement = useMutation({
     mutationFn: async ({ requirementId, satisfied }: { requirementId: string; satisfied: boolean }) => {
+      // satisfied_at / satisfied_by are set by the server.
+      if (API_ENABLED) {
+        await api.patch(`/tasks/requirements/${requirementId}`, { is_satisfied: satisfied });
+        return;
+      }
       const { error } = await tasksDb
         .from("task_requirements")
         .update({
@@ -470,6 +598,10 @@ export function useTaskDetail(taskId: string | undefined) {
   const addRequirement = useMutation({
     mutationFn: async (requirementType: Database["tasks"]["Enums"]["requirement_type"]) => {
       if (!taskId) throw new Error("no task id");
+      if (API_ENABLED) {
+        await api.post(`/tasks/${taskId}/requirements`, { requirement_type: requirementType });
+        return;
+      }
       const { error } = await tasksDb.from("task_requirements").insert({ task_id: taskId, requirement_type: requirementType });
       if (error) throw error;
     },
@@ -478,6 +610,10 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const deleteRequirement = useMutation({
     mutationFn: async (requirementId: string) => {
+      if (API_ENABLED) {
+        await api.delete(`/tasks/requirements/${requirementId}`);
+        return;
+      }
       const { error } = await tasksDb.from("task_requirements").delete().eq("id", requirementId);
       if (error) throw error;
     },
@@ -487,6 +623,11 @@ export function useTaskDetail(taskId: string | undefined) {
   const addChecklist = useMutation({
     mutationFn: async (name: string) => {
       if (!taskId) return;
+      // The server puts it after the task's others.
+      if (API_ENABLED) {
+        await api.post(`/tasks/${taskId}/checklists`, { name });
+        return;
+      }
       const maxSort = (query.data?.checklists ?? []).reduce((m, c) => Math.max(m, c.sort_order), -1);
       const { error } = await tasksDb.from("checklists").insert({ task_id: taskId, name, sort_order: maxSort + 1 });
       if (error) throw error;
@@ -496,6 +637,10 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const addChecklistItem = useMutation({
     mutationFn: async ({ checklistId, content }: { checklistId: string; content: string }) => {
+      if (API_ENABLED) {
+        await api.post(`/tasks/checklists/${checklistId}/items`, { content });
+        return;
+      }
       const checklist = query.data?.checklists.find((c) => c.id === checklistId);
       const maxSort = (checklist?.items ?? []).reduce((m, i) => Math.max(m, i.sort_order), -1);
       const { error } = await tasksDb
@@ -508,6 +653,10 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const toggleChecklistItem = useMutation({
     mutationFn: async ({ itemId, checked }: { itemId: string; checked: boolean }) => {
+      if (API_ENABLED) {
+        await api.patch(`/tasks/checklist-items/${itemId}`, { is_checked: checked });
+        return;
+      }
       const { error } = await tasksDb.from("checklist_items").update({ is_checked: checked }).eq("id", itemId);
       if (error) throw error;
     },
@@ -516,6 +665,10 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const renameChecklistItem = useMutation({
     mutationFn: async ({ itemId, content }: { itemId: string; content: string }) => {
+      if (API_ENABLED) {
+        await api.patch(`/tasks/checklist-items/${itemId}`, { content });
+        return;
+      }
       const { error } = await tasksDb.from("checklist_items").update({ content }).eq("id", itemId);
       if (error) throw error;
     },
@@ -524,6 +677,10 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const deleteChecklistItem = useMutation({
     mutationFn: async (itemId: string) => {
+      if (API_ENABLED) {
+        await api.delete(`/tasks/checklist-items/${itemId}`);
+        return;
+      }
       const { error } = await tasksDb.from("checklist_items").delete().eq("id", itemId);
       if (error) throw error;
     },
@@ -534,6 +691,10 @@ export function useTaskDetail(taskId: string | undefined) {
   // or a new one starts with this task) — migration 2026-10-29_flow_diagram_b.
   const checklistItemToTask = useMutation({
     mutationFn: async (itemId: string) => {
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: { task_id: string } }>(`/tasks/checklist-items/${itemId}/to-task`);
+        return data.task_id;
+      }
       const { data: result, error } = await tasksDb.rpc("checklist_item_to_task", { p_item_id: itemId });
       if (error) throw error;
       return (result as unknown as { task_id: string }).task_id;
@@ -554,6 +715,10 @@ export function useTaskDetail(taskId: string | undefined) {
       type: Database["tasks"]["Enums"]["relationship_type"];
     }) => {
       if (!taskId) return;
+      if (API_ENABLED) {
+        await api.post(`/tasks/${taskId}/relationships`, { related_task_ids: [relatedTaskId], relationship_type: type });
+        return;
+      }
       const { error } = await tasksDb.from("task_relationships").insert({
         task_id: taskId,
         related_task_id: relatedTaskId,
@@ -582,6 +747,10 @@ export function useTaskDetail(taskId: string | undefined) {
       );
       const toInsert = mentionedIds.filter((id) => !alreadyReferenced.has(id));
       if (!toInsert.length) return;
+      if (API_ENABLED) {
+        await api.post(`/tasks/${taskId}/relationships`, { related_task_ids: toInsert, relationship_type: "reference" });
+        return;
+      }
       const { error } = await tasksDb.from("task_relationships").insert(
         toInsert.map((relatedTaskId) => ({
           task_id: taskId,
@@ -597,6 +766,10 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const removeRelationship = useMutation({
     mutationFn: async (relationshipId: string) => {
+      if (API_ENABLED) {
+        await api.delete(`/tasks/relationships/${relationshipId}`);
+        return;
+      }
       const { error } = await tasksDb.from("task_relationships").delete().eq("id", relationshipId);
       if (error) throw error;
     },
@@ -657,6 +830,10 @@ export function useTaskDetail(taskId: string | undefined) {
       linkMode: Database["tasks"]["Enums"]["link_mode"];
     }) => {
       if (!taskId || !user?.id) throw new Error("no authenticated user");
+      if (API_ENABLED) {
+        await api.post(`/tasks/${taskId}/links`, { record_type: recordType, record_id: recordId, link_mode: linkMode });
+        return;
+      }
       const { error } = await tasksDb.from("task_links").insert({
         task_id: taskId,
         record_type: recordType,
@@ -671,6 +848,10 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const removeLink = useMutation({
     mutationFn: async (linkId: string) => {
+      if (API_ENABLED) {
+        await api.delete(`/tasks/links/${linkId}`);
+        return;
+      }
       const { error } = await tasksDb.from("task_links").delete().eq("id", linkId);
       if (error) throw error;
     },
@@ -680,6 +861,10 @@ export function useTaskDetail(taskId: string | undefined) {
   const addComment = useMutation({
     mutationFn: async ({ text, parentCommentId }: { text: string; parentCommentId?: string | null }) => {
       if (!taskId || !user?.id) throw new Error("no authenticated user");
+      if (API_ENABLED) {
+        await api.post(`/tasks/${taskId}/comments`, { text, parent_comment_id: parentCommentId ?? null });
+        return;
+      }
       const { error } = await tasksDb.from("task_comments").insert({
         task_id: taskId,
         parent_comment_id: parentCommentId ?? null,
@@ -695,6 +880,11 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const editComment = useMutation({
     mutationFn: async ({ id, text }: { id: string; text: string }) => {
+      // The server stamps updated_at.
+      if (API_ENABLED) {
+        await api.patch(`/tasks/comments/${id}`, { text });
+        return;
+      }
       const { error } = await tasksDb
         .from("task_comments")
         .update({ body: { text }, updated_at: new Date().toISOString() })
@@ -706,6 +896,10 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const deleteComment = useMutation({
     mutationFn: async (id: string) => {
+      if (API_ENABLED) {
+        await api.delete(`/tasks/comments/${id}`);
+        return;
+      }
       const { error } = await tasksDb.from("task_comments").delete().eq("id", id);
       if (error) throw error;
     },
@@ -714,6 +908,10 @@ export function useTaskDetail(taskId: string | undefined) {
 
   const toggleCommentResolved = useMutation({
     mutationFn: async ({ id, resolved }: { id: string; resolved: boolean }) => {
+      if (API_ENABLED) {
+        await api.patch(`/tasks/comments/${id}`, { is_resolved: resolved });
+        return;
+      }
       const { error } = await tasksDb.from("task_comments").update({ is_resolved: resolved }).eq("id", id);
       if (error) throw error;
     },
@@ -723,6 +921,11 @@ export function useTaskDetail(taskId: string | undefined) {
   const toggleTag = useMutation({
     mutationFn: async ({ tagId, attached }: { tagId: string; attached: boolean }) => {
       if (!taskId) throw new Error("no task id");
+      if (API_ENABLED) {
+        const path = `/tasks/${taskId}/tags/${tagId}`;
+        await (attached ? api.post(path) : api.delete(path));
+        return;
+      }
       if (attached) {
         const { error } = await tasksDb.from("task_tags").insert({ task_id: taskId, tag_id: tagId });
         if (error) throw error;

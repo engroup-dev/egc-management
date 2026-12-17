@@ -1,5 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { TIERS } from "../../../lib/queryClient";
 
 export const pendingOrdersCountKey = [
@@ -8,6 +9,16 @@ export const pendingOrdersCountKey = [
 ] as const;
 
 async function fetchPendingOrdersCount(): Promise<number> {
+  if (API_ENABLED) {
+    // Repeated status[] keys, which `query` can't express.
+    const qs = new URLSearchParams([
+      ["status[]", "approved"],
+      ["status[]", "arrived"],
+      ["finance_entered", "0"],
+    ]).toString();
+    const res = await api.get<{ data: { count: number } }>(`/orders/count?${qs}`);
+    return res.data?.count ?? 0;
+  }
   const { count, error } = await supabase
     .from("shop_orders")
     .select("id", { count: "exact", head: true })

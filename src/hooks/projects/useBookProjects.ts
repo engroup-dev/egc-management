@@ -8,6 +8,7 @@ import {
 import { TIERS } from "../../lib/queryClient";
 import { ProjectWithDetailsForBook } from "../../types/projects.type";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import {
   ProjectExpenseFormValues,
   ProjectExpensePercentageFormValues,
@@ -23,6 +24,7 @@ import {
   MapType,
   Phase,
   ProjectExpenses,
+  ProjectIncome,
   ProjectMaps,
 } from "../../types/global.type";
 import { normalizeError } from "../useMaps";
@@ -37,9 +39,46 @@ type ExpenseWithJoins = ProjectExpenses & {
 export const bookProjectKey = (projectId: string) =>
   ["projects", "book", projectId] as const;
 
+/** The API's refusal (Arabic, from the server) as the message to show. */
+function apiErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+const BOOK_EMBEDS =
+  "clients,project_incomes,project_balances,project_refund,project_percentage_logs,accounts,project_maps";
+
+async function fetchBookProjectFromApi(
+  projectId: string,
+): Promise<ProjectWithDetailsForBook> {
+  const [{ data: projectData }, { data: expenses }] = await Promise.all([
+    api.get<{
+      data: Omit<ProjectWithDetailsForBook, "client" | "project_expenses"> & {
+        clients: ProjectWithDetailsForBook["client"];
+      };
+    }>(`/projects/${projectId}`, { query: { embed: BOOK_EMBEDS } }),
+    // Every expense, soft-deleted ones included, newest first.
+    api.get<{ data: ExpenseWithJoins[] }>(`/projects/${projectId}/expenses`),
+  ]);
+
+  return {
+    ...projectData,
+    client: projectData.clients,
+    project_expenses: expenses.map((expense) => ({
+      ...expense,
+      vendor_name: expense.vendors?.vendor_name ?? undefined,
+      contract_name:
+        [expense.contractors?.first_name, expense.contractors?.last_name]
+          .filter(Boolean)
+          .join(" ") || undefined,
+    })),
+  };
+}
+
 async function fetchBookProject(
   projectId: string,
 ): Promise<ProjectWithDetailsForBook> {
+  if (API_ENABLED) return fetchBookProjectFromApi(projectId);
+
   // 1. Fetch project (WITHOUT expenses)
   const { data: projectData, error: projectError } = await supabase
     .from("projects")
@@ -154,6 +193,16 @@ export function useBookProject(projectId: string) {
   const [mutationError, setMutationError] = useState<Error | null>(null);
   const { user } = useAuth();
 
+  // A new expense at the top of the cached book (API path).
+  const prependExpense = (expense: ProjectExpenses) =>
+    queryClient.setQueryData<ProjectWithDetailsForBook>(
+      bookProjectKey(projectId),
+      (prev) =>
+        prev
+          ? { ...prev, project_expenses: [expense, ...(prev.project_expenses ?? [])] }
+          : prev,
+    );
+
   const addExpense = async (expenseData: ProjectExpenseFormValues) => {
     try {
       setMutating(true);
@@ -164,9 +213,14 @@ export function useBookProject(projectId: string) {
       // Refuse a form left over from another project (see bookTarget.ts),
       // and number the expense from the target project's own counters as
       // they are now, not from the page's cached copy.
-      const counters = await fetchProjectCounters(
-        bookTargetProject(projectId, expenseData.project_id),
+      const targetProject = bookTargetProject(
+        projectId,
+        expenseData.project_id,
       );
+      // The API numbers the expense itself, under a lock.
+      const counters = API_ENABLED
+        ? { expense_counter: 0, invoice_counter: 0 }
+        : await fetchProjectCounters(targetProject);
       if (!expenseData.total_amount || expenseData.total_amount <= 0)
         throw new Error("Total amount must be > 0");
       if (!expenseData.currency) throw new Error("Currency is required");
@@ -177,6 +231,29 @@ export function useBookProject(projectId: string) {
 
       if (paidAmount > 0 && !expenseData.payment_method) {
         throw new Error("payment_method is required when paid_amount > 0");
+      }
+
+      // One call: the server writes the expense, payment, percentage log,
+      // balances, account and counters in one transaction.
+      if (API_ENABLED) {
+        const { data: expense } = await api.post<{ data: ProjectExpenses }>(
+          `/projects/${expenseData.project_id}/expenses`,
+          {
+            description: expenseData.description,
+            total_amount: expenseData.total_amount,
+            paid_amount: paidAmount,
+            date: expenseData.date,
+            phase: expenseData.phase,
+            type: expenseData.type,
+            currency: expenseData.currency,
+            payment_method: expenseData.payment_method,
+            contractor_id: expenseData.contractor_id ?? null,
+            vendor_id: expenseData.vendor_id ?? null,
+            expense_id: expenseData.expense_id ?? null,
+          },
+        );
+        prependExpense(expense);
+        return { data: expense, error: null };
       }
 
       // ✅ Get percentage rate (do NOT depend on payment_method if it's global)
@@ -383,9 +460,14 @@ export function useBookProject(projectId: string) {
       // Refuse a form left over from another project (see bookTarget.ts),
       // and number the expense from the target project's own counters as
       // they are now, not from the page's cached copy.
-      const counters = await fetchProjectCounters(
-        bookTargetProject(projectId, expenseData.project_id),
+      const targetProject = bookTargetProject(
+        projectId,
+        expenseData.project_id,
       );
+      // The API numbers the expense itself, under a lock.
+      const counters = API_ENABLED
+        ? { expense_counter: 0, invoice_counter: 0 }
+        : await fetchProjectCounters(targetProject);
       if (!expenseData.total_amount || expenseData.total_amount <= 0)
         throw new Error("Total amount must be > 0");
       if (!expenseData.currency) throw new Error("Currency is required");
@@ -403,6 +485,29 @@ export function useBookProject(projectId: string) {
         (expenseData.percentage < 0 || expenseData.percentage > 100)
       ) {
         throw new Error("Percentage must be between 0 and 100");
+      }
+
+      if (API_ENABLED) {
+        const { data: expense } = await api.post<{ data: ProjectExpenses }>(
+          `/projects/${expenseData.project_id}/expenses`,
+          {
+            description: expenseData.description,
+            total_amount: expenseData.total_amount,
+            paid_amount: paidAmount,
+            date: expenseData.date,
+            phase: expenseData.phase,
+            type: expenseData.type,
+            currency: expenseData.currency,
+            payment_method: expenseData.payment_method,
+            contractor_id: expenseData.contractor_id ?? null,
+            vendor_id: expenseData.vendor_id ?? null,
+            expense_id: expenseData.expense_id ?? null,
+            is_percentage: true,
+            percentage: expenseData.percentage ?? 0,
+          },
+        );
+        prependExpense(expense);
+        return { data: expense, error: null };
       }
 
       // ✅ Get percentage rate (do NOT depend on payment_method if it's global)
@@ -605,6 +710,36 @@ export function useBookProject(projectId: string) {
         throw new Error("User not authenticated");
       }
 
+      // One call: the server also moves the account, the balance and the
+      // income/invoice counters.
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: ProjectIncome }>(
+          `/projects/${incomeData.project_id}/incomes`,
+          {
+            description: incomeData.description,
+            amount: incomeData.amount,
+            income_date: incomeData.income_date,
+            fund: incomeData.fund,
+            payment_method:
+              incomeData.payment_method === "cash" ? "cash" : "bank",
+            client_name: incomeData.client_name,
+            currency: incomeData.currency,
+          },
+        );
+        queryClient.setQueryData<ProjectWithDetailsForBook>(
+          bookProjectKey(projectId),
+          (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  project_incomes: [...(prev.project_incomes || []), data],
+                  income_counter: (prev.income_counter || 0) + 1,
+                }
+              : prev,
+        );
+        return { data, error: null };
+      }
+
       // get the project for income counter for the serial number
       const { data: projectRow, error: projectError } = await supabase
         .from("projects")
@@ -743,6 +878,28 @@ export function useBookProject(projectId: string) {
   };
 
   const addRefund = async (form: ProjectRefundValues) => {
+    // One call: refund row, percentage, log, account, balance and counters.
+    if (API_ENABLED) {
+      if (!user?.id) {
+        return { success: false, message: "المستخدم غير مصرح له" };
+      }
+      try {
+        await api.post(`/projects/${form.project_id}/refunds`, {
+          amount: form.amount,
+          description: form.description ?? null,
+          payment_method: form.payment_method,
+          income_date: form.income_date,
+          currency: form.currency,
+          expense_id: form.expense_id ?? null,
+        });
+      } catch (err) {
+        console.error("Error adding project refund", err);
+        return { success: false, message: apiErrorMessage(err) };
+      }
+      refreshProjectMoney(queryClient);
+      return { success: true };
+    }
+
     // 1 fetch project percentage (cash or bank)
     const { data: projectPercentage, error: projectPercentageError } =
       await supabase
@@ -969,6 +1126,29 @@ export function useProjectExpenseActions() {
   }) => {
     if (!user?.id) return { success: false, error: "غير مصرح" };
 
+    // One call: the server compares, refuses a currency change, and moves
+    // the balance by the amount difference.
+    if (API_ENABLED) {
+      try {
+        await api.patch(`/project-expenses/${payload.expense_id}`, {
+          description: payload.description,
+          total_amount: payload.total_amount,
+          expense_date: payload.expense_date,
+          expense_type: payload.expense_type,
+          phase: payload.phase,
+          currency: payload.currency,
+          contractor_id: payload.contractor_id,
+          vendor_id: payload.vendor_id,
+          expense_ref_id: payload.expense_ref_id,
+        });
+      } catch (err) {
+        console.error("Error updating expense", err);
+        return { success: false, error: apiErrorMessage(err) };
+      }
+      refreshProjectMoney(queryClient);
+      return { success: true };
+    }
+
     const { data, error } = await supabase
       .from("project_expenses")
       .select("*")
@@ -1149,6 +1329,16 @@ export function useProjectExpenseActions() {
     try {
       if (!userId) throw new Error("Not authenticated");
       if (!payload.expense_id) throw new Error("expense_id required");
+
+      // One call: reverses balances, accounts, percentages, removes the
+      // payments and logs, and soft-deletes the expense.
+      if (API_ENABLED) {
+        await api.delete(`/project-expenses/${payload.expense_id}`, {
+          query: { currency: payload.currency },
+        });
+        refreshProjectMoney(queryClient);
+        return { success: true };
+      }
 
       // 1) Fetch expense
       const { data: expense, error: expenseError } = await supabase
@@ -1374,6 +1564,10 @@ export function useMaps(projectId: string) {
     setLoading(true);
     try {
       setError(null);
+      if (API_ENABLED) {
+        setMaps((await api.get<{ data: MapType[] }>("/map-types")).data);
+        return;
+      }
       const { data, error } = await supabase
         .from("map_types")
         .select("id,name,created_at")
@@ -1410,6 +1604,22 @@ export function useMaps(projectId: string) {
 
       if (paidAmount > 0 && !form.payment_method) {
         throw new Error("payment_method is required when paid_amount > 0");
+      }
+
+      // One call: map row, balance, account, company maps account, counters.
+      if (API_ENABLED) {
+        const { data: expense } = await api.post<{ data: ProjectMaps }>(
+          `/projects/${projectId}/maps`,
+          {
+            map_id: form.map_id,
+            amount: form.amount,
+            description: form.description,
+            payment_method: form.payment_method,
+            date: form.date,
+          },
+        );
+        refreshProjectMoney(queryClient);
+        return { data: expense, error: null };
       }
 
       const { data: project, error: projectError } = await supabase
@@ -1572,6 +1782,12 @@ export function useMaps(projectId: string) {
       if (!user?.id) throw new Error("User not authenticated");
       if (!projectId) throw new Error("Project is required");
       if (!payload.project_map_id) throw new Error("Map item ID is required");
+
+      if (API_ENABLED) {
+        await api.delete(`/project-maps/${payload.project_map_id}`);
+        refreshProjectMoney(queryClient);
+        return { success: true, error: null };
+      }
 
       // 1) fetch map expense row
       const { data: mapRow, error: mapRowError } = await supabase

@@ -10,6 +10,7 @@ import { TIERS } from "../../../../../lib/queryClient";
 import { formatDate } from "../../../../../utils/helpper";
 import { statusColor } from "../../../../../utils/colors/status";
 import { supabase } from "../../../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../../../lib/apiClient";
 
 type ProjectDates = Pick<
   ProjectExecution,
@@ -63,10 +64,9 @@ function ProjectDateEditDialog({ project }: { project: ProjectExecution }) {
     }
 
     setSaving(true);
-    const { error: updateError } = await supabase
-      .from("projects")
-      .update(dates)
-      .eq("id", project.id);
+    const { error: updateError } = API_ENABLED
+      ? await asResult(api.patch(`/projects/${project.id}`, dates))
+      : await supabase.from("projects").update(dates).eq("id", project.id);
 
     if (updateError) {
       setError(updateError.message);

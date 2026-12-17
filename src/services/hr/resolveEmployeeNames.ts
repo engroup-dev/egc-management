@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 
 /** Resolves a list of employee ids to "first last" display names. */
 export const resolveEmployeeNames = async (
@@ -9,10 +10,17 @@ export const resolveEmployeeNames = async (
   );
   if (ids.length === 0) return new Map();
 
-  const { data, error } = await supabase
-    .from("employees")
-    .select("id, first_name, last_name")
-    .in("id", ids);
+  const { data, error } = API_ENABLED
+    ? await asResult(
+        api.post<{ data: { id: string; first_name: string; last_name: string | null }[] }>(
+          "/employees/names",
+          { ids },
+        ),
+      )
+    : await supabase
+        .from("employees")
+        .select("id, first_name, last_name")
+        .in("id", ids);
 
   if (error || !data) {
     console.error("Error resolving employee names:", error);

@@ -1,4 +1,5 @@
 import { supabase } from "./supabaseClient";
+import { API_AUTH, getApiToken } from "./apiClient";
 
 const FILES_API_URL =
   (import.meta.env.VITE_FILES_API_URL as string | undefined) ??
@@ -8,9 +9,15 @@ const FILES_API_URL =
  * Client for the EGC files service (its own repo, files-service-egc), which keeps drawing
  * files on the EGC server. Every request carries the user's Supabase access
  * token; the service passes it on to Supabase, so the database decides what
- * the user may upload, download or delete.
+ * the user may upload, download or delete. With API_AUTH it carries the
+ * API's token instead (the service checks it through /auth/introspect).
  */
 async function accessToken(): Promise<string> {
+  if (API_AUTH) {
+    const apiToken = getApiToken();
+    if (!apiToken) throw new Error("انتهت الجلسة، يرجى تسجيل الدخول من جديد");
+    return apiToken;
+  }
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error("انتهت الجلسة، يرجى تسجيل الدخول من جديد");

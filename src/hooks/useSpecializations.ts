@@ -1,6 +1,7 @@
 // hooks/useSpecializations.ts
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "../lib/supabaseClient";
+import { api, API_ENABLED } from "../lib/apiClient";
 import { Specializations } from "../types/global.type";
 
 export type Specialization = { id: string; name: string };
@@ -8,6 +9,9 @@ export type Specialization = { id: string; name: string };
 export const specialitiesKey = ["settings", "specialities"] as const;
 
 async function fetchSpecialities(): Promise<Specializations[]> {
+  if (API_ENABLED) {
+    return (await api.get<{ data: Specializations[] }>("/specialities")).data;
+  }
   const { data, error } = await supabase
     .from("specialities")
     .select("*")

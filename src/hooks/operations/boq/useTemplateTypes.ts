@@ -2,6 +2,7 @@ import { PostgrestError } from "@supabase/supabase-js";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dispatch, SetStateAction, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { computeNextSortOrder } from "./sortOrder";
 
 export interface TemplateType {
@@ -11,9 +12,22 @@ export interface TemplateType {
   created_at: string;
 }
 
+// asResult typed as these hooks' PostgrestError state; ApiError carries
+// the same code and message.
+const apiResult = <T = null>(call: Promise<{ data?: T } | null | undefined>) =>
+  asResult<T>(call) as Promise<
+    { data: T; error: null } | { data: null; error: PostgrestError }
+  >;
+
 export const boqTemplateTypesKey = ["boq", "template-types"] as const;
 
 async function fetchTemplateTypes(): Promise<TemplateType[]> {
+  if (API_ENABLED) {
+    const { data } = await api.get<{ data: TemplateType[] }>(
+      "/boq/template-types",
+    );
+    return data ?? [];
+  }
   const { data, error } = await supabase
     .schema("boq")
     .from("template_types")
@@ -72,15 +86,22 @@ export function useCreateTemplateType() {
     setLoading(true);
     setError(null);
 
-    const { data, error } = await supabase
-      .schema("boq")
-      .from("template_types")
-      .insert({
-        name: values.name,
-        sort_order: computeNextSortOrder(siblings),
-      })
-      .select("*")
-      .single();
+    const { data, error } = API_ENABLED
+      ? await apiResult<TemplateType>(
+          api.post("/boq/template-types", {
+            name: values.name,
+            sort_order: computeNextSortOrder(siblings),
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("template_types")
+          .insert({
+            name: values.name,
+            sort_order: computeNextSortOrder(siblings),
+          })
+          .select("*")
+          .single();
 
     setLoading(false);
     if (error) {
@@ -107,11 +128,17 @@ export function useUpdateTemplateType() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("template_types")
-      .update({ name: values.name })
-      .eq("id", templateTypeId);
+    const { error } = API_ENABLED
+      ? await apiResult(
+          api.patch(`/boq/template-types/${templateTypeId}`, {
+            name: values.name,
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("template_types")
+          .update({ name: values.name })
+          .eq("id", templateTypeId);
 
     setLoading(false);
     if (error) {
@@ -134,6 +161,20 @@ export function useDeleteTemplateType() {
   async function deleteTemplateType(templateTypeId: string) {
     setLoading(true);
     setError(null);
+
+    if (API_ENABLED) {
+      // One call: the server deletes its template works and items with it.
+      const { error } = await apiResult(
+        api.delete(`/boq/template-types/${templateTypeId}`),
+      );
+      setLoading(false);
+      if (error) {
+        setError(error);
+        return { error };
+      }
+      queryClient.invalidateQueries({ queryKey: ["boq"] });
+      return { error: null };
+    }
 
     const { data: works, error: fetchError } = await supabase
       .schema("boq")

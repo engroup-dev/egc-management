@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "../../../lib/supabaseClient";
 import { Database } from "../../../lib/supabase";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 
 export interface ProjectExecution {
   id: string;
@@ -13,6 +14,20 @@ export interface ProjectExecution {
 }
 
 const fetchProjects = async (): Promise<ProjectExecution[]> => {
+  if (API_ENABLED) {
+    const { data } = await api.get<{ data: ProjectExecution[] }>("/projects");
+    return data.map(
+      ({ id, name, serial_number, end_date, estimated_due_date, start_date, status }) => ({
+        id,
+        name,
+        serial_number,
+        end_date,
+        estimated_due_date,
+        start_date,
+        status,
+      }),
+    );
+  }
   const { data, error } = await supabase
     .from("projects")
     .select(

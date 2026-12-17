@@ -3,6 +3,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabaseClient";
 import { useAuthUserId } from "../../lib/authUser";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 
 export interface MyProfile {
   id: string;
@@ -19,6 +20,18 @@ export type MyProfileUpdate = Partial<
 >;
 
 async function fetchProfile(userId: string): Promise<MyProfile> {
+  if (API_ENABLED) {
+    // The signed-in user's own row (the only caller passes that id).
+    try {
+      const { data } = await api.get<{ data: MyProfile | null }>("/me/profile");
+      // No row: .single() threw here.
+      if (!data) throw new Error("لا يوجد مستخدم");
+      return data;
+    } catch (error) {
+      console.error("Error fetching profile:", error);
+      throw error;
+    }
+  }
   const { data, error } = await supabase
     .from("users")
     .select("id, first_name, last_name, email, phone, dob, status")
@@ -56,10 +69,13 @@ export function useMyProfile(userId: string | undefined) {
     async (updates: MyProfileUpdate) => {
       if (!id) return { error: new Error("لا يوجد مستخدم") };
 
-      const { error: updateError } = await supabase
-        .from("users")
-        .update({ ...updates, updated_at: new Date().toISOString() })
-        .eq("id", id);
+      // The API sets updated_at itself.
+      const { error: updateError } = API_ENABLED
+        ? await asResult(api.patch("/me/profile", updates))
+        : await supabase
+            .from("users")
+            .update({ ...updates, updated_at: new Date().toISOString() })
+            .eq("id", id);
 
       if (updateError) {
         console.error("Error updating profile:", updateError);

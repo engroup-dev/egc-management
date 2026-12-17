@@ -3,6 +3,7 @@ import { useClient, useClientProjects } from "../../hooks/useClients";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import { useCan } from "../../hooks/permissions/useCan";
 import LoadingPage from "../../components/ui/LoadingPage";
 import ErrorPage from "../../components/ui/errorPage";
@@ -70,15 +71,15 @@ const ClientDetailPage = () => {
 
     setSaving(true);
     try {
-      const { error } = await supabase
-        .from("clients")
-        .update({
-          first_name: formData.first_name.trim(),
-          last_name: formData.last_name.trim(),
-          email: formData.email,
-          phone_number: formData.phone_number,
-        })
-        .eq("id", id);
+      const changes = {
+        first_name: formData.first_name.trim(),
+        last_name: formData.last_name.trim(),
+        email: formData.email,
+        phone_number: formData.phone_number,
+      };
+      const { error } = API_ENABLED
+        ? await asResult(api.patch(`/clients/${id}`, changes))
+        : await supabase.from("clients").update(changes).eq("id", id);
 
       if (error) throw error;
 

@@ -6,7 +6,7 @@ import {
   Eye,
   Download,
 } from "lucide-react";
-import { supabase } from "../../lib/supabaseClient";
+import { fetchableFileUrl, publicFileUrl } from "../../lib/fileStorage";
 
 export type Attachment = {
   created_at: string;
@@ -52,9 +52,8 @@ const getFileIcon = (mime?: string | null) => {
   return <FileText className="w-6 h-6 text-gray-500" />;
 };
 
-const getPublicUrl = (bucket: string, path: string) => {
-  return supabase.storage.from(bucket).getPublicUrl(path).data.publicUrl;
-};
+const getPublicUrl = (bucket: string, path: string) =>
+  publicFileUrl(bucket, path);
 
 const formatBytes = (bytes?: number | null) => {
   if (!bytes) return "—";
@@ -75,7 +74,7 @@ const AttachmentsPreview = ({ attachments, bucket = "attachments" }: Props) => {
   }
 
   const handleDownload = async (file: Attachment) => {
-    const url = getPublicUrl(bucket, file.file_path);
+    const url = fetchableFileUrl(bucket, file.file_path);
 
     const res = await fetch(url);
     const blob = await res.blob();

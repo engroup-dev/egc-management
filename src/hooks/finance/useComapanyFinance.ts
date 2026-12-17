@@ -2,6 +2,7 @@ import { PostgrestError } from "@supabase/supabase-js";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CompanyExpense } from "../../types/global.type";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import {
   CompanyExpenseFormValues,
@@ -12,7 +13,15 @@ import { CompanyPaymentsWithUser } from "../../types/extended.type";
 
 export const companyExpensesKey = ["finance", "company-expenses"] as const;
 
+/** The API's refusal (Arabic, from the server) as the message to show. */
+function apiErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 async function fetchCompanyExpenses(): Promise<CompanyExpense[]> {
+  if (API_ENABLED) {
+    return (await api.get<{ data: CompanyExpense[] }>("/company/expenses")).data;
+  }
   const { data, error } = await supabase.from("company_expense").select("*");
   if (error) {
     console.error("error fetching contractors", error);
@@ -37,6 +46,35 @@ export function useComapnyFinance() {
   const addExpense = async (form: CompanyExpenseFormValues) => {
     if (!user) {
       return { success: false, error: "غير مصرح" };
+    }
+
+    // One call: expense, first payment and the main account balance.
+    if (API_ENABLED) {
+      let expense: CompanyExpense;
+      try {
+        ({ data: expense } = await api.post<{ data: CompanyExpense }>(
+          "/company/expenses",
+          {
+            amount: form.amount,
+            amount_paid: form.amount_paid,
+            type: form.type,
+            reference_id: form.reference_id ?? null,
+            description: form.description ?? null,
+            expense_date: form.expense_date,
+            payment_method: form.payment_method,
+          },
+        ));
+      } catch (err) {
+        console.error("faild to add expense:", err);
+        const message = apiErrorMessage(err);
+        return { success: false, error: message, message };
+      }
+      queryClient.setQueryData<CompanyExpense[]>(companyExpensesKey, (prev) =>
+        prev ? [...prev, expense] : [expense],
+      );
+      void queryClient.invalidateQueries({ queryKey: ["finance"] });
+      void queryClient.invalidateQueries({ queryKey: ["company"] });
+      return { success: true };
     }
 
     // fetch account
@@ -152,6 +190,12 @@ async function fetchCompanyExpense(expenseId: string): Promise<{
   expense: CompanyExpense;
   payments: CompanyPaymentsWithUser[];
 }> {
+  if (API_ENABLED) {
+    const { data } = await api.get<{
+      data: { expense: CompanyExpense; payments: CompanyPaymentsWithUser[] };
+    }>(`/company/expenses/${expenseId}`);
+    return { expense: data.expense, payments: (data.payments ?? []).filter(Boolean) };
+  }
   const { data, error: expenseError } = await supabase
     .from("company_expense")
     .select("*")
@@ -192,6 +236,25 @@ export function useCompanyExpense(expenseId: string) {
   ): Promise<{ success: boolean; message?: string }> => {
     if (!user) return { success: false, message: "غير مصرح" };
     if (!expense) return { success: false, message: "المصروف غير موجود" };
+
+    // One call: payment, expense amount_paid/status and the account balance.
+    if (API_ENABLED) {
+      try {
+        await api.post(`/company/expenses/${expenseId}/payments`, {
+          amount: form.amount,
+          payment_method: form.payment_method,
+          date: form.date,
+        });
+      } catch (err) {
+        console.error("failed to add payment:", err);
+        return { success: false, message: apiErrorMessage(err) };
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["company"] }),
+      ]);
+      return { success: true };
+    }
 
     // 1. Fetch main account
     const { data: account, error: accountError } = await supabase
@@ -263,6 +326,20 @@ export function useCompanyExpense(expenseId: string) {
   };
 
   const deletePayment = async (paymentId: string) => {
+    if (API_ENABLED) {
+      try {
+        await api.delete(`/company/expense-payments/${paymentId}`);
+      } catch (err) {
+        console.error("failed to delete payment:", err);
+        return { success: false, message: apiErrorMessage(err) };
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["company"] }),
+      ]);
+      return { success: true };
+    }
+
     const { error } = await supabase
       .from("company_expense_payments")
       .delete()

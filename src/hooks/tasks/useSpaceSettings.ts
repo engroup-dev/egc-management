@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidateTaskAccess } from "./useTaskAccess";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { Database, Json } from "../../lib/supabase";
 
 // =====================================================================
@@ -65,6 +66,64 @@ export interface SpaceSettingsData {
   folders: FolderLite[];
 }
 
+interface SpaceSettingsPayload {
+  space: Space;
+  members: { id: string; user_id: string; access_level: AccessLevel }[];
+  employees: { id: string; first_name: string; last_name: string | null }[];
+  status_set_id: string | null;
+  statuses: StatusRow[];
+  boards: {
+    id: string;
+    name: string;
+    zone_id: string | null;
+    department_id: string | null;
+    folder_id: string | null;
+    sort_order: number;
+  }[];
+  folders: { id: string; name: string }[];
+  task_counts: Record<string, number>;
+  zones: { id: string; name: string }[];
+}
+
+/** GET /tasks/spaces/{id}/settings in the shape the Supabase reads below build. */
+async function fetchSpaceSettingsFromApi(spaceId: string): Promise<SpaceSettingsData> {
+  const { data } = await api.get<{ data: SpaceSettingsPayload }>(`/tasks/spaces/${spaceId}/settings`);
+  const { space } = data;
+  const nameOf = (e: { first_name: string; last_name: string | null }) => `${e.first_name} ${e.last_name ?? ""}`.trim();
+  const employeeNameById = new Map(data.employees.map((e) => [e.id, nameOf(e)]));
+  const zoneNameById = new Map(data.zones.map((z) => [z.id, z.name]));
+  const boardCountByFolder = new Map<string, number>();
+  for (const row of data.boards) {
+    if (!row.folder_id) continue;
+    boardCountByFolder.set(row.folder_id, (boardCountByFolder.get(row.folder_id) ?? 0) + 1);
+  }
+
+  return {
+    space,
+    managerName: space.manager_user_id ? (employeeNameById.get(space.manager_user_id) ?? "مستخدم") : null,
+    members: data.members.map((m) => ({
+      id: m.id,
+      userId: m.user_id,
+      name: employeeNameById.get(m.user_id) ?? "مستخدم",
+      accessLevel: m.access_level,
+    })),
+    employees: data.employees.map((e) => ({ id: e.id, name: nameOf(e) })),
+    statuses: data.statuses,
+    statusSetIsSpaceOwned: !!space.status_set_id,
+    boards: data.boards.map((b) => ({
+      id: b.id,
+      name: b.name,
+      zoneId: b.zone_id,
+      zoneName: b.zone_id ? (zoneNameById.get(b.zone_id) ?? null) : null,
+      departmentId: b.department_id,
+      folderId: b.folder_id,
+      taskCount: data.task_counts[b.id] ?? 0,
+      sortOrder: b.sort_order,
+    })),
+    folders: data.folders.map((f) => ({ id: f.id, name: f.name, boardCount: boardCountByFolder.get(f.id) ?? 0 })),
+  };
+}
+
 export function useSpaceSettings(spaceId: string | undefined) {
   const queryClient = useQueryClient();
   const tasksDb = supabase.schema("tasks");
@@ -83,6 +142,7 @@ export function useSpaceSettings(spaceId: string | undefined) {
     enabled: !!spaceId,
     queryFn: async (): Promise<SpaceSettingsData> => {
       if (!spaceId) throw new Error("no space id");
+      if (API_ENABLED) return fetchSpaceSettingsFromApi(spaceId);
 
       const { data: space, error: spaceError } = await tasksDb.from("spaces").select("*").eq("id", spaceId).single();
       if (spaceError) throw spaceError;
@@ -198,8 +258,12 @@ export function useSpaceSettings(spaceId: string | undefined) {
   const updateSpace = useMutation({
     mutationFn: async (patch: Partial<Pick<Space, "name" | "description" | "visibility" | "color">>) => {
       if (!spaceId) throw new Error("no space id");
-      const { error } = await tasksDb.from("spaces").update(patch).eq("id", spaceId);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/spaces/${spaceId}`, patch);
+      } else {
+        const { error } = await tasksDb.from("spaces").update(patch).eq("id", spaceId);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
@@ -207,8 +271,12 @@ export function useSpaceSettings(spaceId: string | undefined) {
   const updateFeatureSettings = useMutation({
     mutationFn: async (settings: SpaceFeatureSettings) => {
       if (!spaceId) throw new Error("no space id");
-      const { error } = await tasksDb.from("spaces").update({ settings: settings as unknown as Json }).eq("id", spaceId);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/spaces/${spaceId}`, { settings });
+      } else {
+        const { error } = await tasksDb.from("spaces").update({ settings: settings as unknown as Json }).eq("id", spaceId);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
@@ -216,24 +284,36 @@ export function useSpaceSettings(spaceId: string | undefined) {
   const addMember = useMutation({
     mutationFn: async ({ userId, accessLevel }: { userId: string; accessLevel: AccessLevel }) => {
       if (!spaceId) throw new Error("no space id");
-      const { error } = await tasksDb.from("space_members").insert({ space_id: spaceId, user_id: userId, access_level: accessLevel });
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.post(`/tasks/spaces/${spaceId}/members`, { user_id: userId, access_level: accessLevel });
+      } else {
+        const { error } = await tasksDb.from("space_members").insert({ space_id: spaceId, user_id: userId, access_level: accessLevel });
+        if (error) throw error;
+      }
     },
     onSuccess: refreshAfterMemberChange,
   });
 
   const updateMemberAccess = useMutation({
     mutationFn: async ({ memberId, accessLevel }: { memberId: string; accessLevel: AccessLevel }) => {
-      const { error } = await tasksDb.from("space_members").update({ access_level: accessLevel }).eq("id", memberId);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/members/${memberId}`, { access_level: accessLevel });
+      } else {
+        const { error } = await tasksDb.from("space_members").update({ access_level: accessLevel }).eq("id", memberId);
+        if (error) throw error;
+      }
     },
     onSuccess: refreshAfterMemberChange,
   });
 
   const removeMember = useMutation({
     mutationFn: async (memberId: string) => {
-      const { error } = await tasksDb.from("space_members").delete().eq("id", memberId);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.delete(`/tasks/members/${memberId}`);
+      } else {
+        const { error } = await tasksDb.from("space_members").delete().eq("id", memberId);
+        if (error) throw error;
+      }
     },
     onSuccess: refreshAfterMemberChange,
   });
@@ -243,8 +323,12 @@ export function useSpaceSettings(spaceId: string | undefined) {
   const setManager = useMutation({
     mutationFn: async (userId: string) => {
       if (!spaceId) throw new Error("no space id");
-      const { error } = await tasksDb.from("spaces").update({ manager_user_id: userId }).eq("id", spaceId);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/spaces/${spaceId}`, { manager_user_id: userId });
+      } else {
+        const { error } = await tasksDb.from("spaces").update({ manager_user_id: userId }).eq("id", spaceId);
+        if (error) throw error;
+      }
     },
     onSuccess: refreshAfterMemberChange,
   });
@@ -252,6 +336,11 @@ export function useSpaceSettings(spaceId: string | undefined) {
   const createOwnStatusSet = useMutation({
     mutationFn: async () => {
       if (!spaceId || !query.data) throw new Error("space not loaded");
+      if (API_ENABLED) {
+        // New set cloned from the statuses the space uses now, pointed at; one transaction.
+        await api.post(`/tasks/spaces/${spaceId}/status-set`);
+        return;
+      }
       const { data: newSet, error: setError } = await tasksDb
         .from("status_sets")
         .insert({ name: `${query.data.space.name} - حالات`, space_id: spaceId, is_default: false })
@@ -284,6 +373,16 @@ export function useSpaceSettings(spaceId: string | undefined) {
       const statusSetId = query.data.statuses[0]?.status_set_id ?? query.data.space.status_set_id;
       if (!statusSetId) throw new Error("لا توجد مجموعة حالات خاصة بهذه المساحة بعد");
       const maxSort = query.data.statuses.reduce((m, s) => Math.max(m, s.sort_order), -1);
+      if (API_ENABLED) {
+        await api.post("/tasks/statuses", {
+          status_set_id: statusSetId,
+          label: input.labelAr,
+          label_ar: input.labelAr,
+          category: input.category,
+          sort_order: maxSort + 1,
+        });
+        return;
+      }
       const { error } = await tasksDb.from("statuses").insert({
         status_set_id: statusSetId,
         label: input.labelAr,
@@ -298,16 +397,24 @@ export function useSpaceSettings(spaceId: string | undefined) {
 
   const updateStatus = useMutation({
     mutationFn: async ({ id, patch }: { id: string; patch: Partial<StatusRow> }) => {
-      const { error } = await tasksDb.from("statuses").update(patch).eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/statuses/${id}`, patch);
+      } else {
+        const { error } = await tasksDb.from("statuses").update(patch).eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
 
   const deleteStatus = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await tasksDb.from("statuses").delete().eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.delete(`/tasks/statuses/${id}`);
+      } else {
+        const { error } = await tasksDb.from("statuses").delete().eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
@@ -320,16 +427,24 @@ export function useSpaceSettings(spaceId: string | undefined) {
   const archiveSpace = useMutation({
     mutationFn: async () => {
       if (!spaceId) throw new Error("no space id");
-      const { error } = await tasksDb.from("spaces").update({ is_archived: true }).eq("id", spaceId);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/spaces/${spaceId}`, { is_archived: true });
+      } else {
+        const { error } = await tasksDb.from("spaces").update({ is_archived: true }).eq("id", spaceId);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
 
   const renameFolder = useMutation({
     mutationFn: async ({ id, name }: { id: string; name: string }) => {
-      const { error } = await tasksDb.from("folders").update({ name }).eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/folders/${id}`, { name });
+      } else {
+        const { error } = await tasksDb.from("folders").update({ name }).eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
@@ -342,6 +457,11 @@ export function useSpaceSettings(spaceId: string | undefined) {
   // which keeps them visible directly under the space.
   const archiveFolder = useMutation({
     mutationFn: async (id: string) => {
+      if (API_ENABLED) {
+        // Unfiles its boards, then archives it; one transaction.
+        await api.post(`/tasks/folders/${id}/archive`);
+        return;
+      }
       const { error: unfileError } = await tasksDb.from("boards").update({ folder_id: null }).eq("folder_id", id);
       if (unfileError) throw unfileError;
       const { error } = await tasksDb.from("folders").update({ is_archived: true }).eq("id", id);
@@ -358,22 +478,36 @@ export function useSpaceSettings(spaceId: string | undefined) {
       id: string;
       patch: Partial<{ name: string; zone_id: string | null; department_id: string | null; folder_id: string | null }>;
     }) => {
-      const { error } = await tasksDb.from("boards").update(patch).eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.patch(`/tasks/boards/${id}`, patch);
+      } else {
+        const { error } = await tasksDb.from("boards").update(patch).eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
 
   const deleteBoard = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await tasksDb.from("boards").delete().eq("id", id);
-      if (error) throw error;
+      if (API_ENABLED) {
+        await api.delete(`/tasks/boards/${id}`);
+      } else {
+        const { error } = await tasksDb.from("boards").delete().eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: invalidate,
   });
 
   const reorderBoards = useMutation({
     mutationFn: async (boards: { id: string; sortOrder: number }[]) => {
+      if (API_ENABLED) {
+        if (boards.length) {
+          await api.put("/tasks/boards/order", { rows: boards.map(({ id, sortOrder }) => ({ id, sort_order: sortOrder })) });
+        }
+        return;
+      }
       const results = await Promise.all(
         boards.map(({ id, sortOrder }) => tasksDb.from("boards").update({ sort_order: sortOrder }).eq("id", id)),
       );

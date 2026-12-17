@@ -3,6 +3,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { useNavigate } from "react-router-dom";
 import { Eye, EyeOff, Lock } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_AUTH } from "../../lib/apiClient";
 
 export default function ChangePasswordPage() {
   const [password, setPassword] = useState("");
@@ -39,6 +40,14 @@ export default function ChangePasswordPage() {
       if (password !== confirmPassword) {
         setError("كلمتا المرور غير متطابقتين");
         setLoading(false);
+        return;
+      }
+
+      if (API_AUTH) {
+        // The API also clears first_login and stamps change_password_at.
+        await api.post("/auth/password", { password });
+        await refreshUser();
+        navigate("/", { replace: true });
         return;
       }
 

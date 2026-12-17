@@ -1,8 +1,10 @@
 import { PostgrestError } from "@supabase/supabase-js";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import { contractorWithSpecializations } from "../../types/extended.type";
+import { ProjectExpenses, Projects } from "../../types/global.type";
 import { ProjectExpenseGroup } from "./vendors/useVendors";
 
 type ContractorData = {
@@ -13,9 +15,52 @@ type ContractorData = {
 export const supplyChainContractorKey = (contractorId: string) =>
   ["supply-chain", "contractor", contractorId] as const;
 
+type ExpenseWithProject = ProjectExpenses & {
+  projects: Pick<Projects, "id" | "name" | "serial_number"> | null;
+};
+
+function groupExpensesByProject(
+  expenses: ExpenseWithProject[],
+): ProjectExpenseGroup[] {
+  const groupMap = new Map<string, ProjectExpenseGroup>();
+  for (const expense of expenses) {
+    const project = expense.projects;
+    const projectId = project?.id ?? "unknown";
+
+    if (!groupMap.has(projectId)) {
+      groupMap.set(projectId, {
+        projectId,
+        projectName: project?.name ?? "مشروع غير معروف",
+        projectSerialNumber: project?.serial_number ?? null,
+        expenses: [],
+      });
+    }
+    const group = groupMap.get(projectId);
+    if (group) {
+      group.expenses.push(expense);
+    }
+  }
+
+  return Array.from(groupMap.values());
+}
+
 async function fetchSupplyChainContractor(
   contractorId: string,
 ): Promise<ContractorData> {
+  if (API_ENABLED) {
+    const [contractor, expenses] = await Promise.all([
+      api.get<{ data: contractorWithSpecializations }>(
+        `/contractors/${contractorId}`,
+      ),
+      api.get<{ data: ExpenseWithProject[] }>(
+        `/contractors/${contractorId}/expenses`,
+      ),
+    ]);
+    return {
+      contractor: contractor.data,
+      groupedExpenses: groupExpensesByProject(expenses.data),
+    };
+  }
   const { data, error } = await supabase
     .from("contractors")
     .select(
@@ -49,28 +94,9 @@ async function fetchSupplyChainContractor(
     throw expensesError;
   }
 
-  const groupMap = new Map<string, ProjectExpenseGroup>();
-  for (const expense of expensesData ?? []) {
-    const project = expense.projects;
-    const projectId = project?.id ?? "unknown";
-
-    if (!groupMap.has(projectId)) {
-      groupMap.set(projectId, {
-        projectId,
-        projectName: project?.name ?? "مشروع غير معروف",
-        projectSerialNumber: project?.serial_number ?? null,
-        expenses: [],
-      });
-    }
-    const group = groupMap.get(projectId);
-    if (group) {
-      group.expenses.push(expense);
-    }
-  }
-
   return {
     contractor: data as unknown as contractorWithSpecializations | null,
-    groupedExpenses: Array.from(groupMap.values()),
+    groupedExpenses: groupExpensesByProject(expensesData ?? []),
   };
 }
 

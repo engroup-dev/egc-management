@@ -1,6 +1,7 @@
 import { Dispatch, SetStateAction, useCallback } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../lib/supabaseClient";
+import { api, API_ENABLED, ApiError } from "../lib/apiClient";
 import { permissionsDb } from "../lib/permissionsDb";
 import { Employees, Projects } from "../types/global.type";
 import {
@@ -18,6 +19,9 @@ export function useEmployees() {
   } = useQuery({
     queryKey: ["employees"],
     queryFn: async () => {
+      if (API_ENABLED) {
+        return (await api.get<{ data: Employees[] }>("/employees")).data;
+      }
       const { data, error } = await supabase.from("employees").select("*");
       if (error) throw error;
       return (data ?? []) as Employees[];
@@ -41,6 +45,13 @@ export interface EmployeeSummary {
 async function fetchEmployeesBySpecialization(
   specializationId: string,
 ): Promise<EmployeeSummary[]> {
+  if (API_ENABLED) {
+    return (
+      await api.get<{ data: EmployeeSummary[] }>(
+        `/specialities/${specializationId}/employees`,
+      )
+    ).data;
+  }
   const { data, error } = await supabase
     .from("employee_specialities")
     .select("employee:employees(id, first_name, last_name, email)")
@@ -78,6 +89,13 @@ export function useEmployeesBySpecialization(
 async function fetchEmployeeCountsBySpecialization(): Promise<
   Record<string, number>
 > {
+  if (API_ENABLED) {
+    return (
+      await api.get<{ data: Record<string, number> }>(
+        "/employees/speciality-counts",
+      )
+    ).data;
+  }
   const { data, error } = await supabase
     .from("employee_specialities")
     .select("speciality_id");
@@ -112,6 +130,18 @@ export function useEmployeeCountsBySpecialization() {
 export const hrEmployeeKey = (id: string) => ["hr", "employee", id] as const;
 
 async function fetchEmployee(id: string): Promise<FullEmployee> {
+  if (API_ENABLED) {
+    // One call: certifications, documents, payroll, user_role and the team
+    // memberships (projects) come embedded.
+    try {
+      return (await api.get<{ data: FullEmployee }>(`/employees/${id}`)).data;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        throw new Error("Employee not found");
+      }
+      throw err;
+    }
+  }
   // 1) employee base + certifications + documents
   const { data: employeeData, error: employeeError } = await supabase
     .from("employees")

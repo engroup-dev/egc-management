@@ -2,8 +2,16 @@ import { PostgrestError } from "@supabase/supabase-js";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { TemplateItemRow } from "./types";
 import { computeNextSortOrder } from "./sortOrder";
+
+// asResult typed as these hooks' PostgrestError state; ApiError carries
+// the same code and message.
+const apiResult = <T = null>(call: Promise<{ data?: T } | null | undefined>) =>
+  asResult<T>(call) as Promise<
+    { data: T; error: null } | { data: null; error: PostgrestError }
+  >;
 
 export interface TemplateItemFormValues {
   name: string;
@@ -23,6 +31,14 @@ export const boqTemplateWorkItemsKey = (templateWorkId: string) =>
 async function fetchTemplateWorkItems(
   templateWorkId: string,
 ): Promise<TemplateItemRow[]> {
+  if (API_ENABLED) {
+    // Full rows; a few columns beyond TemplateItemRow ride along.
+    const { data } = await api.get<{ data: TemplateItemRow[] }>(
+      "/boq/template-items",
+      { query: { template_work_id: templateWorkId } },
+    );
+    return data ?? [];
+  }
   const { data, error } = await supabase
     .schema("boq")
     .from("template_items")
@@ -76,19 +92,30 @@ export function useCreateTemplateItem() {
     setLoading(true);
     setError(null);
 
-    const { data, error } = await supabase
-      .schema("boq")
-      .from("template_items")
-      .insert({
-        template_work_id: templateWorkId,
-        name: values.name,
-        unit: values.unit,
-        default_quantity: values.default_quantity,
-        default_unit_price: values.default_unit_price,
-        sort_order: computeNextSortOrder(siblings),
-      })
-      .select("*")
-      .single();
+    const { data, error } = API_ENABLED
+      ? await apiResult<TemplateItemRow & { template_work_id: string }>(
+          api.post("/boq/template-items", {
+            template_work_id: templateWorkId,
+            name: values.name,
+            unit: values.unit,
+            default_quantity: values.default_quantity,
+            default_unit_price: values.default_unit_price,
+            sort_order: computeNextSortOrder(siblings),
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("template_items")
+          .insert({
+            template_work_id: templateWorkId,
+            name: values.name,
+            unit: values.unit,
+            default_quantity: values.default_quantity,
+            default_unit_price: values.default_unit_price,
+            sort_order: computeNextSortOrder(siblings),
+          })
+          .select("*")
+          .single();
 
     setLoading(false);
     if (error) {
@@ -115,16 +142,25 @@ export function useUpdateTemplateItem() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("template_items")
-      .update({
-        name: values.name,
-        unit: values.unit,
-        default_quantity: values.default_quantity,
-        default_unit_price: values.default_unit_price,
-      })
-      .eq("id", templateItemId);
+    const { error } = API_ENABLED
+      ? await apiResult(
+          api.patch(`/boq/template-items/${templateItemId}`, {
+            name: values.name,
+            unit: values.unit,
+            default_quantity: values.default_quantity,
+            default_unit_price: values.default_unit_price,
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("template_items")
+          .update({
+            name: values.name,
+            unit: values.unit,
+            default_quantity: values.default_quantity,
+            default_unit_price: values.default_unit_price,
+          })
+          .eq("id", templateItemId);
 
     setLoading(false);
     if (error) {
@@ -148,11 +184,13 @@ export function useDeleteTemplateItem() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("template_items")
-      .delete()
-      .eq("id", templateItemId);
+    const { error } = API_ENABLED
+      ? await apiResult(api.delete(`/boq/template-items/${templateItemId}`))
+      : await supabase
+          .schema("boq")
+          .from("template_items")
+          .delete()
+          .eq("id", templateItemId);
 
     setLoading(false);
     if (error) {

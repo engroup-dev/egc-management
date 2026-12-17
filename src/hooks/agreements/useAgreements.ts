@@ -1,7 +1,8 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agreementsDb } from "../../lib/agreementsDb";
-import { supabase } from "../../lib/supabaseClient";
 import { uploadFile } from "../../lib/storage-client";
+import { publicFileUrl } from "../../lib/fileStorage";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import { normalizePhone } from "../../utils/agreements/rules";
 import { useAuthUserId } from "../permissions/useCan";
@@ -42,6 +43,16 @@ async function rpcOrThrow<T>(label: string, call: PromiseLike<{ data: T; error: 
   return data;
 }
 
+/** The Laravel API's {data} for one of the same functions (see egc-api AgreementController). */
+async function apiData<T>(label: string, call: Promise<{ data: T }>): Promise<T> {
+  try {
+    return (await call).data;
+  } catch (err) {
+    console.error(`${label} error:`, err);
+    throw err;
+  }
+}
+
 const keys = {
   all: (uid: string) => ["agreements", uid] as const,
   project: (uid: string, projectId: string) => ["agreements", uid, "project", projectId] as const,
@@ -63,10 +74,12 @@ export function useProjectAgreements(projectId: string) {
     queryKey: keys.project(userId ?? "", projectId),
     enabled: !!userId && !!projectId,
     queryFn: async () =>
-      (await rpcOrThrow(
-        "project_agreements",
-        agreementsDb.schema("contracts").rpc("project_agreements", { p_project_id: projectId }),
-      )) as AgreementSummary[],
+      API_ENABLED
+        ? apiData("project_agreements", api.get<{ data: AgreementSummary[] }>(`/projects/${projectId}/agreements`))
+        : ((await rpcOrThrow(
+            "project_agreements",
+            agreementsDb.schema("contracts").rpc("project_agreements", { p_project_id: projectId }),
+          )) as AgreementSummary[]),
   });
 }
 
@@ -76,10 +89,12 @@ export function useAgreementDetail(agreementId: string | null) {
     queryKey: keys.detail(userId ?? "", agreementId ?? ""),
     enabled: !!userId && !!agreementId,
     queryFn: async () =>
-      (await rpcOrThrow(
-        "agreement_detail",
-        agreementsDb.schema("contracts").rpc("agreement_detail", { p_agreement_id: agreementId ?? "" }),
-      )) as AgreementDetail | null,
+      API_ENABLED
+        ? apiData("agreement_detail", api.get<{ data: AgreementDetail | null }>(`/agreements/${agreementId}`))
+        : ((await rpcOrThrow(
+            "agreement_detail",
+            agreementsDb.schema("contracts").rpc("agreement_detail", { p_agreement_id: agreementId ?? "" }),
+          )) as AgreementDetail | null),
   });
 }
 
@@ -90,12 +105,17 @@ export function usePaymentPreview(agreementId: string | null) {
     enabled: !!userId && !!agreementId,
     ...TIERS.C,
     queryFn: async () =>
-      (await rpcOrThrow(
-        "agreement_payment_preview",
-        agreementsDb
-          .schema("contracts")
-          .rpc("agreement_payment_preview", { p_agreement_id: agreementId ?? "" }),
-      )) as PaymentPreview | null,
+      API_ENABLED
+        ? apiData(
+            "agreement_payment_preview",
+            api.get<{ data: PaymentPreview | null }>(`/agreements/${agreementId}/payment-preview`),
+          )
+        : ((await rpcOrThrow(
+            "agreement_payment_preview",
+            agreementsDb
+              .schema("contracts")
+              .rpc("agreement_payment_preview", { p_agreement_id: agreementId ?? "" }),
+          )) as PaymentPreview | null),
   });
 }
 
@@ -107,10 +127,15 @@ export function usePaymentHistory(paymentId: string | null, enabled = true) {
     enabled: enabled && !!userId && !!paymentId,
     ...TIERS.C,
     queryFn: async () =>
-      (await rpcOrThrow(
-        "payment_history",
-        agreementsDb.schema("contracts").rpc("payment_history", { p_payment_id: paymentId ?? "" }),
-      )) as PaymentHistory | null,
+      API_ENABLED
+        ? apiData(
+            "payment_history",
+            api.get<{ data: PaymentHistory | null }>(`/agreement-payments/${paymentId}/history`),
+          )
+        : ((await rpcOrThrow(
+            "payment_history",
+            agreementsDb.schema("contracts").rpc("payment_history", { p_payment_id: paymentId ?? "" }),
+          )) as PaymentHistory | null),
   });
 }
 
@@ -121,10 +146,15 @@ export function usePenalties(projectId: string | null) {
     queryKey: keys.penalties(userId ?? "", projectId),
     enabled: !!userId,
     queryFn: async () =>
-      (await rpcOrThrow(
-        "penalties_list",
-        agreementsDb.schema("contracts").rpc("penalties_list", { p_project_id: projectId }),
-      )) as PenaltyRow[],
+      API_ENABLED
+        ? apiData(
+            "penalties_list",
+            api.get<{ data: PenaltyRow[] }>("/penalties", { query: { project_id: projectId } }),
+          )
+        : ((await rpcOrThrow(
+            "penalties_list",
+            agreementsDb.schema("contracts").rpc("penalties_list", { p_project_id: projectId }),
+          )) as PenaltyRow[]),
   });
 }
 
@@ -137,13 +167,18 @@ export function useContractorProjectMoney(projectId: string, contractorId: strin
     enabled: !!userId && !!projectId && !!contractorId,
     ...TIERS.C,
     queryFn: async () =>
-      (await rpcOrThrow(
-        "contractor_project_money",
-        agreementsDb.schema("contracts").rpc("contractor_project_money", {
-          p_project_id: projectId,
-          p_contractor_id: contractorId ?? "",
-        }),
-      )) as ContractorProjectMoney,
+      API_ENABLED
+        ? apiData(
+            "contractor_project_money",
+            api.get<{ data: ContractorProjectMoney }>(`/projects/${projectId}/contractors/${contractorId}/money`),
+          )
+        : ((await rpcOrThrow(
+            "contractor_project_money",
+            agreementsDb.schema("contracts").rpc("contractor_project_money", {
+              p_project_id: projectId,
+              p_contractor_id: contractorId ?? "",
+            }),
+          )) as ContractorProjectMoney),
   });
 }
 
@@ -155,10 +190,12 @@ export function useProjectOldMoney(projectId: string) {
     queryKey: keys.oldMoney(userId ?? "", projectId),
     enabled: !!userId && !!projectId,
     queryFn: async () =>
-      (await rpcOrThrow(
-        "project_old_money",
-        agreementsDb.schema("contracts").rpc("project_old_money", { p_project_id: projectId }),
-      )) as ProjectOldMoney,
+      API_ENABLED
+        ? apiData("project_old_money", api.get<{ data: ProjectOldMoney }>(`/projects/${projectId}/old-money`))
+        : ((await rpcOrThrow(
+            "project_old_money",
+            agreementsDb.schema("contracts").rpc("project_old_money", { p_project_id: projectId }),
+          )) as ProjectOldMoney),
   });
 }
 
@@ -168,6 +205,11 @@ export const unitsQueryOptions = (activeOnly = true) =>
   queryOptions({
     queryKey: ["lookups", "units", activeOnly ? "active" : "all"],
     queryFn: async (): Promise<Unit[]> => {
+      if (API_ENABLED) {
+        return (
+          await api.get<{ data: Unit[] }>("/lookups/units", { query: { active: activeOnly ? 1 : 0 } })
+        ).data;
+      }
       let q = agreementsDb
         .schema("lookups")
         .from("units")
@@ -194,8 +236,7 @@ function useInvalidateAgreements() {
 }
 
 /** Public URL of an attachment's file (bucket "attachments" is public). */
-export const attachmentUrl = (path: string) =>
-  supabase.storage.from("attachments").getPublicUrl(path).data.publicUrl;
+export const attachmentUrl = (path: string) => publicFileUrl("attachments", path);
 
 export type AgreementFormValues = {
   title: string;
@@ -238,19 +279,34 @@ export function useCreateAgreement(projectId: string) {
     mutationFn: async (
       v: AgreementFormValues & { contractorId: string; contractorPhone: string; files: File[] },
     ) => {
-      const agreementId = (await rpcOrThrow(
-        "create_agreement",
-        agreementsDb.schema("contracts").rpc("create_agreement", {
-          p_project_id: projectId,
-          p_contractor_id: v.contractorId,
-          p_title: v.title.trim(),
-          p_description: v.description.trim() || null,
-          p_note: v.note.trim() || null,
-          p_items: cleanItems(v.items),
-          // only saved by the database when the contractor has no phone
-          p_contractor_phone: normalizePhone(v.contractorPhone) || null,
-        }),
-      )) as string;
+      const fields = {
+        title: v.title.trim(),
+        description: v.description.trim() || null,
+        note: v.note.trim() || null,
+        items: cleanItems(v.items),
+        // only saved by the database when the contractor has no phone
+        contractor_phone: normalizePhone(v.contractorPhone) || null,
+      };
+      const agreementId = API_ENABLED
+        ? await apiData(
+            "create_agreement",
+            api.post<{ data: string }>(`/projects/${projectId}/agreements`, {
+              contractor_id: v.contractorId,
+              ...fields,
+            }),
+          )
+        : ((await rpcOrThrow(
+            "create_agreement",
+            agreementsDb.schema("contracts").rpc("create_agreement", {
+              p_project_id: projectId,
+              p_contractor_id: v.contractorId,
+              p_title: fields.title,
+              p_description: fields.description,
+              p_note: fields.note,
+              p_items: fields.items,
+              p_contractor_phone: fields.contractor_phone,
+            }),
+          )) as string);
       const failedFiles = await uploadFiles("agreement", agreementId, v.files);
       return { agreementId, failedFiles };
     },
@@ -270,18 +326,29 @@ export function useAddAgreementFiles(agreementId: string) {
 export function useEditAgreement(agreementId: string) {
   const invalidate = useInvalidateAgreements();
   return useMutation({
-    mutationFn: async (v: AgreementFormValues) =>
-      (await rpcOrThrow(
+    mutationFn: async (v: AgreementFormValues) => {
+      const fields = {
+        title: v.title.trim(),
+        description: v.description.trim() || null,
+        note: v.note.trim() || null,
+        items: cleanItems(v.items),
+        change_note: v.changeNote.trim() || null,
+      };
+      if (API_ENABLED) {
+        return apiData("edit_agreement", api.patch<{ data: number }>(`/agreements/${agreementId}`, fields));
+      }
+      return (await rpcOrThrow(
         "edit_agreement",
         agreementsDb.schema("contracts").rpc("edit_agreement", {
           p_agreement_id: agreementId,
-          p_title: v.title.trim(),
-          p_description: v.description.trim() || null,
-          p_note: v.note.trim() || null,
-          p_items: cleanItems(v.items),
-          p_change_note: v.changeNote.trim() || null,
+          p_title: fields.title,
+          p_description: fields.description,
+          p_note: fields.note,
+          p_items: fields.items,
+          p_change_note: fields.change_note,
         }),
-      )) as number,
+      )) as number;
+    },
     onSuccess: invalidate,
   });
 }
@@ -298,6 +365,19 @@ export function useCreateAgreementPayment(agreementId: string) {
       bankHolderName: string;
     }) => {
       const bank = v.method === "bank";
+      if (API_ENABLED) {
+        return apiData(
+          "create_agreement_payment",
+          api.post<{ data: string }>(`/agreements/${agreementId}/payments`, {
+            amount: v.amount,
+            reason: v.reason.trim() || null,
+            method: v.method,
+            bank_name: bank ? v.bankName.trim() : null,
+            bank_number: bank ? v.bankNumber.trim() : null,
+            bank_holder_name: bank ? v.bankHolderName.trim() : null,
+          }),
+        );
+      }
       return (await rpcOrThrow(
         "create_agreement_payment",
         agreementsDb.schema("contracts").rpc("create_agreement_payment", {
@@ -323,15 +403,24 @@ export function useCreatePenalty(projectId: string) {
   const invalidate = useInvalidateAgreements();
   return useMutation({
     mutationFn: async (v: { contractorId: string; amount: number; reason: string; photos: File[] }) => {
-      const penaltyId = (await rpcOrThrow(
-        "create_penalty",
-        agreementsDb.schema("contracts").rpc("create_penalty", {
-          p_project_id: projectId,
-          p_contractor_id: v.contractorId,
-          p_amount: v.amount,
-          p_reason: v.reason.trim(),
-        }),
-      )) as string;
+      const penaltyId = API_ENABLED
+        ? await apiData(
+            "create_penalty",
+            api.post<{ data: string }>(`/projects/${projectId}/penalties`, {
+              contractor_id: v.contractorId,
+              amount: v.amount,
+              reason: v.reason.trim(),
+            }),
+          )
+        : ((await rpcOrThrow(
+            "create_penalty",
+            agreementsDb.schema("contracts").rpc("create_penalty", {
+              p_project_id: projectId,
+              p_contractor_id: v.contractorId,
+              p_amount: v.amount,
+              p_reason: v.reason.trim(),
+            }),
+          )) as string);
       const failedPhotos = await uploadFiles("contractor_penalty", penaltyId, v.photos);
       return { penaltyId, failedPhotos };
     },
@@ -344,6 +433,13 @@ export function useCancelPenalty() {
   const invalidate = useInvalidateAgreements();
   return useMutation({
     mutationFn: async (v: { penaltyId: string; reason: string }) => {
+      if (API_ENABLED) {
+        await apiData(
+          "cancel_penalty",
+          api.post<{ data: null }>(`/penalties/${v.penaltyId}/cancel`, { reason: v.reason.trim() }),
+        );
+        return;
+      }
       await rpcOrThrow(
         "cancel_penalty",
         agreementsDb

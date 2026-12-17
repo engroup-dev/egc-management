@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { ExistingGrant, GrantDiff } from "../../components/permissions/permissionModel";
 
 // =====================================================================
@@ -45,6 +46,12 @@ export function useGrants(
     initialData: options?.initialData,
     staleTime: 60 * 1000,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const res = await api.get<{ data: ExistingGrant[] }>(
+          `/permissions/grants/${layer}/${ownerId}`,
+        );
+        return res.data ?? [];
+      }
       const config = LAYERS[layer];
       const { data, error } = await permissionsDb
         .from(config.table)
@@ -85,6 +92,20 @@ export function useSaveGrants() {
 
   return useMutation({
     mutationFn: async ({ layer, ownerId, diff, grantedBy }: SaveArgs) => {
+      if (API_ENABLED) {
+        if (diff.deletes.length === 0 && diff.upserts.length === 0) return;
+        // One transaction on the server; granted_by is the signed-in user.
+        await api.put(`/permissions/grants/${layer}/${ownerId}`, {
+          deletes: diff.deletes,
+          upserts: diff.upserts.map((row) => ({
+            permission_id: row.permission_id,
+            allowed: row.allowed,
+            scope: row.scope,
+            note: row.note,
+          })),
+        });
+        return;
+      }
       const config = LAYERS[layer];
 
       if (diff.deletes.length > 0) {

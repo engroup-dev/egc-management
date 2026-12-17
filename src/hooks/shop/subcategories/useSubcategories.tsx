@@ -3,11 +3,17 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { Subcategories } from "../../../types/global.type";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { ShopSubcategoryFormValues } from "../../../types/schema/shop/subcategory.schema";
 
 export const shopSubcategoriesKey = ["shop", "subcategories"] as const;
 
 async function fetchShopSubcategories(): Promise<Subcategories[]> {
+  if (API_ENABLED) {
+    return (
+      (await api.get<{ data: Subcategories[] }>("/shop/subcategories")).data ?? []
+    );
+  }
   const { data, error } = await supabase.from("shop_subcategories").select("*");
   if (error) {
     console.error("Error fetching shop subcategories:", error);
@@ -45,15 +51,17 @@ export function useSubcategories() {
     setMutationError(null);
 
     try {
-      const { data, error: insertError } = await supabase
-        .from("shop_subcategories")
-        .insert([subcategory])
-        .select()
-        .single();
+      const { data, error: insertError } = API_ENABLED
+        ? await asResult<Subcategories>(api.post("/shop/subcategories", subcategory))
+        : await supabase
+            .from("shop_subcategories")
+            .insert([subcategory])
+            .select()
+            .single();
 
       if (insertError) {
         console.error("Error adding shop subcategory:", insertError);
-        setMutationError(insertError);
+        setMutationError(insertError as PostgrestError);
         return null;
       }
 
@@ -77,16 +85,23 @@ export function useSubcategories() {
       setActive(id, isActive);
 
       try {
-        const { data, error: updateError } = await supabase
-          .from("shop_subcategories")
-          .update({ is_active: isActive })
-          .eq("id", id)
-          .select()
-          .single();
+        // PATCH answers {ok}; re-read the row the Supabase path returned.
+        const { data, error: updateError } = API_ENABLED
+          ? await asResult<Subcategories>(
+              api
+                .patch(`/shop/subcategories/${id}`, { is_active: isActive })
+                .then(() => api.get<{ data: Subcategories }>(`/shop/subcategories/${id}`)),
+            )
+          : await supabase
+              .from("shop_subcategories")
+              .update({ is_active: isActive })
+              .eq("id", id)
+              .select()
+              .single();
 
         if (updateError) {
           console.error("Error toggling subcategory status:", updateError);
-          setMutationError(updateError);
+          setMutationError(updateError as PostgrestError);
           setActive(id, !isActive);
           return null;
         }

@@ -2,8 +2,9 @@ import { PostgrestError } from "@supabase/supabase-js";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dispatch, SetStateAction, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { TemplateWorkFull, WorkFull } from "./types";
-import { useBulkCreateItems } from "./useItems";
+import { deleteEach, useBulkCreateItems } from "./useItems";
 import { computeNextSortOrder } from "./sortOrder";
 
 export interface Work {
@@ -16,11 +17,25 @@ export interface Work {
   created_at: string;
 }
 
+// asResult typed as these hooks' PostgrestError state; ApiError carries
+// the same code and message.
+const apiResult = <T = null>(call: Promise<{ data?: T } | null | undefined>) =>
+  asResult<T>(call) as Promise<
+    { data: T; error: null } | { data: null; error: PostgrestError }
+  >;
+
 /**
  * Plain (non-hook) fetch for a single type's works + items, callable
  * on-demand outside of render (e.g. in parallel for several types/versions).
  */
 export async function fetchWorksForType(typeId: string): Promise<WorkFull[]> {
+  if (API_ENABLED) {
+    // Rows come with their items embedded, ordered by sort_order.
+    const { data } = await api.get<{ data: WorkFull[] }>("/boq/works", {
+      query: { type_id: typeId },
+    });
+    return data ?? [];
+  }
   const { data, error } = await supabase
     .schema("boq")
     .from("works")
@@ -91,17 +106,26 @@ export function useCreateWork() {
     setLoading(true);
     setError(null);
 
-    const { data, error } = await supabase
-      .schema("boq")
-      .from("works")
-      .insert({
-        type_id: typeId,
-        zone_id: zoneId,
-        name: values.name,
-        sort_order: computeNextSortOrder(siblings),
-      })
-      .select("*")
-      .single();
+    const { data, error } = API_ENABLED
+      ? await apiResult<Work>(
+          api.post("/boq/works", {
+            type_id: typeId,
+            zone_id: zoneId,
+            name: values.name,
+            sort_order: computeNextSortOrder(siblings),
+          }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("works")
+          .insert({
+            type_id: typeId,
+            zone_id: zoneId,
+            name: values.name,
+            sort_order: computeNextSortOrder(siblings),
+          })
+          .select("*")
+          .single();
 
     setLoading(false);
     if (error) {
@@ -130,6 +154,26 @@ export function useCreateWorkFromTemplate() {
   ) {
     setLoading(true);
     setError(null);
+
+    if (API_ENABLED) {
+      // One call: the server copies the template work's items from the DB.
+      const { data: work, error: workError } = await apiResult<Work>(
+        api.post("/boq/works/from-template", {
+          type_id: typeId,
+          zone_id: zoneId,
+          template_work_id: templateWork.id,
+          sort_order: computeNextSortOrder(siblings),
+        }),
+      );
+      setLoading(false);
+      if (workError) {
+        console.error("error creating work from template", workError);
+        setError(workError);
+        return { data: null, error: workError };
+      }
+      queryClient.invalidateQueries({ queryKey: ["boq"] });
+      return { data: work, error: null };
+    }
 
     const { data: work, error: workError } = await supabase
       .schema("boq")
@@ -184,11 +228,15 @@ export function useUpdateWork() {
     setLoading(true);
     setError(null);
 
-    const { error } = await supabase
-      .schema("boq")
-      .from("works")
-      .update({ name: values.name })
-      .eq("id", workId);
+    const { error } = API_ENABLED
+      ? await apiResult(
+          api.patch(`/boq/works/${workId}`, { name: values.name }),
+        )
+      : await supabase
+          .schema("boq")
+          .from("works")
+          .update({ name: values.name })
+          .eq("id", workId);
 
     setLoading(false);
     if (error) {
@@ -211,6 +259,18 @@ export function useDeleteWork() {
   async function deleteWork(work: WorkFull) {
     setLoading(true);
     setError(null);
+
+    if (API_ENABLED) {
+      // One call: the server deletes the work's items with it.
+      const { error } = await apiResult(api.delete(`/boq/works/${work.id}`));
+      setLoading(false);
+      if (error) {
+        setError(error);
+        return { error };
+      }
+      queryClient.invalidateQueries({ queryKey: ["boq"] });
+      return { error: null };
+    }
 
     const itemIds = work.items.map((i) => i.id);
 
@@ -256,6 +316,19 @@ export function useDeleteWorks() {
     setLoading(true);
     setError(null);
 
+    if (API_ENABLED) {
+      // The server deletes each work's items with it.
+      const { error } = await apiResult(deleteEach("/boq/works", workIds));
+      setLoading(false);
+      // Even after a failure: the works before it are already deleted.
+      queryClient.invalidateQueries({ queryKey: ["boq"] });
+      if (error) {
+        setError(error);
+        return { error };
+      }
+      return { error: null };
+    }
+
     const items = await supabase.schema("boq").from("items").delete().in("work_id", workIds);
     if (items.error) {
       setError(items.error);
@@ -295,12 +368,21 @@ export function useCopyWorks() {
     setError(null);
     let sort = computeNextSortOrder(params.siblings);
     for (const work of params.works) {
-      const { data: newWork, error: workError } = await supabase
-        .schema("boq")
-        .from("works")
-        .insert({ type_id: params.typeId, zone_id: params.zoneId, name: work.name, sort_order: sort })
-        .select("id")
-        .single();
+      const { data: newWork, error: workError } = API_ENABLED
+        ? await apiResult(
+            api.post<{ data: { id: string } }>("/boq/works", {
+              type_id: params.typeId,
+              zone_id: params.zoneId,
+              name: work.name,
+              sort_order: sort,
+            }),
+          )
+        : await supabase
+            .schema("boq")
+            .from("works")
+            .insert({ type_id: params.typeId, zone_id: params.zoneId, name: work.name, sort_order: sort })
+            .select("id")
+            .single();
       if (workError || !newWork) {
         setError(workError);
         setLoading(false);
@@ -320,7 +402,19 @@ export function useCopyWorks() {
           created_by: params.createdBy,
         }));
       if (items.length > 0) {
-        const { error: itemsError } = await supabase.schema("boq").from("items").insert(items);
+        const { error: itemsError } = API_ENABLED
+          ? await apiResult(
+              api.post(`/boq/works/${newWork.id}/items`, {
+                rows: items.map(({ name, unit, quantity, unit_price, sort_order }) => ({
+                  name,
+                  unit,
+                  quantity,
+                  unit_price,
+                  sort_order,
+                })),
+              }),
+            )
+          : await supabase.schema("boq").from("items").insert(items);
         if (itemsError) {
           setError(itemsError);
           setLoading(false);

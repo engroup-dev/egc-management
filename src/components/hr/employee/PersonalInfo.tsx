@@ -1,4 +1,5 @@
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { FullEmployee } from "../../../types/extended.type";
 import AddressCard, { AddressValues } from "./cards/AddressCard";
 import BankInformationCard, { BankValues } from "./cards/BankInformationCard";
@@ -15,10 +16,12 @@ interface PersonalInfoProps {
 
 const PersonalInfo = ({ employee, onUpdated }: PersonalInfoProps) => {
   const handleSaveBasic = async (data: BasicInfoValues) => {
-    const { error } = await supabase
-      .from("employees")
-      .update(data)
-      .eq("id", employee.id);
+    const { error } = API_ENABLED
+      ? await asResult(api.patch(`/employees/${employee.id}`, data))
+      : await supabase
+          .from("employees")
+          .update(data)
+          .eq("id", employee.id);
 
     if (error) {
       console.error(error);
@@ -32,10 +35,12 @@ const PersonalInfo = ({ employee, onUpdated }: PersonalInfoProps) => {
   };
 
   const handleSaveAddress = async (data: AddressValues) => {
-    const { error } = await supabase
-      .from("employees")
-      .update(data)
-      .eq("id", employee.id);
+    const { error } = API_ENABLED
+      ? await asResult(api.patch(`/employees/${employee.id}`, data))
+      : await supabase
+          .from("employees")
+          .update(data)
+          .eq("id", employee.id);
 
     if (error) {
       console.error(error);
@@ -53,6 +58,19 @@ const PersonalInfo = ({ employee, onUpdated }: PersonalInfoProps) => {
         certification: (c.certification || "").trim(),
       }))
       .filter((c) => c.certification.length > 0);
+
+    if (API_ENABLED) {
+      // Replaces the set: rows with an id are kept/updated, missing ones
+      // deleted, new ones inserted.
+      await api.put(`/employees/${employee.id}/certifications`, {
+        certifications: rows.map(({ id, certification }) => ({
+          id,
+          certification,
+        })),
+      });
+      await onUpdated();
+      return;
+    }
 
     // 2) upsert (تحديث + إضافة)
     const { error: upsertError } = await supabase
@@ -92,20 +110,24 @@ const PersonalInfo = ({ employee, onUpdated }: PersonalInfoProps) => {
   };
 
   const handleSaveEmergency = async (data: EmergencyContactValues) => {
-    const { error } = await supabase
-      .from("employees")
-      .update(data)
-      .eq("id", employee.id);
+    const { error } = API_ENABLED
+      ? await asResult(api.patch(`/employees/${employee.id}`, data))
+      : await supabase
+          .from("employees")
+          .update(data)
+          .eq("id", employee.id);
 
     if (error) throw error;
 
     await onUpdated();
   };
   const handleSaveBank = async (data: BankValues) => {
-    const { error } = await supabase
-      .from("employees")
-      .update(data)
-      .eq("id", employee.id);
+    const { error } = API_ENABLED
+      ? await asResult(api.patch(`/employees/${employee.id}`, data))
+      : await supabase
+          .from("employees")
+          .update(data)
+          .eq("id", employee.id);
 
     if (error) throw error;
 

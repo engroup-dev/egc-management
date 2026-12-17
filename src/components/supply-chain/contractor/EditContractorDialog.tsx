@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { contractorWithSpecializations } from "../../../types/extended.type";
 import { useSpecializations } from "../../../hooks/useSpecializations";
 import Button from "../../ui/Button";
@@ -104,6 +105,27 @@ const EditContractorDialog = ({
     setSaving(true);
     setError(null);
     try {
+      if (API_ENABLED) {
+        // One request: the fields plus the full speciality set.
+        await api.patch(`/contractors/${contractor.id}`, {
+          first_name: firstName.trim(),
+          last_name: lastName.trim() || null,
+          email: email.trim() || null,
+          phone_number: phoneNumber.trim() || null,
+          whatsapp_number: whatsappNumber.trim() || null,
+          status,
+          speciality_ids: Array.from(
+            new Set(
+              [mainSpecializationId, ...additionalSpecializationIds].filter(
+                Boolean,
+              ),
+            ),
+          ),
+        });
+        onSuccess();
+        return;
+      }
+
       const { error: updateError } = await supabase
         .from("contractors")
         .update({

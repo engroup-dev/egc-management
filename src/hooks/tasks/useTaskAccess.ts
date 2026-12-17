@@ -1,5 +1,6 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { TIERS } from "../../lib/queryClient";
 import { useAuthUserId } from "../permissions/useCan";
 
@@ -89,6 +90,9 @@ export function useMyTaskAccess(): {
     enabled: !!userId,
     ...TIERS.B,
     queryFn: async () => {
+      if (API_ENABLED) {
+        return (await api.get<{ data: MyTaskAccess }>("/tasks/access")).data;
+      }
       const { data, error } = await tasksRpc().rpc("my_access");
       if (error) throw new Error(error.message);
       return data as MyTaskAccess;
@@ -148,6 +152,10 @@ export function useTaskCaps(taskId: string | undefined): {
     enabled: !!userId && !!taskId,
     ...TIERS.E,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: TaskCapsRow[] }>("/tasks/caps", { ids: [taskId] });
+        return (data ?? [])[0] ?? null;
+      }
       const { data, error } = await tasksRpc().rpc("task_caps", { p_ids: [taskId] });
       if (error) throw new Error(error.message);
       return ((data as TaskCapsRow[] | null) ?? [])[0] ?? null;

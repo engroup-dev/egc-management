@@ -5,6 +5,7 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PostgrestError } from "@supabase/supabase-js";
 import { Categories, Divisions } from "../../../types/global.type";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { shopDivisionsKey } from "./useDivisions";
 
 type DivisionData = {
@@ -16,6 +17,14 @@ export const shopDivisionKey = (id: string) =>
   ["shop", "division", id] as const;
 
 async function fetchShopDivision(id: string): Promise<DivisionData> {
+  if (API_ENABLED) {
+    // Sequential like the Supabase path: a missing division throws first.
+    const division = await api.get<{ data: Divisions }>(`/shop/divisions/${id}`);
+    const categories = await api.get<{ data: Categories[] }>("/shop/categories", {
+      query: { division_id: id },
+    });
+    return { division: division.data, categories: categories.data ?? [] };
+  }
   const { data, error } = await supabase
     .from("shop_divisions")
     .select("*")
@@ -74,16 +83,23 @@ export function useDivision(id: string) {
     setMutationError(null);
 
     try {
-      const { data, error: updateError } = await supabase
-        .from("shop_divisions")
-        .update(updates)
-        .eq("id", id)
-        .select()
-        .single();
+      // PATCH answers {ok}; re-read the row the Supabase path returned.
+      const { data, error: updateError } = API_ENABLED
+        ? await asResult<Divisions>(
+            api
+              .patch(`/shop/divisions/${id}`, updates)
+              .then(() => api.get<{ data: Divisions }>(`/shop/divisions/${id}`)),
+          )
+        : await supabase
+            .from("shop_divisions")
+            .update(updates)
+            .eq("id", id)
+            .select()
+            .single();
 
       if (updateError) {
         console.error("Error updating shop division:", updateError);
-        setMutationError(updateError);
+        setMutationError(updateError as PostgrestError);
         return null;
       }
 
@@ -104,14 +120,13 @@ export function useDivision(id: string) {
     setMutationError(null);
 
     try {
-      const { error: deleteError } = await supabase
-        .from("shop_divisions")
-        .delete()
-        .eq("id", id);
+      const { error: deleteError } = API_ENABLED
+        ? await asResult(api.delete(`/shop/divisions/${id}`))
+        : await supabase.from("shop_divisions").delete().eq("id", id);
 
       if (deleteError) {
         console.error("Error deleting shop division:", deleteError);
-        setMutationError(deleteError);
+        setMutationError(deleteError as PostgrestError);
         return false;
       }
 

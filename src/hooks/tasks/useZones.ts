@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { useAuth } from "../useAuth";
 import type { ScheduleMove } from "./useTaskSchedule";
 
@@ -70,12 +71,94 @@ export function invalidateZoneViews(queryClient: ReturnType<typeof useQueryClien
   queryClient.invalidateQueries({ queryKey: ["task-detail"] });
 }
 
+interface ZoneSpanRow {
+  board_id: string;
+  board_name: string;
+  zone_id: string | null;
+  zone_name: string | null;
+  sort_order: number;
+  first_start: string | null;
+  last_due: string | null;
+  task_count: number;
+  open_count: number;
+}
+
+const toZoneSpan = (r: ZoneSpanRow): ZoneSpan => ({
+  boardId: r.board_id,
+  boardName: r.board_name,
+  zoneId: r.zone_id,
+  zoneName: r.zone_name,
+  sortOrder: r.sort_order,
+  firstStart: r.first_start,
+  lastDue: r.last_due,
+  taskCount: r.task_count,
+  openCount: r.open_count,
+});
+
+/**
+ * GET /tasks/spaces/{id}/zone-spans; when it has nothing, the same fallback
+ * as below built from GET /tasks/sidebar narrowed to the space (its live
+ * boards, their live tasks' dates and zone names).
+ */
+async function fetchZoneSpansFromApi(spaceId: string): Promise<ZoneSpan[]> {
+  try {
+    const { data } = await api.get<{ data: ZoneSpanRow[] }>(`/tasks/spaces/${spaceId}/zone-spans`);
+    if (Array.isArray(data) && data.length > 0) return data.map(toZoneSpan);
+  } catch {
+    // Fall back to the boards themselves
+  }
+
+  try {
+    const qs = new URLSearchParams([["space_ids[]", spaceId]]).toString();
+    const { data } = await api.get<{
+      data: {
+        boards: { id: string; name: string; zone_id: string | null; sort_order: number | null; space_id: string }[];
+        board_tasks: { board_id: string; start_date: string | null; due_date: string | null }[];
+        zones: { id: string; name: string }[];
+      };
+    }>(`/tasks/sidebar?${qs}`);
+    const zoneMap = new Map(data.zones.map((z) => [z.id, z.name]));
+    const tasksByBoard = new Map<string, { start_date: string | null; due_date: string | null }[]>();
+    for (const t of data.board_tasks) {
+      const list = tasksByBoard.get(t.board_id) ?? [];
+      list.push(t);
+      tasksByBoard.set(t.board_id, list);
+    }
+    return data.boards
+      .filter((b) => b.space_id === spaceId)
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+      .map((b) => {
+        const bTasks = tasksByBoard.get(b.id) ?? [];
+        let firstStart: string | null = null;
+        let lastDue: string | null = null;
+        for (const t of bTasks) {
+          if (t.start_date && (!firstStart || t.start_date < firstStart)) firstStart = t.start_date;
+          if (t.due_date && (!lastDue || t.due_date > lastDue)) lastDue = t.due_date;
+        }
+        return {
+          boardId: b.id,
+          boardName: b.name,
+          zoneId: b.zone_id,
+          zoneName: (b.zone_id ? zoneMap.get(b.zone_id) : null) ?? b.name,
+          sortOrder: b.sort_order ?? 0,
+          firstStart,
+          lastDue,
+          taskCount: bTasks.length,
+          openCount: bTasks.length,
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
 /** The space's real boards in order with their dates; `zones` are the ones bound to a zone. */
 export function useSpaceZones(spaceId: string | undefined) {
   const query = useQuery({
     queryKey: ["space-zones", spaceId],
     enabled: !!spaceId,
     queryFn: async (): Promise<ZoneSpan[]> => {
+      if (API_ENABLED) return fetchZoneSpansFromApi(spaceId as string);
       try {
         const { data, error } = await supabase.schema("tasks").rpc("space_zone_spans", { p_space_id: spaceId as string });
         if (!error && data && Array.isArray(data) && data.length > 0) {
@@ -185,6 +268,10 @@ export function useZoneChainGroups(spaceId: string | undefined, enabled = true) 
     queryKey: ["zone-chain-groups", spaceId],
     enabled: !!spaceId && enabled,
     queryFn: async (): Promise<ChainGroup[]> => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: ChainGroup[] | null }>(`/tasks/spaces/${spaceId}/zone-chain-groups`);
+        return data ?? [];
+      }
       const { data, error } = await supabase.schema("tasks").rpc("zone_chain_groups", { p_space_id: spaceId as string });
       if (error) throw error;
       return (data as unknown as ChainGroup[]) ?? [];
@@ -197,6 +284,13 @@ export function useSyncZoneChain(spaceId: string | undefined) {
   const queryClient = useQueryClient();
   const sync = useMutation({
     mutationFn: async ({ keys, dryRun }: { keys: string[]; dryRun: boolean }): Promise<ChainResult> => {
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: ChainResult }>(`/tasks/spaces/${spaceId}/sync-zone-chain`, {
+          keys,
+          dry_run: dryRun,
+        });
+        return data;
+      }
       const { data, error } = await supabase
         .schema("tasks")
         .rpc("sync_zone_chain", { p_space_id: spaceId as string, p_keys: keys, p_dry_run: dryRun });
@@ -226,6 +320,17 @@ export function useCopyTasksToBoards() {
       startDate?: string | null;
       dryRun?: boolean;
     }): Promise<CopyResult> => {
+      if (API_ENABLED) {
+        // One transaction server-side.
+        const { data } = await api.post<{ data: CopyResult }>("/tasks/copy-to-boards", {
+          source_board_id: sourceBoardId,
+          task_ids: taskIds,
+          target_board_ids: targetBoardIds,
+          start_date: startDate,
+          dry_run: dryRun,
+        });
+        return data;
+      }
       const run = () =>
         supabase.schema("tasks").rpc("copy_tasks_to_boards", {
           p_source_board_id: sourceBoardId,
@@ -273,6 +378,17 @@ export function useZoneActions(spaceId: string | undefined) {
       name: string;
       copyFrom?: { boardId: string; taskIds: string[] };
     }) => {
+      if (API_ENABLED) {
+        // Zone, board at the end of the space and the optional copy, one transaction.
+        const { data } = await api.post<{ data: string }>(`/tasks/spaces/${spaceId}/zone-boards`, {
+          project_id: projectId,
+          name,
+          ...(copyFrom && copyFrom.taskIds.length
+            ? { copy_from: { board_id: copyFrom.boardId, task_ids: copyFrom.taskIds } }
+            : {}),
+        });
+        return data;
+      }
       const { data: zone, error: zoneError } = await supabase
         .schema("boq")
         .from("zones")
@@ -322,12 +438,20 @@ export function useZoneActions(spaceId: string | undefined) {
   const renameZone = useMutation({
     mutationFn: async ({ zone, name }: { zone: ZoneSpan; name: string }) => {
       if (zone.zoneId) {
-        const { error } = await supabase.schema("boq").from("zones").update({ name }).eq("id", zone.zoneId);
-        if (error) throw error;
+        if (API_ENABLED) {
+          await api.patch(`/tasks/zones/${zone.zoneId}`, { name });
+        } else {
+          const { error } = await supabase.schema("boq").from("zones").update({ name }).eq("id", zone.zoneId);
+          if (error) throw error;
+        }
       }
       if (!zone.zoneId || zone.boardName === zone.zoneName) {
-        const { error } = await tasksDb.from("boards").update({ name }).eq("id", zone.boardId);
-        if (error) throw error;
+        if (API_ENABLED) {
+          await api.patch(`/tasks/boards/${zone.boardId}`, { name });
+        } else {
+          const { error } = await tasksDb.from("boards").update({ name }).eq("id", zone.boardId);
+          if (error) throw error;
+        }
       }
     },
     onSuccess: afterChange,
@@ -343,6 +467,10 @@ export function useZoneActions(spaceId: string | undefined) {
       const order = zones.map((z) => z.boardId);
       [order[i], order[j]] = [order[j], order[i]];
       const base = Math.min(...zones.map((z) => z.sortOrder));
+      if (API_ENABLED) {
+        await api.put("/tasks/boards/order", { rows: order.map((id, k) => ({ id, sort_order: base + k })) });
+        return;
+      }
       for (let k = 0; k < order.length; k++) {
         const { error } = await tasksDb.from("boards").update({ sort_order: base + k }).eq("id", order[k]);
         if (error) throw error;
@@ -353,6 +481,10 @@ export function useZoneActions(spaceId: string | undefined) {
 
   const archiveZoneBoard = useMutation({
     mutationFn: async ({ boardId }: { boardId: string }) => {
+      if (API_ENABLED) {
+        await api.patch(`/tasks/boards/${boardId}`, { is_archived: true });
+        return;
+      }
       const { error } = await tasksDb.from("boards").update({ is_archived: true }).eq("id", boardId);
       if (error) throw error;
     },

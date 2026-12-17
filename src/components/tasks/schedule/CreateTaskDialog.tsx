@@ -20,6 +20,8 @@ import {
 } from "../board/workingDays";
 import { dateToDayOffset, dayOffsetLabel, dayOffsetToDate } from "../board/templateDates";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
+import { apiRpcResult } from "../../../lib/apiRpc";
 import { useAuth } from "../../../hooks/useAuth";
 import { useAssignablePeople } from "../../../hooks/tasks/useAssignablePeople";
 import { useTaskTypeOptions } from "../../../hooks/tasks/useTaskTypeOptions";
@@ -206,21 +208,30 @@ export default function CreateTaskDialog({ boardId, parentTaskId = null, title: 
       // type and assignee: plain writes on the new task (the RPC only schedules)
       const tasksDb = supabase.schema("tasks");
       const extras: PromiseLike<{ error: unknown }>[] = [];
-      if (taskTypeId) extras.push(tasksDb.from("tasks").update({ task_type_id: taskTypeId }).eq("id", result.task.id));
+      if (taskTypeId)
+        extras.push(
+          API_ENABLED
+            ? asResult(api.patch(`/tasks/${result.task.id}`, { task_type_id: taskTypeId }))
+            : tasksDb.from("tasks").update({ task_type_id: taskTypeId }).eq("id", result.task.id),
+        );
       if (assigneeId && !plain)
         extras.push(
-          tasksDb.from("task_assignees").insert({ task_id: result.task.id, user_id: assigneeId, assigned_by: user?.id ?? null }),
+          API_ENABLED
+            ? asResult(api.post("/tasks/assignees/bulk", { task_ids: [result.task.id], add: [assigneeId], remove: [] }))
+            : tasksDb.from("task_assignees").insert({ task_id: result.task.id, user_id: assigneeId, assigned_by: user?.id ?? null }),
         );
       for (const { error } of await Promise.all(extras)) if (error) emitTaskError(extractErrorMessage(error));
       // a project task → the engineers' phone (home / upcoming) + their
       // notification; after the assignee is saved. Before migration
       // 20261208100000 runs the call just fails and the task stays as is.
       if (!plain) {
-        const { error: publishError } = await (
-          supabase as unknown as {
-            rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: unknown }>;
-          }
-        ).rpc("publish_desktop_task", { p_task_id: result.task.id });
+        const { error: publishError } = API_ENABLED
+          ? await apiRpcResult("publish_desktop_task", { p_task_id: result.task.id })
+          : await (
+              supabase as unknown as {
+                rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: unknown }>;
+              }
+            ).rpc("publish_desktop_task", { p_task_id: result.task.id });
         if (publishError) console.warn("publish_desktop_task", publishError);
       }
       if (!addAnother) {

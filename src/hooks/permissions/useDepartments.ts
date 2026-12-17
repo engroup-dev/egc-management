@@ -1,6 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { permissionsDb } from "../../lib/permissionsDb";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED, ApiError } from "../../lib/apiClient";
 import type { DepartmentRow } from "../../types/permissions.types";
 
 export const DEPARTMENTS_KEY = ["departments"];
@@ -17,6 +18,11 @@ export const departmentsQueryOptions = () =>
   queryOptions<DepartmentWithCount[]>({
     queryKey: DEPARTMENTS_KEY,
     queryFn: async () => {
+      if (API_ENABLED) {
+        // Counted on the server, ordered by name.
+        const res = await api.get<{ data: DepartmentWithCount[] }>("/departments");
+        return res.data ?? [];
+      }
       const { data: departments, error } = await permissionsDb
         .from("departments")
         .select("*")
@@ -53,6 +59,16 @@ export function useDepartment(id: string | undefined) {
     queryKey: departmentKey(id ?? "none"),
     enabled: Boolean(id),
     queryFn: async () => {
+      if (API_ENABLED) {
+        try {
+          const res = await api.get<{ data: DepartmentRow }>(`/departments/${id}`);
+          return res.data ?? null;
+        } catch (err) {
+          // Missing row is null, as maybeSingle() gave.
+          if (err instanceof ApiError && err.status === 404) return null;
+          throw err;
+        }
+      }
       const { data, error } = await permissionsDb
         .from("departments")
         .select("*")
@@ -83,6 +99,15 @@ export function useCreateDepartment() {
 
   return useMutation({
     mutationFn: async (input: NewDepartment) => {
+      if (API_ENABLED) {
+        // The server trims and uppercases too.
+        const res = await api.post<{ data: DepartmentRow }>("/departments", {
+          name: input.name.trim(),
+          name_ar: input.name_ar.trim() || null,
+          code: input.code.trim().toUpperCase(),
+        });
+        return res.data;
+      }
       const { data, error } = await permissionsDb
         .from("departments")
         .insert({
@@ -113,6 +138,12 @@ export function useDepartmentMembers(departmentId: string | undefined) {
     queryKey: departmentMembersKey(departmentId ?? "none"),
     enabled: Boolean(departmentId),
     queryFn: async () => {
+      if (API_ENABLED) {
+        const res = await api.get<{ data: DepartmentMember[] }>(
+          `/departments/${departmentId}/members`,
+        );
+        return res.data ?? [];
+      }
       const { data: employees, error } = await permissionsDb
         .from("employees")
         .select("id")
@@ -157,6 +188,12 @@ export function useSetEmployeeDepartment() {
       employeeId: string;
       departmentId: string | null;
     }) => {
+      if (API_ENABLED) {
+        await api.put(`/employees/${employeeId}/department`, {
+          department_id: departmentId,
+        });
+        return;
+      }
       const { error } = await permissionsDb
         .from("employees")
         .update({ department_id: departmentId })
@@ -192,6 +229,14 @@ export function useAssignableStaff() {
   return useQuery<AssignableStaff[]>({
     queryKey: ["assignable-staff"],
     queryFn: async () => {
+      if (API_ENABLED) {
+        const res = await api.get<{ data: AssignableStaff[] }>(
+          "/departments/assignable-staff",
+        );
+        return [...(res.data ?? [])].sort((a, b) =>
+          a.full_name.localeCompare(b.full_name, "ar"),
+        );
+      }
       const { data: employees, error } = await permissionsDb
         .from("employees")
         .select("id, department_id");
@@ -250,6 +295,12 @@ export function useEmployeeDepartment(employeeId: string | undefined) {
     queryKey: ["employee-department", employeeId ?? "none"],
     enabled: Boolean(employeeId),
     queryFn: async () => {
+      if (API_ENABLED) {
+        const res = await api.get<{ data: { id: string; name: string } | null }>(
+          `/employees/${employeeId}/department`,
+        );
+        return res.data ?? null;
+      }
       const { data: employee, error } = await permissionsDb
         .from("employees")
         .select("department_id")

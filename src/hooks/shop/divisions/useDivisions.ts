@@ -3,11 +3,15 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Divisions } from "../../../types/global.type";
 import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { ShopDivisionFormValues } from "../../../types/schema/shop/division.schema";
 
 export const shopDivisionsKey = ["shop", "divisions"] as const;
 
 async function fetchShopDivisions(): Promise<Divisions[]> {
+  if (API_ENABLED) {
+    return (await api.get<{ data: Divisions[] }>("/shop/divisions")).data ?? [];
+  }
   const { data, error } = await supabase.from("shop_divisions").select("*");
   if (error) {
     console.error("Error fetching shop divisions:", error);
@@ -42,15 +46,17 @@ export function useDivisions() {
     setMutationError(null);
 
     try {
-      const { data, error: insertError } = await supabase
-        .from("shop_divisions")
-        .insert([division])
-        .select()
-        .single();
+      const { data, error: insertError } = API_ENABLED
+        ? await asResult<Divisions>(api.post("/shop/divisions", division))
+        : await supabase
+            .from("shop_divisions")
+            .insert([division])
+            .select()
+            .single();
 
       if (insertError) {
         console.error("Error adding shop division:", insertError);
-        setMutationError(insertError);
+        setMutationError(insertError as PostgrestError);
         return null;
       }
 
@@ -75,16 +81,23 @@ export function useDivisions() {
     setActive(id, isActive);
 
     try {
-      const { data, error: updateError } = await supabase
-        .from("shop_divisions")
-        .update({ is_active: isActive })
-        .eq("id", id)
-        .select()
-        .single();
+      // PATCH answers {ok}; re-read the row the Supabase path returned.
+      const { data, error: updateError } = API_ENABLED
+        ? await asResult<Divisions>(
+            api
+              .patch(`/shop/divisions/${id}`, { is_active: isActive })
+              .then(() => api.get<{ data: Divisions }>(`/shop/divisions/${id}`)),
+          )
+        : await supabase
+            .from("shop_divisions")
+            .update({ is_active: isActive })
+            .eq("id", id)
+            .select()
+            .single();
 
       if (updateError) {
         console.error("Error toggling division status:", updateError);
-        setMutationError(updateError);
+        setMutationError(updateError as PostgrestError);
         // revert on failure
         setActive(id, !isActive);
         return null;

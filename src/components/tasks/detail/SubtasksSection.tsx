@@ -3,7 +3,28 @@ import { Plus } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { StatusRow } from "../../../hooks/tasks/useTaskBoard";
 import { supabase } from "../../../lib/supabaseClient";
+import { api, API_ENABLED, asResult } from "../../../lib/apiClient";
 import { formatCurrency } from "../../../utils/helpper";
+
+type ItemRow = {
+  id: string;
+  agreement_id: string;
+  description: string | null;
+  quantity: number | null;
+  unit_price: number | null;
+};
+
+/** These agreement items through the API (150 ids a call), or every one the user sees. */
+async function fetchItemsFromApi(ids?: string[]): Promise<{ data: ItemRow[] | null }> {
+  if (!ids) return asResult(api.get<{ data: ItemRow[] }>("/agreement-items"));
+  const items: ItemRow[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const query = new URLSearchParams(ids.slice(i, i + 150).map((id) => ["ids[]", id]));
+    const { data } = await asResult(api.get<{ data: ItemRow[] }>(`/agreement-items?${query}`));
+    items.push(...(data ?? []));
+  }
+  return { data: items };
+}
 
 interface SubtasksSectionProps {
   basePath: string;
@@ -24,22 +45,31 @@ export default function SubtasksSection({ basePath, subtasks, onOpenAdd, canAdd 
     enabled: subtaskIds.length > 0,
     queryFn: async () => {
       // 1. Direct links in task_links
-      const { data: links } = await supabase
-        .schema("tasks")
-        .from("task_links")
-        .select("task_id, record_id")
-        .in("task_id", subtaskIds)
-        .eq("record_type", "contract");
+      const { data: links } = API_ENABLED
+        ? await asResult(
+            api.post<{ data: { task_id: string; record_id: string }[] }>("/tasks/links/lookup", {
+              task_ids: subtaskIds,
+              record_type: "contract",
+            }),
+          )
+        : await supabase
+            .schema("tasks")
+            .from("task_links")
+            .select("task_id, record_id")
+            .in("task_id", subtaskIds)
+            .eq("record_type", "contract");
 
       const amountByTaskId: Record<string, number> = {};
 
       if (links && links.length > 0) {
         const itemIds = links.map((l) => l.record_id);
-        const { data: items } = await supabase
-          .schema("contracts")
-          .from("agreement_items")
-          .select("id, quantity, unit_price")
-          .in("id", itemIds);
+        const { data: items } = API_ENABLED
+          ? await fetchItemsFromApi(itemIds)
+          : await supabase
+              .schema("contracts")
+              .from("agreement_items")
+              .select("id, quantity, unit_price")
+              .in("id", itemIds);
 
         const itemMap = new Map((items ?? []).map((it) => [it.id, (it.quantity ?? 1) * (it.unit_price ?? 0)]));
         for (const l of links) {
@@ -53,10 +83,12 @@ export default function SubtasksSection({ basePath, subtasks, onOpenAdd, canAdd 
       // 2. SMART AUTO-MATCH for subtasks without an amount yet
       const unlinkedSubtasks = subtasks.filter((s) => amountByTaskId[s.id] === undefined);
       if (unlinkedSubtasks.length > 0) {
-        const { data: allItems } = await supabase
-          .schema("contracts")
-          .from("agreement_items")
-          .select("id, agreement_id, description, quantity, unit_price");
+        const { data: allItems } = API_ENABLED
+          ? await fetchItemsFromApi()
+          : await supabase
+              .schema("contracts")
+              .from("agreement_items")
+              .select("id, agreement_id, description, quantity, unit_price");
 
         if (allItems && allItems.length > 0) {
           for (const s of unlinkedSubtasks) {
@@ -69,6 +101,10 @@ export default function SubtasksSection({ basePath, subtasks, onOpenAdd, canAdd 
             if (found) {
               const val = (found.quantity ?? 1) * (found.unit_price ?? 0);
               amountByTaskId[s.id] = val;
+
+              // Not through the API: this insert has no link_mode (NOT NULL),
+              // so the database refuses it and no link is ever saved.
+              if (API_ENABLED) continue;
 
               // Auto-persist link in background
               supabase

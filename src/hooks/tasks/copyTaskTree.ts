@@ -1,4 +1,15 @@
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+import { apiRpc } from "../../lib/apiRpc";
+
+/** An API call retried once on failure, like the Supabase calls below. */
+async function withRetry<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch {
+    return call();
+  }
+}
 
 // Template apply / push / add-to-template (useTemplatePicker D4,
 // useTemplateSync) — all end up in tasks.copy_task_tree() (build plan §5.1,
@@ -24,6 +35,12 @@ import { supabase } from "../../lib/supabaseClient";
 // on a board outside a project) it simply does nothing.
 async function publishToPhone(taskIds: string[]) {
   if (taskIds.length === 0) return;
+  if (API_ENABLED) {
+    await apiRpc("publish_desktop_tasks", { p_task_ids: taskIds }).catch((error) =>
+      console.warn("publish_desktop_tasks", error),
+    );
+    return;
+  }
   const { error } = await (
     supabase as unknown as {
       rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: unknown }>;
@@ -48,6 +65,19 @@ export async function callApplyTemplateBoard(args: {
   /** Picks for project roles nobody holds on the target: {roleId: [userIds]}. */
   roleOverrides: Record<string, string[]>;
 }): Promise<string[]> {
+  if (API_ENABLED) {
+    // createdBy is the signed-in user server-side.
+    const { data } = await withRetry(() =>
+      api.post<{ data: string[] }>(`/tasks/templates/${args.templateBoardId}/apply`, {
+        target_board_id: args.targetBoardId,
+        anchor_date: args.anchorDate,
+        excluded_ids: args.excludedIds,
+        role_overrides: args.roleOverrides,
+      }),
+    );
+    await publishToPhone(data ?? []);
+    return data ?? [];
+  }
   const tasksDb = supabase.schema("tasks");
   const run = () =>
     tasksDb.rpc("apply_template_board", {
@@ -83,6 +113,18 @@ export async function callPushTemplateTasks(args: {
   /** {boardId: {roleId: [userIds]}} — picks for roles nobody holds. */
   roleOverrides: Record<string, Record<string, string[]>>;
 }): Promise<string[]> {
+  if (API_ENABLED) {
+    const { data } = await withRetry(() =>
+      api.post<{ data: string[] }>(`/tasks/templates/${args.templateBoardId}/push`, {
+        task_ids: args.taskIds,
+        target_board_ids: args.targetBoardIds,
+        default_anchor: args.defaultAnchor,
+        role_overrides: args.roleOverrides,
+      }),
+    );
+    await publishToPhone(data ?? []);
+    return data ?? [];
+  }
   const tasksDb = supabase.schema("tasks");
   const run = () =>
     tasksDb.rpc("push_template_tasks", {
@@ -112,6 +154,15 @@ export async function callAddTasksToTemplate(args: {
   templateBoardId: string;
   createdBy: string;
 }): Promise<string[]> {
+  if (API_ENABLED) {
+    const { data } = await withRetry(() =>
+      api.post<{ data: { source_task_id: string; template_task_id: string }[] }>(
+        `/tasks/templates/${args.templateBoardId}/add-tasks`,
+        { task_ids: args.taskIds },
+      ),
+    );
+    return (data ?? []).map((r) => r.template_task_id);
+  }
   const tasksDb = supabase.schema("tasks");
   const run = () =>
     tasksDb.rpc("add_tasks_to_template", {

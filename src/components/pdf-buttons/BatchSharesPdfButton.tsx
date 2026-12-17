@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import { fetchManagementApi } from "../../lib/managementApiClient";
 import { DistributionBatch } from "../../hooks/company/useDistributionBatches";
 
@@ -28,6 +29,68 @@ interface Props {
   batch: DistributionBatch;
 }
 
+type ItemEmployee = {
+  first_name: string;
+  last_name: string | null;
+  bank_account_number: string | null;
+  bank_name: string | null;
+};
+
+type EmployeeItem = {
+  period_id: string;
+  user_id: string | null;
+  item_type: string;
+  total: number | null;
+  employee: ItemEmployee | null;
+};
+
+/** Employee items of the given periods, with the employee's name and bank. */
+async function fetchEmployeeItems(periodIds: string[]): Promise<EmployeeItem[]> {
+  if (API_ENABLED) {
+    // api.get's `query` sets one value per key, so the repeated
+    // period_id[] keys go in the path.
+    const qs = new URLSearchParams(
+      periodIds.map((id) => ["period_id[]", id]),
+    ).toString();
+    const { data } = await api.get<{
+      data: { items: EmployeeItem[] }[];
+    }>(`/distribution/periods?${qs}`);
+    return (data ?? []).flatMap((period) =>
+      (period.items ?? [])
+        .filter((i) => i.item_type === "employee")
+        .map((i) => ({
+          period_id: i.period_id,
+          user_id: i.user_id,
+          item_type: i.item_type,
+          total: i.total,
+          employee: i.employee
+            ? {
+                first_name: i.employee.first_name,
+                last_name: i.employee.last_name,
+                bank_account_number: i.employee.bank_account_number,
+                bank_name: i.employee.bank_name,
+              }
+            : null,
+        })),
+    );
+  }
+
+  // Fetch all employee items for every period in the batch, joining employee names
+  const { data, error } = await supabase
+    .from("project_percentage_period_items")
+    .select(
+      `period_id, user_id, item_type, total,
+       employee:employees!project_percentage_period_items_user_id_fkey(
+         first_name, last_name, bank_account_number, bank_name
+       )`,
+    )
+    .in("period_id", periodIds)
+    .eq("item_type", "employee");
+
+  if (error) throw new Error(error.message);
+  return (data ?? []) as EmployeeItem[];
+}
+
 // ─── Data Fetching ────────────────────────────────────────────────────────────
 
 async function fetchBatchPayload(
@@ -45,24 +108,12 @@ async function fetchBatchPayload(
     };
   }
 
-  // Fetch all employee items for every period in the batch, joining employee names
-  const { data, error } = await supabase
-    .from("project_percentage_period_items")
-    .select(
-      `period_id, user_id, item_type, total,
-       employee:employees!project_percentage_period_items_user_id_fkey(
-         first_name, last_name, bank_account_number, bank_name
-       )`,
-    )
-    .in("period_id", periodIds)
-    .eq("item_type", "employee");
-
-  if (error) throw new Error(error.message);
+  const data = await fetchEmployeeItems(periodIds);
 
   // Aggregate total per employee across all periods in this batch
   const earningsMap = new Map<string, EarningsEntry>();
 
-  for (const item of data ?? []) {
+  for (const item of data) {
     if (!item.user_id) continue;
 
     const amount = Number(item.total ?? 0);

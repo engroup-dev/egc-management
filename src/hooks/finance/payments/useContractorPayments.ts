@@ -3,6 +3,7 @@ import { PostgrestError } from "@supabase/supabase-js";
 import { supabase } from "../../../lib/supabaseClient";
 import { TIERS } from "../../../lib/queryClient";
 import { agreementsDb } from "../../../lib/agreementsDb";
+import { api, API_ENABLED } from "../../../lib/apiClient";
 import { ContractPayment } from "../../../types/contracts.type";
 
 export const contractorPaymentsKey = [
@@ -11,6 +12,11 @@ export const contractorPaymentsKey = [
 ] as const;
 
 async function fetchContractorPayments(): Promise<ContractPayment[]> {
+  // One request: the API joins the names and the agreement as it stood.
+  if (API_ENABLED) {
+    return (await api.get<{ data: ContractPayment[] }>("/contract-payments")).data;
+  }
+
   const { data: paymentsData, error: paymentsError } = await supabase
     .schema("contracts")
     .from("payments")
