@@ -409,7 +409,7 @@ function ApproveDialog({
   };
 
   return (
-    <Dialog isOpen onClose={busy ? () => {} : onClose}>
+    <Dialog isOpen onClose={busy ? () => undefined : onClose}>
       <div className="space-y-4" dir="rtl">
         <h3 className="text-lg font-bold text-gray-900">قبول طلب الشراء</h3>
         <p className="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-700">

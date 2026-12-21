@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 import type { DependencyPair, TaskRow } from "./useTaskBoard";
 import type { TaskLinks } from "./dependencyFlags";
 import type { ZoneSpan } from "./useZones";
@@ -89,6 +90,10 @@ export function useFlowRefs(opts: {
     queryKey: savedKey,
     enabled: enabled && !!boardId,
     queryFn: async (): Promise<SavedRef[]> => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: SavedRef[] | null }>(`/tasks/boards/${boardId}/flow/refs`);
+        return data ?? [];
+      }
       const { data, error } = await tasksRpc().rpc("flow_refs_list", { p_board_id: boardId });
       if (error) throw error;
       return (data as SavedRef[] | null) ?? [];
@@ -129,6 +134,19 @@ export function useFlowRefs(opts: {
     queryKey: ["flow-ref-tasks", boardId, refIds],
     enabled: enabled && refIds.length > 0,
     queryFn: async () => {
+      if (API_ENABLED) {
+        const { data: all } = await api.post<{ data: TaskRow[] }>("/tasks/lookup", { ids: refIds });
+        const tasks = (all ?? []).filter((t) => !t.is_archived);
+        const statusIds = Array.from(new Set(tasks.map((t) => t.status_id)));
+        const { data: statuses } = statusIds.length
+          ? await api.post<{ data: { id: string; category: string }[] }>("/tasks/statuses/lookup", { ids: statusIds })
+          : { data: [] };
+        const category = new Map((statuses ?? []).map((st) => [st.id, st.category]));
+        return tasks.map((task) => ({
+          task,
+          done: ["done", "closed"].includes(category.get(task.status_id) ?? ""),
+        }));
+      }
       const db = supabase.schema("tasks");
       const { data: tasks, error } = await db.from("tasks").select("*").in("id", refIds).eq("is_archived", false);
       if (error) throw error;
@@ -174,6 +192,10 @@ export function useFlowRefs(opts: {
   const onError = (error: unknown) => emitTaskError(extractErrorMessage(error, "تعذّر حفظ المخطط"));
   const save = useMutation({
     mutationFn: async (places: SavedRef[]) => {
+      if (API_ENABLED) {
+        await api.post(`/tasks/boards/${boardId}/flow/refs`, { refs: places });
+        return;
+      }
       const { error } = await tasksRpc().rpc("flow_refs_save", { p_board_id: boardId, p_refs: places });
       if (error) throw error;
     },
@@ -189,6 +211,10 @@ export function useFlowRefs(opts: {
   });
   const remove = useMutation({
     mutationFn: async (taskIds: string[]) => {
+      if (API_ENABLED) {
+        await api.post(`/tasks/boards/${boardId}/flow/refs/remove`, { task_ids: taskIds });
+        return;
+      }
       const { error } = await tasksRpc().rpc("flow_refs_remove", { p_board_id: boardId, p_task_ids: taskIds });
       if (error) throw error;
     },

@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
 
 // =====================================================================
 // «المشتريات» (finance) — shop invoices the engineers photograph in the
 // builder app. Finance approves (→ a project expense) or rejects.
 // Functions: migration 20261213100000_project_purchases.sql.
+// With the EGC API on (API_ENABLED), the same functions are reached through
+// /purchases/... in egc-api (routes/api/purchases.php).
 // =====================================================================
 
 type Rpc = {
@@ -75,18 +78,26 @@ const KEY = ["finance-purchases"] as const;
 export function usePurchaseRequests() {
   return useQuery({
     queryKey: KEY,
-    queryFn: () =>
-      call<Purchase[] | null>("purchase_requests_finance", {
-        p_status: null,
-      }).then((r) => r ?? []),
+    queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: Purchase[] | null }>("/purchases");
+        return data ?? [];
+      }
+      return (await call<Purchase[] | null>("purchase_requests_finance", { p_status: null })) ?? [];
+    },
   });
 }
 
 export function useRejectPurchase() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; reason: string }) =>
-      call("purchase_reject", { p_id: v.id, p_reason: v.reason.trim() }),
+    mutationFn: async (v: { id: string; reason: string }) => {
+      if (API_ENABLED) {
+        await api.post(`/purchases/${v.id}/reject`, { reason: v.reason.trim() });
+        return;
+      }
+      await call("purchase_reject", { p_id: v.id, p_reason: v.reason.trim() });
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   });
 }
@@ -94,8 +105,13 @@ export function useRejectPurchase() {
 export function useApprovePurchase() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; expenseId: string }) =>
-      call("purchase_approve", { p_id: v.id, p_expense_id: v.expenseId }),
+    mutationFn: async (v: { id: string; expenseId: string }) => {
+      if (API_ENABLED) {
+        await api.post(`/purchases/${v.id}/approve`, { expense_id: v.expenseId });
+        return;
+      }
+      await call("purchase_approve", { p_id: v.id, p_expense_id: v.expenseId });
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   });
 }
@@ -103,8 +119,13 @@ export function useApprovePurchase() {
 export function useSetPurchasePhase() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; phase: PurchasePhase }) =>
-      call("purchase_set_phase", { p_id: v.id, p_phase: v.phase }),
+    mutationFn: async (v: { id: string; phase: PurchasePhase }) => {
+      if (API_ENABLED) {
+        await api.put(`/purchases/${v.id}/phase`, { phase: v.phase });
+        return;
+      }
+      await call("purchase_set_phase", { p_id: v.id, p_phase: v.phase });
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   });
 }
@@ -119,6 +140,18 @@ export function useInvoiceUrls(paths: string[]) {
     enabled: sorted.length > 0,
     staleTime: 30 * 60 * 1000,
     queryFn: async () => {
+      if (API_ENABLED) {
+        // The API signs at most 100 at a time.
+        const map: Record<string, string> = {};
+        for (let i = 0; i < sorted.length; i += 100) {
+          const { data } = await api.post<{ data: { path: string; signedUrl: string | null }[] }>(
+            `/storage/sign/${PURCHASE_BUCKET}`,
+            { paths: sorted.slice(i, i + 100), expires_in: 3600 },
+          );
+          for (const row of data) if (row.signedUrl) map[row.path] = row.signedUrl;
+        }
+        return map;
+      }
       const { data, error } = await supabase.storage
         .from(PURCHASE_BUCKET)
         .createSignedUrls(sorted, 3600);
