@@ -15,6 +15,7 @@ import {
   PackageOpen,
   Plus,
   Search,
+  Receipt,
   ShieldAlert,
   ShoppingCart,
   Smartphone,
@@ -110,6 +111,16 @@ export const PROJECT_RIGHTS_CATALOG: ProjectRightItem[] = [
     description: "إظهار أيقونة الطلبات ورفع طلبات المواد من الموقع",
     category: "procurement",
     icon: ShoppingCart,
+    defaultAllowed: false, // مغلق افتراضياً
+  },
+  {
+    // «مشتريات» — migration 20261213100000_project_purchases.sql.
+    id: "project_purchases",
+    permName: "create_project_purchases",
+    label: "المشتريات (فواتير المحلات)",
+    description: "إظهار أيقونة المشتريات وتصوير فاتورة المحل وإرسالها للمالية لتدفع للمحل",
+    category: "procurement",
+    icon: Receipt,
     defaultAllowed: false, // مغلق افتراضياً
   },
   {

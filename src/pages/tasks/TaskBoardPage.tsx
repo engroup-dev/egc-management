@@ -15,6 +15,8 @@ import TaskTypeBoard from "../../components/tasks/kanban/TaskTypeBoard";
 import TemplatePickerModal from "../../components/tasks/templates/TemplatePickerModal";
 import ZoneBar from "../../components/tasks/zones/ZoneBar";
 import ImportTasksDialog from "../../components/tasks/zones/ImportTasksDialog";
+import AddZoneRefsDialog from "../../components/tasks/zones/AddZoneRefsDialog";
+import { useFlowRefs } from "../../hooks/tasks/useFlowRefs";
 import ChainZonesDialog from "../../components/tasks/zones/ChainZonesDialog";
 import { useSpaceZones } from "../../hooks/tasks/useZones";
 import CopyToZonesDialog from "../../components/tasks/zones/CopyToZonesDialog";
@@ -115,6 +117,18 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
     () => ({ spaceCaps, assigneeCaps: access?.assignee_caps ?? NO_CAPS, myUserId: userId }),
     [spaceCaps, access, userId],
   );
+
+  // Tasks of the site's other zones in مخطط الروابط, to link across floors.
+  const localTaskIds = useMemo(() => new Set(data?.tasks.map((t) => t.id) ?? []), [data?.tasks]);
+  const flowRefs = useFlowRefs({
+    boardId,
+    spaceId: data?.board.space_id,
+    zones,
+    localTaskIds,
+    dependencyLinks: data?.dependencyLinks,
+    enabled: view === "flow" && !!data && !data.board.is_template && zones.length > 1,
+  });
+  const [refPickAt, setRefPickAt] = useState<{ x: number; y: number } | null>(null);
 
   if (loading) {
     return <TaskListPageSkeleton />;
@@ -431,6 +445,22 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
             onDeleteTasks={deleteTasks}
             onCopyToZones={!isTemplate && spaceCaps.create ? setCopyTaskIds : undefined}
             storageKey={data.board.id}
+            zoneRefs={
+              !isTemplate && zones.length > 1
+                ? {
+                    refs: flowRefs.refs,
+                    links: flowRefs.links,
+                    positions: flowRefs.positions,
+                    canEdit: spaceCaps.edit,
+                    clip: flowRefs.clip,
+                    onCopy: flowRefs.copy,
+                    onPlace: flowRefs.place,
+                    onUnpin: flowRefs.unpin,
+                    onPick: setRefPickAt,
+                    onOpenRef: (ref) => navigate(`/tasks/board/${ref.boardId}/flow/task/${ref.task.id}`),
+                  }
+                : undefined
+            }
           />
         ) : view === "types" ? (
           <TaskTypeBoard
@@ -556,6 +586,19 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
         <TemplateChangesModal templateBoardId={data.board.id} onClose={() => setReviewingChanges(false)} />
       )}
 
+      {refPickAt && (
+        <AddZoneRefsDialog
+          zones={zones}
+          targetBoardId={data.board.id}
+          targetZoneName={data.zoneName ?? data.board.name}
+          shownIds={new Set(flowRefs.refs.map((r) => r.task.id))}
+          onAdd={(taskIds) =>
+            // stacked under the point that was right-clicked
+            flowRefs.place(taskIds.map((task_id, i) => ({ task_id, x: refPickAt.x, y: refPickAt.y + i * 104 })))
+          }
+          onClose={() => setRefPickAt(null)}
+        />
+      )}
       {showImport && (
         <ImportTasksDialog
           spaceId={data.board.space_id}

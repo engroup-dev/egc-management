@@ -191,6 +191,8 @@ export function invalidateSchedule(queryClient: QueryClient, boardId?: string | 
   queryClient.invalidateQueries({ queryKey: ["task-directory"] });
   queryClient.invalidateQueries({ queryKey: ["space-zones"] });
   queryClient.invalidateQueries({ queryKey: ["zone-chain-groups"] });
+  // other zones' boxes in مخطط الروابط (useFlowRefs.ts): a link moves their dates too
+  queryClient.invalidateQueries({ queryKey: ["flow-ref-tasks"] });
   if (boardId) queryClient.invalidateQueries({ queryKey: ["template-sync", boardId] });
 }
 
