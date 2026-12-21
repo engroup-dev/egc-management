@@ -239,7 +239,6 @@ export default function TaskFlow({
     () => new Map((selectMode ? [] : zoneRefs?.refs ?? []).map((r) => [r.task.id, r])),
     [zoneRefs?.refs, selectMode],
   );
-  const isRef = (id: string) => refById.has(id);
 
   // Filter tasks by time window (e.g. 7, 14, 21, 30 days)
   const localOpenTasks = useMemo(() => {
