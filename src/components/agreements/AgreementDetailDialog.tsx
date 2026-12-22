@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { AlertTriangle, FileText, Pencil, Printer, Wallet } from "lucide-react";
+import { AlertTriangle, ChevronDown, FileText, Pencil, Printer, Wallet } from "lucide-react";
 import Dialog from "../ui/Dialog";
 import Button from "../ui/Button";
 import Badge from "../ui/Badge";
@@ -238,21 +238,51 @@ function ItemsTable({
     for (let j = from; j < items.length && sectionOf(items[j]) === name; j++) sum += Number(items[j].price) || 0;
     return sum;
   };
+  const sectionCount = (from: number) => {
+    const name = sectionOf(items[from]);
+    let n = 0;
+    for (let j = from; j < items.length && sectionOf(items[j]) === name; j++) n++;
+    return n;
+  };
+  // Sections start folded so a long agreement reads as its headings;
+  // clicking one opens its items. Items with no section always show.
+  const [openSections, setOpenSections] = useState<Set<string>>(new Set());
+  const toggleSection = (name: string) =>
+    setOpenSections((s) => {
+      const next = new Set(s);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
   return (
     <table className="w-full text-sm">
       <tbody>
-        {items.map((item, i) => (
+        {items.map((item, i) => {
+          const section = sectionOf(item);
+          const heading = section && section !== (i > 0 ? sectionOf(items[i - 1]) : null);
+          const shown = !section || openSections.has(section);
+          return (
           <Fragment key={item.id}>
-          {sectionOf(item) && sectionOf(item) !== (i > 0 ? sectionOf(items[i - 1]) : null) && (
-            <tr className="bg-blue-50/60">
+          {heading && (
+            <tr
+              className="bg-blue-50/60 cursor-pointer select-none hover:bg-blue-100/60 border-b border-white"
+              onClick={() => toggleSection(section)}
+            >
               <td colSpan={2} className="py-2 px-2 font-bold text-blue-900">
-                {sectionOf(item)}
+                <span className="inline-flex items-center gap-2">
+                  <ChevronDown className={`w-4 h-4 transition-transform ${shown ? "rotate-180" : ""}`} />
+                  {section}
+                  <span className="text-xs font-normal text-blue-700">
+                    {sectionCount(i) === 1 ? "بند واحد" : `${sectionCount(i)} بنود`}
+                  </span>
+                </span>
               </td>
               <td className="py-2 px-2 text-left font-semibold text-blue-900 whitespace-nowrap">
                 {formatCurrency(sectionTotal(i))}
               </td>
             </tr>
           )}
+          {shown && (
           <tr className="border-b border-gray-100">
             <td className="py-2 w-8 text-gray-400">{i + 1}</td>
             <td className="py-2">
@@ -262,8 +292,10 @@ function ItemsTable({
             </td>
             <td className="py-2 text-left font-medium whitespace-nowrap">{formatCurrency(item.price)}</td>
           </tr>
+          )}
           </Fragment>
-        ))}
+          );
+        })}
         <TotalRow total={total} previousTotal={previousTotal} />
       </tbody>
     </table>
