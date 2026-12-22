@@ -115,7 +115,9 @@ const ExpensePaymentsPage = () => {
           serial_number: expense.serial_number,
           description: expense.description,
         }}
-        currency={payment[0]?.accounts?.currency || null}
+        // The expense's own currency: an expense with no payments yet has
+        // no payment account to take it from, and the delete needs none.
+        currency={expense.currency}
       />
 
       {/* Expense Summary */}
