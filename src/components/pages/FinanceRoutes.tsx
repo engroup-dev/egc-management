@@ -16,6 +16,7 @@ import FinanceTrackingPage from "../../pages/finance/FinanceTrackingPage";
 import UndistributedExpensePaymentsPage from "../../pages/finance/UndistributedExpensePaymentsPage";
 import DeductionsPage from "../../pages/performance/DeductionsPage";
 import ClientAppPage from "../../pages/finance/ClientAppPage";
+import PurchasesPage from "../../pages/finance/PurchasesPage";
 
 const FinanceRoutes = () => {
   return (
@@ -100,6 +101,11 @@ const FinanceRoutes = () => {
             engineers too) shouldn't open. Server checks the same name. */}
         <Route element={<RequirePermission permission="manage_client_app" />}>
           <Route path="client-app" element={<ClientAppPage />} />
+        </Route>
+
+        {/* Shop invoices sent by engineers from the builder app. */}
+        <Route element={<RequirePermission permission="view_payments" />}>
+          <Route path="purchases" element={<PurchasesPage />} />
         </Route>
       </Route>
     </Routes>

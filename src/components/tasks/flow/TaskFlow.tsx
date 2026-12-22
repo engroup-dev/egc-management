@@ -12,8 +12,11 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  ClipboardPaste,
+  Copy,
   CopyPlus,
   Crosshair,
+  Layers,
   ExternalLink,
   Highlighter,
   LayoutGrid,
@@ -47,6 +50,8 @@ import { Badge } from "../gantt/GanttBar";
 import { criticalPath, linkKey, type CriticalPathResult } from "../schedule/criticalPath";
 import { workingDaysBetween } from "../board/workingDays";
 import { flowLayout } from "./flowLayout";
+import ConfirmDialog from "../../ui/ConfirmDialog";
+import type { FlowRef, FlowRefClip } from "../../../hooks/tasks/useFlowRefs";
 
 // مخطط الروابط — the board's tasks as boxes and their links as arrows: the
 // client's Construction Flow (plans/construction-flow-comparison/), now as a
@@ -96,6 +101,12 @@ const SVG_PAD = 400;
 
 const isFinished = (category: string | undefined) => category === "done" || category === "closed";
 const snap = (v: number) => Math.round(v / GRID) * GRID;
+/** base with the moved ones' new places. */
+const mergeMoves = (base: FlowPosition[], moved: FlowPosition[]) => {
+  const out = new Map(base.map((p) => [p.task_id, p]));
+  for (const m of moved) out.set(m.task_id, m);
+  return Array.from(out.values());
+};
 
 type Point = { x: number; y: number };
 
@@ -111,6 +122,25 @@ export interface FlowEditing {
   onTaskToItem: (taskId: string, targetId: string, title: string) => void;
   onItemToTask: (item: FlowChecklistItem) => void;
   onToggleItem: (itemId: string, checked: boolean) => void;
+}
+
+/** Tasks of other zones of the same site shown here, to link across floors (useFlowRefs.ts). */
+export interface FlowRefsProps {
+  refs: FlowRef[];
+  /** Links between a task here and one of the refs (both directions). */
+  links: DependencyPair[];
+  /** Saved places of the refs put here. */
+  positions: Map<string, { x: number; y: number }>;
+  /** Put / move / take away refs (layout rights). */
+  canEdit: boolean;
+  /** A task copied in another zone, ready to paste here. */
+  clip: FlowRefClip | null;
+  onCopy: (task: TaskRow) => void;
+  onPlace: (places: FlowPosition[]) => void;
+  onUnpin: (taskIds: string[]) => void;
+  /** «إضافة مهمة من منطقة أخرى»: the picker, placing its tasks at this point. */
+  onPick: (at: { x: number; y: number }) => void;
+  onOpenRef: (ref: FlowRef) => void;
 }
 
 interface TaskFlowProps {
@@ -141,6 +171,8 @@ interface TaskFlowProps {
   selectMode?: { selected: Set<string>; disabled: Set<string>; onToggle: (taskId: string) => void };
   /** Remembers zoom / pan per board in this browser. */
   storageKey?: string;
+  /** Boxes from other zones of the site (cross-zone links). */
+  zoneRefs?: FlowRefsProps;
 }
 
 interface View {
@@ -182,6 +214,7 @@ export default function TaskFlow({
   onCopyToZones,
   selectMode,
   storageKey,
+  zoneRefs,
 }: TaskFlowProps) {
   const isTemplate = useTemplateMode();
   const adapter = useMemo(() => dayAdapter(isTemplate), [isTemplate]);
@@ -201,8 +234,14 @@ export default function TaskFlow({
   const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  // Boxes from other zones (shown whatever the window: they are there for their links).
+  const refById = useMemo(
+    () => new Map((selectMode ? [] : zoneRefs?.refs ?? []).map((r) => [r.task.id, r])),
+    [zoneRefs?.refs, selectMode],
+  );
+
   // Filter tasks by time window (e.g. 7, 14, 21, 30 days)
-  const openTasks = useMemo(() => {
+  const localOpenTasks = useMemo(() => {
     if (timeWindow === null) return allOpenTasks;
     const today = adapter.today ?? 0;
     const windowEnd = today + timeWindow;
@@ -232,6 +271,10 @@ export default function TaskFlow({
       }
     });
   }, [allOpenTasks, timeWindow, adapter, isTemplate]);
+  const openTasks = useMemo(
+    () => (refById.size ? [...localOpenTasks, ...Array.from(refById.values(), (r) => r.task)] : localOpenTasks),
+    [localOpenTasks, refById],
+  );
 
   // Search matches across all open tasks
   const searchMatches = useMemo(() => {
@@ -242,16 +285,32 @@ export default function TaskFlow({
       .slice(0, 8);
   }, [allOpenTasks, flowSearch]);
   const openTaskIds = useMemo(() => new Set(openTasks.map((task) => task.id)), [openTasks]);
-  const visibleDependencies = useMemo(
-    () => dependencies.filter((dependency) =>
-      openTaskIds.has(dependency.blocking_task_id) && openTaskIds.has(dependency.blocked_task_id),
-    ),
-    [dependencies, openTaskIds],
+  const visibleDependencies = useMemo(() => {
+    const all = refById.size && zoneRefs ? [...dependencies, ...zoneRefs.links] : dependencies;
+    const seen = new Set<string>();
+    return all.filter((dependency) => {
+      if (!openTaskIds.has(dependency.blocking_task_id) || !openTaskIds.has(dependency.blocked_task_id)) return false;
+      const key = linkKey(dependency);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [dependencies, zoneRefs, refById, openTaskIds]);
+  /** Links with both ends in this zone (the critical path is this zone's). */
+  const localDependencies = useMemo(
+    () => visibleDependencies.filter((d) => !refById.has(d.blocking_task_id) && !refById.has(d.blocked_task_id)),
+    [visibleDependencies, refById],
   );
   const byId = useMemo(() => new Map(openTasks.map((t) => [t.id, t])), [openTasks]);
   const picking = !!selectMode;
   const editable = !readOnly && !picking;
-  const mayEdit = (taskId: string) => editable && (canEditTask ? canEditTask(taskId) : true);
+  // a box from another zone is edited in its own zone, never here
+  const mayEdit = (taskId: string) => editable && !refById.has(taskId) && (canEditTask ? canEditTask(taskId) : true);
+  const refsEditable = editable && !!zoneRefs?.canEdit;
+  /** A link to a task of another zone is judged by the end that is here (the database has the last word). */
+  const mayEditLink = (pair: DependencyPair) =>
+    mayEdit(pair.blocked_task_id) || (refById.has(pair.blocked_task_id) && mayEdit(pair.blocking_task_id));
+  const mayLinkFrom = (taskId: string) => mayEdit(taskId) || (refById.has(taskId) && editable);
   const layoutEditable = editable && !!flow?.canEditLayout;
   // Every link on this board is drawn; a wait on a task of another zone /
   // board gets the stop icon.
@@ -345,22 +404,31 @@ export default function TaskFlow({
     const saved = flow.state.positions;
     const out = new Map<string, Point>();
     for (const id of boxes) {
-      const p = saved.get(id);
+      const p = refById.has(id) ? zoneRefs?.positions.get(id) : saved.get(id);
       if (p) out.set(id, p);
     }
     const overlaps = (x: number, y: number) =>
       Array.from(out.values()).some((p) => Math.abs(p.x - x) < NODE_W && Math.abs(p.y - y) < NODE_H);
     const predOf = new Map<string, string>();
     for (const l of links) if (!predOf.has(l.to)) predOf.set(l.to, l.from);
+    // a box from another zone that only others wait on goes right of the first of them
+    const succOf = new Map<string, string>();
+    for (const l of links) if (refById.has(l.from) && !succOf.has(l.from)) succOf.set(l.from, l.to);
     let bottom = Math.max(0, ...Array.from(out.values(), (p) => p.y + NODE_H));
     let rowX = Math.max(0, ...Array.from(out.values(), (p) => p.x));
     for (const id of boxes) {
       if (out.has(id)) continue;
       const pred = predOf.get(id);
       const anchor = pred ? out.get(pred) : undefined;
+      const succ = !anchor ? succOf.get(id) : undefined;
+      const follower = succ ? out.get(succ) : undefined;
       let x: number;
       let y: number;
-      if (anchor) {
+      if (follower) {
+        x = follower.x + NODE_W + GAP_X;
+        y = follower.y;
+        while (overlaps(x, y)) y += NODE_H + GAP_Y;
+      } else if (anchor) {
         x = anchor.x - NODE_W - GAP_X;
         y = anchor.y;
         while (overlaps(x, y)) y += NODE_H + GAP_Y;
@@ -378,7 +446,15 @@ export default function TaskFlow({
       bottom = Math.max(bottom, y);
     }
     return out;
-  }, [free, flow, tidy, boxes, links]);
+  }, [free, flow, tidy, boxes, links, refById, zoneRefs?.positions]);
+
+  /** Every box where it is now: this zone's (the free layout's seed) and the other zones'. */
+  const currentPlaces = () => {
+    const local: FlowPosition[] = [];
+    const refs: FlowPosition[] = [];
+    for (const [task_id, p] of placed) (refById.has(task_id) ? refs : local).push({ task_id, x: p.x, y: p.y });
+    return { local, refs };
+  };
 
   // --- Moving boxes ----------------------------------------------------------
   const [drag, setDrag] = useState<{
@@ -419,7 +495,7 @@ export default function TaskFlow({
   const critical = useMemo((): { ok: boolean; result: CriticalPathResult | null } | null => {
     if (!focus) return null;
     const outcome = criticalPath(
-      openTasks.map((t) => ({
+      localOpenTasks.map((t) => ({
         id: t.id,
         parent_task_id: t.parent_task_id,
         start_date: t.start_date,
@@ -427,11 +503,11 @@ export default function TaskFlow({
         start_lag_days: t.start_lag_days,
         frozen: isFinished(statusById.get(t.status_id)?.category),
       })),
-      visibleDependencies,
+      localDependencies,
       { plain: isTemplate },
     );
     return outcome.ok ? { ok: true, result: outcome.result } : { ok: false, result: null };
-  }, [focus, openTasks, visibleDependencies, statusById, isTemplate]);
+  }, [focus, localOpenTasks, localDependencies, statusById, isTemplate]);
   const criticalResult = critical?.result ?? null;
 
   // --- Hover: the whole chain ---------------------------------------------
@@ -704,9 +780,9 @@ export default function TaskFlow({
       if (flow?.state.keepAfterBlockers) dx = clampDx(d.ids, d.orig, dx);
       // one box over another: it would become one of its checklist items
       let dropTarget: string | null = null;
-      if (d.ids.length === 1 && flow) {
+      if (d.ids.length === 1 && flow && !refById.has(d.ids[0])) {
         for (const [id, pos] of placed) {
-          if (id === d.ids[0]) continue;
+          if (id === d.ids[0] || refById.has(id)) continue;
           if (p.x >= pos.x && p.x <= pos.x + NODE_W && p.y >= pos.y && p.y <= pos.y + NODE_H) {
             dropTarget = id;
             break;
@@ -731,8 +807,17 @@ export default function TaskFlow({
           return o ? { task_id: id, x: o.x + d.dx, y: o.y + d.dy } : null;
         })
         .filter(Boolean) as FlowPosition[];
-      const seed = free ? undefined : Array.from(placed, ([task_id, p]) => ({ task_id, x: p.x, y: p.y }));
-      flow.onSavePositions(moved, seed);
+      const movedLocal = moved.filter((m) => !refById.has(m.task_id));
+      const movedRefs = moved.filter((m) => refById.has(m.task_id));
+      if (free) {
+        if (movedLocal.length) flow.onSavePositions(movedLocal, undefined);
+        if (movedRefs.length) zoneRefs?.onPlace(movedRefs);
+      } else {
+        // the first move turns the board free, every box starting where it is
+        const { local, refs } = currentPlaces();
+        flow.onSavePositions(movedLocal, local);
+        if (refsEditable && (refs.length || movedRefs.length)) zoneRefs?.onPlace(mergeMoves(refs, movedRefs));
+      }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -740,11 +825,11 @@ export default function TaskFlow({
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };
-  }, [dragActive, placed, links, flow, free]);
+  }, [dragActive, placed, links, flow, free, refById, zoneRefs]);
 
   const onBoxPress = (task: TaskRow, e: ReactPointerEvent<HTMLElement>) => {
     if (e.button !== 0 || spaceDown || picking || paint) return;
-    if (!layoutEditable) {
+    if (!layoutEditable || (refById.has(task.id) && !refsEditable)) {
       // no layout rights: a press on a box pans like the background
       setPanning({ sx: e.clientX, sy: e.clientY, ox: viewRef.current.x, oy: viewRef.current.y });
       return;
@@ -835,6 +920,29 @@ export default function TaskFlow({
   const [hoveredLink, setHoveredLink] = useState<string | null>(null);
   const linkByKey = useMemo(() => new Map(links.map((l) => [linkKey(l.pair), l])), [links]);
 
+  /** Takes boxes of other zones off this diagram. A linked one would come back
+   * for its link, so its links to tasks here go too — asked first; the task
+   * itself stays in its zone. */
+  const [refNotice, setRefNotice] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<{ ids: string[]; links: DependencyPair[] } | null>(null);
+  const doRemoveRefs = (ids: string[], refLinks: DependencyPair[]) => {
+    for (const pair of refLinks) onUnlink?.(pair);
+    const pinned = ids.filter((id) => refById.get(id)?.pinned);
+    if (pinned.length) zoneRefs?.onUnpin(pinned);
+    setSelected(new Set());
+  };
+  const removeRefs = (ids: string[]) => {
+    if (!zoneRefs || !refsEditable || ids.length === 0) return;
+    const set = new Set(ids);
+    const refLinks = visibleDependencies.filter((d) => set.has(d.blocking_task_id) || set.has(d.blocked_task_id));
+    if (refLinks.length && (!onUnlink || !refLinks.every(mayEditLink))) {
+      setRefNotice("لا يمكنك إزالة ربط هذه المهمة بمهام هذه المنطقة");
+      return;
+    }
+    if (refLinks.length) setPendingRemove({ ids, links: refLinks });
+    else doRemoveRefs(ids, []);
+  };
+
   // --- Keys: Delete, Escape --------------------------------------------------
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -849,11 +957,18 @@ export default function TaskFlow({
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       if (selectedLink) {
         const l = linkByKey.get(selectedLink);
-        if (l && onUnlink && mayEdit(l.to)) {
+        if (l && onUnlink && mayEditLink(l.pair)) {
           e.preventDefault();
           onUnlink(l.pair);
           setSelectedLink(null);
         }
+        return;
+      }
+      // a box from another zone leaves this diagram; the task itself stays
+      const refIds = Array.from(selected).filter((id) => refById.has(id));
+      if (refIds.length) {
+        e.preventDefault();
+        removeRefs(refIds);
         return;
       }
       const ids = Array.from(selected).filter((id) => mayEdit(id));
@@ -865,7 +980,7 @@ export default function TaskFlow({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, selectedLink, linkByKey, onUnlink, onDeleteTasks]);
+  }, [selected, selectedLink, linkByKey, onUnlink, onDeleteTasks, refById, refsEditable, zoneRefs, visibleDependencies]);
 
   // --- Link lines -----------------------------------------------------------
   const paths = useMemo(() => {
@@ -938,18 +1053,98 @@ export default function TaskFlow({
 
   const linkFrom = linking ? positions.get(linking.fromId) : null;
 
+  // --- Right-click: tasks of other zones -------------------------------------
+  const [menu, setMenu] = useState<{ left: number; top: number; at: Point; taskId: string | null } | null>(null);
+  useEffect(() => {
+    if (!refNotice) return;
+    const timer = setTimeout(() => setRefNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [refNotice]);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: Event) => {
+      if (e.type === "pointerdown" && (e.target as HTMLElement).closest("[data-flow-menu]")) return;
+      setMenu(null);
+    };
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setMenu(null);
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("wheel", close);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("wheel", close);
+      window.removeEventListener("keydown", key);
+    };
+  }, [menu]);
+  const onViewportContextMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    // a right-button drag pans; only a plain right-click opens the menu
+    if (dragged.current || picking || !zoneRefs) return;
+    const rect = viewportRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const box = (e.target as HTMLElement).closest("[data-task-id]") as HTMLElement | null;
+    setMenu({
+      left: e.clientX - rect.left,
+      top: e.clientY - rect.top,
+      at: toChart(e.clientX, e.clientY),
+      taskId: box?.dataset.taskId ?? null,
+    });
+  };
+  const menuItems = ((): { label: string; Icon: typeof Copy; danger?: boolean; run: () => void }[] => {
+    if (!menu || !zoneRefs) return [];
+    const out: { label: string; Icon: typeof Copy; danger?: boolean; run: () => void }[] = [];
+    const ref = menu.taskId ? refById.get(menu.taskId) : undefined;
+    const task = menu.taskId ? byId.get(menu.taskId) : undefined;
+    if (ref) {
+      out.push({ label: `فتح في ${ref.zoneName}`, Icon: ExternalLink, run: () => zoneRefs.onOpenRef(ref) });
+      if (refsEditable) {
+        const linked = visibleDependencies.some((d) => d.blocking_task_id === ref.task.id || d.blocked_task_id === ref.task.id);
+        out.push({
+          label: linked ? "إزالة الربط والإزالة من هذا المخطط" : "إزالة من هذا المخطط",
+          Icon: X,
+          danger: true,
+          run: () => removeRefs([ref.task.id]),
+        });
+      }
+      return out;
+    }
+    if (task) {
+      out.push({
+        label: "نسخ كمرجع — للربط من منطقة أخرى",
+        Icon: Copy,
+        run: () => {
+          zoneRefs.onCopy(task);
+          setRefNotice(`نُسخت «${task.title}» — افتح مخطط المنطقة الأخرى، ثم انقر بالزر الأيمن على مكان فارغ واختر «لصق»`);
+        },
+      });
+      return out;
+    }
+    if (refsEditable) {
+      const at = { x: snap(menu.at.x - NODE_W / 2), y: snap(menu.at.y - NODE_H / 2) };
+      const clip = zoneRefs.clip;
+      if (clip)
+        out.push({
+          label: `لصق «${clip.title}» من ${clip.zoneName}`,
+          Icon: ClipboardPaste,
+          run: () => zoneRefs.onPlace([{ task_id: clip.taskId, ...at }]),
+        });
+      out.push({ label: "إضافة مهمة من منطقة أخرى…", Icon: Layers, run: () => zoneRefs.onPick(at) });
+    }
+    return out;
+  })();
+
   // --- Summary ---------------------------------------------------------------
   const summary = useMemo(() => {
     let s = Infinity;
     let e = -Infinity;
-    for (const t of openTasks) {
+    for (const t of localOpenTasks) {
       if (!t.start_date || !t.due_date) continue;
       s = Math.min(s, adapter.toDay(t.start_date));
       e = Math.max(e, adapter.toDay(t.due_date));
     }
     if (!Number.isFinite(s)) return null;
     return { days: workingDaysBetween(s, e, isTemplate), end: spanShort(e, e, adapter) };
-  }, [openTasks, adapter, isTemplate]);
+  }, [localOpenTasks, adapter, isTemplate]);
 
   const selectedTask = selected.size === 1 ? byId.get(Array.from(selected)[0]) ?? null : null;
   const selectedPair = selectedLink ? linkByKey.get(selectedLink) ?? null : null;
@@ -981,12 +1176,11 @@ export default function TaskFlow({
               </button>
               <button
                 disabled={!layoutEditable}
-                onClick={() =>
-                  flow.onSetMode(
-                    "free",
-                    Array.from(placed, ([task_id, p]) => ({ task_id, x: p.x, y: p.y })),
-                  )
-                }
+                onClick={() => {
+                  const { local, refs } = currentPlaces();
+                  flow.onSetMode("free", local);
+                  if (refs.length && refsEditable) zoneRefs?.onPlace(refs);
+                }}
                 title="ضع المهام حيث تريد — يراها الجميع كما رتّبتها"
                 className={`flex items-center gap-1 border-r border-gray-200 px-2 py-1 disabled:cursor-default ${free ? "bg-primary-superLight font-medium text-primary" : "text-gray-600 hover:bg-gray-50"}`}
               >
@@ -1263,7 +1457,7 @@ export default function TaskFlow({
           setSelected(new Set());
           setSelectedLink(null);
         }}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={onViewportContextMenu}
         className={`relative flex-1 select-none overflow-hidden bg-gray-50 ${
           panning ? "cursor-grabbing" : spaceDown ? "cursor-grab" : paint ? "cursor-copy" : "cursor-default"
         }`}
@@ -1369,6 +1563,7 @@ export default function TaskFlow({
               const pos = positions.get(id);
               const task = byId.get(id);
               if (!pos || !task) return null;
+              const ref = refById.get(id);
               const its = items?.get(id) ?? [];
               const isDragged = !!drag?.moved && drag.ids.includes(id);
               return (
@@ -1378,8 +1573,9 @@ export default function TaskFlow({
                   x={pos.x}
                   y={pos.y}
                   highlighted={highlightedTaskId === id}
-                  color={statusById.get(task.status_id)?.color ?? DEFAULT_STATUS_COLOR}
-                  done={isFinished(statusById.get(task.status_id)?.category)}
+                  color={ref ? ref.color : statusById.get(task.status_id)?.color ?? DEFAULT_STATUS_COLOR}
+                  done={ref ? ref.done : isFinished(statusById.get(task.status_id)?.category)}
+                  zone={ref ? { name: ref.zoneName, color: ref.color } : null}
                   fill={flow?.state.highlights.get(id) ? HIGHLIGHT_FILL[flow.state.highlights.get(id) as HighlightColor] : null}
                   subtitle={
                     task.start_date && task.due_date
@@ -1390,7 +1586,7 @@ export default function TaskFlow({
                         })()
                       : "غير مجدولة"
                   }
-                  externalWait={externalWaits.has(task.id)}
+                  externalWait={!ref && externalWaits.has(task.id)}
                   badge={badges.get(task.task_type_id) ?? null}
                   ancestors={ancestorsOf(task)}
                   subtasks={childCount.get(task.id) ?? 0}
@@ -1399,7 +1595,7 @@ export default function TaskFlow({
                   unavailable={!!selectMode?.disabled.has(id)}
                   dropTarget={drag?.dropTarget === id}
                   lifted={isDragged}
-                  movable={layoutEditable}
+                  movable={layoutEditable && (!ref || refsEditable)}
                   items={its}
                   listOpen={openLists.has(id)}
                   onToggleList={() =>
@@ -1414,10 +1610,10 @@ export default function TaskFlow({
                   onItemToTask={flow && mayEdit(id) ? (item) => flow.onItemToTask(item) : undefined}
                   onPress={(e) => onBoxPress(task, e)}
                   onClick={(e) => onBoxClick(task, e)}
-                  onOpen={() => !picking && onOpenTask(task.id)}
+                  onOpen={() => !picking && (ref ? zoneRefs?.onOpenRef(ref) : onOpenTask(task.id))}
                   onHover={(on) => setHoveredId(on ? task.id : null)}
                   onLinkStart={
-                    canLink && mayEdit(task.id) && !linking
+                    canLink && mayLinkFrom(task.id) && !linking
                       ? (e) => {
                           e.stopPropagation();
                           const p = toChart(e.clientX, e.clientY);
@@ -1425,7 +1621,7 @@ export default function TaskFlow({
                         }
                       : undefined
                   }
-                  onAddAfter={editable && onAddAfter ? () => onAddAfter(task.id, parentOf(task)) : undefined}
+                  onAddAfter={editable && onAddAfter && !ref ? () => onAddAfter(task.id, parentOf(task)) : undefined}
                   linkTarget={linking?.targetId === task.id}
                   tone={
                     criticalResult
@@ -1450,7 +1646,60 @@ export default function TaskFlow({
             })}
           </div>
         )}
+        {menu && menuItems.length > 0 && (
+          <div
+            data-flow-control
+            data-flow-menu
+            className="absolute z-50 min-w-[220px] rounded-lg border border-gray-200 bg-white py-1 shadow-xl"
+            style={{ left: menu.left, top: menu.top }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {menuItems.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => {
+                  setMenu(null);
+                  item.run();
+                }}
+                className={`flex w-full items-center gap-2 px-3 py-1.5 text-right text-xs hover:bg-gray-50 ${
+                  item.danger ? "text-red-600" : "text-gray-700"
+                }`}
+              >
+                <item.Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {refNotice && (
+          <div
+            data-flow-control
+            className="absolute bottom-3 left-1/2 z-40 max-w-[90%] -translate-x-1/2 rounded-lg bg-gray-900/90 px-3 py-2 text-xs text-white shadow-lg"
+          >
+            {refNotice}
+          </div>
+        )}
       </div>
+
+      <ConfirmDialog
+        open={!!pendingRemove}
+        title={pendingRemove && pendingRemove.ids.length > 1 ? "إزالة المهام من المخطط" : "إزالة المهمة من المخطط"}
+        message={
+          pendingRemove
+            ? `${pendingRemove.ids.length > 1 ? "هذه المهام مربوطة" : "هذه المهمة مربوطة"} ${
+                pendingRemove.links.length === 1 ? "بمهمة واحدة" : `بـ ${pendingRemove.links.length} مهام`
+              } في هذه المنطقة. إزالتها من المخطط تزيل الربط أيضاً، والمهمة نفسها تبقى في منطقتها.`
+            : ""
+        }
+        confirmLabel="نعم، إزالة"
+        confirmVariant="error"
+        onCancel={() => setPendingRemove(null)}
+        onConfirm={() => {
+          if (pendingRemove) doRemoveRefs(pendingRemove.ids, pendingRemove.links);
+          setPendingRemove(null);
+        }}
+      />
 
       {!picking && (
         <EditBar
@@ -1458,12 +1707,16 @@ export default function TaskFlow({
           task={selectedTask}
           pair={selectedPair?.pair ?? null}
           titleById={(id) => byId.get(id)?.title ?? ""}
-          canEdit={selectedTask ? mayEdit(selectedTask.id) : selectedPair ? mayEdit(selectedPair.to) : editable}
+          canEdit={selectedTask ? mayEdit(selectedTask.id) : selectedPair ? mayEditLink(selectedPair.pair) : editable}
           readOnly={readOnly}
           hasSubtasks={!!selectedTask && !!childCount.get(selectedTask.id)}
           onRename={onRenameTask}
           onChangeDays={onChangeDays}
-          onOpen={(id) => onOpenTask(id)}
+          onOpen={(id) => {
+            const ref = refById.get(id);
+            if (ref) zoneRefs?.onOpenRef(ref);
+            else onOpenTask(id);
+          }}
           onDelete={
             onDeleteTasks
               ? () => {
@@ -1473,7 +1726,11 @@ export default function TaskFlow({
                 }
               : undefined
           }
-          onCopyToZones={onCopyToZones ? () => onCopyToZones(Array.from(selected)) : undefined}
+          onCopyToZones={
+            onCopyToZones && !Array.from(selected).some((id) => refById.has(id))
+              ? () => onCopyToZones(Array.from(selected))
+              : undefined
+          }
           onClearSelection={() => {
             setSelected(new Set());
             setSelectedLink(null);
@@ -1698,6 +1955,7 @@ function FlowBox({
   linkTarget,
   tone,
   note,
+  zone = null,
 }: {
   task: TaskRow;
   x: number;
@@ -1735,6 +1993,8 @@ function FlowBox({
   linkTarget: boolean;
   tone: "critical" | "dim" | null;
   note: string | null;
+  /** A task of another zone: its zone's name and colour. */
+  zone?: { name: string; color: string } | null;
 }) {
   const [hovered, setHovered] = useState(false);
   const ring = highlighted
@@ -1757,6 +2017,7 @@ function FlowBox({
     <>
       <div
         data-flow-box
+        data-task-id={task.id}
         onMouseEnter={() => {
           setHovered(true);
           onHover(true);
@@ -1781,14 +2042,23 @@ function FlowBox({
           height: NODE_H,
           opacity: unavailable ? 0.4 : tone === "dim" ? 0.35 : lifted ? 0.85 : 1,
           zIndex: lifted ? 20 : undefined,
-          borderColor: "#E5E7EB",
+          borderColor: zone ? zone.color : "#E5E7EB",
+          ...(zone && { borderStyle: "dashed", borderWidth: 1.5 }),
           borderRightWidth: 5,
+          borderRightStyle: "solid",
           borderRightColor: edge,
           // a parent gets both edges, like the Gantt's summary brackets
           ...(subtasks > 0 && { borderLeftWidth: 3, borderLeftColor: edge }),
-          background: picked ? "#E0F2F1" : fill ?? (done ? "#F9FAFB" : "white"),
+          background: zone ? `${zone.color}14` : picked ? "#E0F2F1" : fill ?? (done ? "#F9FAFB" : "white"),
         }}
-        title={[[...ancestors, task.title].join(" ← "), note, unavailable ? "موجودة في هذه المنطقة" : null].filter(Boolean).join(" · ")}
+        title={[
+          zone ? `من ${zone.name} — تُعدَّل في منطقتها، نقر مزدوج لفتحها` : null,
+          [...ancestors, task.title].join(" ← "),
+          note,
+          unavailable ? "موجودة في هذه المنطقة" : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
       >
         <div className="flex h-full w-full flex-col justify-center gap-0.5 px-3 text-right">
           <span className={`flex min-w-0 items-center gap-1 text-[13px] font-semibold ${done ? "text-gray-500" : "text-gray-900"}`}>
@@ -1819,10 +2089,21 @@ function FlowBox({
             <Check className="h-3.5 w-3.5" />
           </span>
         )}
-        {badge && !picked && (
-          <span className="pointer-events-none absolute left-2 top-2">
-            <Badge badge={badge} />
+        {zone ? (
+          <span
+            className="pointer-events-none absolute -top-2.5 left-2 flex max-w-[150px] items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-semibold text-white shadow-sm"
+            style={{ background: zone.color }}
+          >
+            <Layers className="h-3 w-3 shrink-0" />
+            <span className="truncate">{zone.name}</span>
           </span>
+        ) : (
+          badge &&
+          !picked && (
+            <span className="pointer-events-none absolute left-2 top-2">
+              <Badge badge={badge} />
+            </span>
+          )
         )}
         {items.length > 0 && (
           <button

@@ -4,6 +4,7 @@ import {
   ClipboardList,
   CreditCard,
   PieChart,
+  Receipt,
   Smartphone,
   Vault,
   Wallet,
@@ -78,5 +79,12 @@ export const FINANCE_ITEMS: NavItem[] = [
     path: "/finance/client-app",
     description: "طلب دفعات من الزبائن وتحديث أرقامهم في التطبيق",
     permission: "manage_client_app",
+  },
+  {
+    label: "المشتريات",
+    icon: Receipt,
+    path: "/finance/purchases",
+    description: "فواتير المحلات التي يرسلها المهندسون — قبول أو رفض وطباعة",
+    permission: "view_payments",
   },
 ];
