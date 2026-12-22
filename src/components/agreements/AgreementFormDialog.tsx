@@ -354,12 +354,12 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
               <thead className="bg-gray-50 text-gray-500">
                 <tr>
                   <th className="p-2 w-8">#</th>
-                  <th className="p-2 text-right">الوصف</th>
+                  <th className="p-2 text-right min-w-[280px]">الوصف</th>
                   <th className="p-2 text-right w-20">الكمية</th>
                   <th className="p-2 text-right w-28">الوحدة</th>
                   <th className="p-2 text-right w-28">سعر الوحدة</th>
                   <th className="p-2 text-right w-28">الإجمالي</th>
-                  <th className="p-2 text-right">ملاحظة</th>
+                  <th className="p-2 text-right w-40">ملاحظة</th>
                   <th className="p-2 w-10" />
                 </tr>
               </thead>
@@ -433,6 +433,7 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
                             value={row.description}
                             onChange={(v) => update(row.key, { description: v })}
                             placeholder="وصف البند"
+                            rows={3}
                           />
                         </div>
                       </td>
