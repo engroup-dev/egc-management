@@ -126,6 +126,10 @@ type Props = {
   onSaved?: (agreementId: string) => void;
 };
 
+// The item description box grows with its text (about 60 characters a
+// line at this width), two lines at least and six at most.
+const descriptionRows = (text: string) => Math.min(6, Math.max(2, Math.ceil(text.length / 60)));
+
 export default function AgreementFormDialog(props: Props) {
   // Remount on open so the form always starts from the latest data.
   if (!props.isOpen) return null;
@@ -249,8 +253,8 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
   const numberOf = new Map(activeRows.map((r, i) => [r.key, i + 1]));
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose}>
-      <div dir="rtl" className="space-y-5 max-h-[78vh] overflow-y-auto px-1">
+    <Dialog isOpen={isOpen} onClose={onClose} wide>
+      <div dir="rtl" className="space-y-5 max-h-[85vh] overflow-y-auto px-1">
         <h2 className="text-xl font-semibold text-gray-900">
           {isEdit ? "تعديل الاتفاقية" : "اتفاقية جديدة"}
         </h2>
@@ -354,12 +358,12 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
               <thead className="bg-gray-50 text-gray-500">
                 <tr>
                   <th className="p-2 w-8">#</th>
-                  <th className="p-2 text-right min-w-[280px]">الوصف</th>
-                  <th className="p-2 text-right w-20">الكمية</th>
+                  <th className="p-2 text-right">الوصف</th>
+                  <th className="p-2 text-right w-24">الكمية</th>
                   <th className="p-2 text-right w-28">الوحدة</th>
-                  <th className="p-2 text-right w-28">سعر الوحدة</th>
+                  <th className="p-2 text-right w-32 whitespace-nowrap">سعر الوحدة</th>
                   <th className="p-2 text-right w-28">الإجمالي</th>
-                  <th className="p-2 text-right w-40">ملاحظة</th>
+                  <th className="p-2 text-right w-44">ملاحظة</th>
                   <th className="p-2 w-10" />
                 </tr>
               </thead>
@@ -433,7 +437,7 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
                             value={row.description}
                             onChange={(v) => update(row.key, { description: v })}
                             placeholder="وصف البند"
-                            rows={3}
+                            rows={descriptionRows(row.description)}
                           />
                         </div>
                       </td>
