@@ -6,6 +6,7 @@ import { WorkFull, ItemRow } from "../../../hooks/operations/boq/types";
 import { Zone } from "../../../hooks/operations/boq/useZones";
 import { formatCurrency } from "../../../utils/helpper";
 import { evalQuantity, formatQuantity } from "../../../utils/quantityFormula";
+import { dropSaved } from "../../../utils/failedSave";
 
 export type ItemEditUpdate = {
   id: string;
@@ -102,7 +103,8 @@ type BOQTreeProps = {
   onEditItem: (work: WorkFull, item: ItemRow) => void;
   onDeleteItem: (work: WorkFull, item: ItemRow) => void;
   onReorderItems: (work: WorkFull, reordered: ItemRow[]) => void;
-  onSaveQuantities: (work: WorkFull, updates: ItemEditUpdate[]) => void;
+  /** Resolves to null once saved, or to why it was not. */
+  onSaveQuantities: (work: WorkFull, updates: ItemEditUpdate[]) => Promise<string | null>;
   savingQuantities?: boolean;
 };
 
@@ -196,7 +198,8 @@ type ZoneRowProps = {
   onEditItem: (work: WorkFull, item: ItemRow) => void;
   onDeleteItem: (work: WorkFull, item: ItemRow) => void;
   onReorderItems: (work: WorkFull, reordered: ItemRow[]) => void;
-  onSaveQuantities: (work: WorkFull, updates: ItemEditUpdate[]) => void;
+  /** Resolves to null once saved, or to why it was not. */
+  onSaveQuantities: (work: WorkFull, updates: ItemEditUpdate[]) => Promise<string | null>;
   savingQuantities?: boolean;
 };
 
@@ -306,7 +309,8 @@ type WorkRowProps = {
   onEditItem: (work: WorkFull, item: ItemRow) => void;
   onDeleteItem: (work: WorkFull, item: ItemRow) => void;
   onReorderItems: (work: WorkFull, reordered: ItemRow[]) => void;
-  onSaveQuantities: (work: WorkFull, updates: ItemEditUpdate[]) => void;
+  /** Resolves to null once saved, or to why it was not. */
+  onSaveQuantities: (work: WorkFull, updates: ItemEditUpdate[]) => Promise<string | null>;
   savingQuantities?: boolean;
 };
 
@@ -332,6 +336,7 @@ const WorkRow: React.FC<WorkRowProps> = ({
     {},
   );
   const [priceEdits, setPriceDrafts] = useState<Record<string, string>>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
   // Locked while something was typed: show what is saved, not the draft.
   const quantityDrafts = readOnly ? NO_DRAFTS : quantityEdits;
   const priceDrafts = readOnly ? NO_DRAFTS : priceEdits;
@@ -382,11 +387,17 @@ const WorkRow: React.FC<WorkRowProps> = ({
     return d !== undefined && d.trim() !== "" && !evalQuantity(d).ok;
   });
 
-  const handleSaveQuantities = () => {
+  // What was typed stays in the boxes until the server has it.
+  const handleSaveQuantities = async () => {
     if (pendingUpdates.length === 0 || badQuantities.length > 0) return;
-    onSaveQuantities(work, pendingUpdates);
-    setQuantityDrafts({});
-    setPriceDrafts({});
+    setSaveError(null);
+    const failure = await onSaveQuantities(work, pendingUpdates);
+    if (failure !== null) {
+      setSaveError(failure);
+      return;
+    }
+    setQuantityDrafts((prev) => dropSaved(prev, quantityEdits));
+    setPriceDrafts((prev) => dropSaved(prev, priceEdits));
   };
 
   return (
@@ -452,6 +463,15 @@ const WorkRow: React.FC<WorkRowProps> = ({
           </div>
         )}
       </div>
+
+      {!readOnly && saveError !== null && pendingUpdates.length > 0 && (
+        <p
+          role="alert"
+          className="mx-4 mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+        >
+          لم يتم الحفظ: {saveError}. ما كتبته ما زال موجودًا، حاول الحفظ مرة أخرى.
+        </p>
+      )}
 
       {isOpen && (
         <div className="px-4 pb-4">

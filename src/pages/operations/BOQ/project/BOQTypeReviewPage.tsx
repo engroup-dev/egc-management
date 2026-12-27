@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Plus, Trash } from "lucide-react";
 import { useParams } from "react-router-dom";
 import LoadingPage from "../../../../components/ui/LoadingPage";
@@ -50,6 +50,7 @@ import ItemFormDialog, {
 } from "../../../../components/operations/boq/ItemFormDialog";
 import { WorkFormValues } from "../../../../types/schema/boq/work.schema";
 import { ItemFormValues } from "../../../../types/schema/boq/item.schema";
+import { saveErrorText } from "../../../../utils/failedSave";
 
 type WorkDialogState =
   | { mode: "create"; zone: Zone | null }
@@ -101,7 +102,7 @@ const BOQTypeReviewPage = () => {
   const { createItem, loading: savingItem } = useCreateItem();
   const { bulkCreateItems, loading: savingItemsFromTemplate } =
     useBulkCreateItems();
-  const { updateItem } = useUpdateItem();
+  const { updateItem, loading: updatingItem } = useUpdateItem();
   const { deleteItem, loading: deletingItem } = useDeleteItem();
   const { deleteItems, loading: deletingItems } = useDeleteItems();
   const { deleteWorks, loading: deletingWorks } = useDeleteWorks();
@@ -120,7 +121,25 @@ const BOQTypeReviewPage = () => {
     useBulkUpdateQuantities();
 
   const [workDialog, setWorkDialog] = useState<WorkDialogState>(null);
-  const [itemDialog, setItemDialog] = useState<ItemDialogState>(null);
+  const [itemDialog, setItemDialogState] = useState<ItemDialogState>(null);
+  const [itemSaveError, setItemSaveError] = useState<string | null>(null);
+  const setItemDialog = (next: ItemDialogState) => {
+    setItemSaveError(null);
+    setItemDialogState(next);
+  };
+  // Same object until the dialog changes: the form resets to it when it doesn't.
+  const itemDefaults = useMemo<ItemFormValues | undefined>(
+    () =>
+      itemDialog?.mode === "edit"
+        ? {
+            name: itemDialog.item.name,
+            unit: itemDialog.item.unit,
+            quantity: itemDialog.item.quantity,
+            unit_price: itemDialog.item.unit_price,
+          }
+        : undefined,
+    [itemDialog],
+  );
   const [deleteState, setDeleteState] = useState<DeleteState>(null);
   const [copyZone, setCopyZone] = useState<Zone | null>(null);
 
@@ -135,7 +154,8 @@ const BOQTypeReviewPage = () => {
   if ((loading && works.length === 0) || locks.loading) {
     return <LoadingPage label="جاري تحميل جدول الكميات..." />;
   }
-  if (error) {
+  // A failed refresh keeps the page, and anything typed in it.
+  if (error && works.length === 0) {
     return (
       <ErrorPage
         label="حدث خطأ أثناء تحميل جدول الكميات"
@@ -165,12 +185,13 @@ const BOQTypeReviewPage = () => {
 
   const handleItemSubmit = async (values: ItemFormValues) => {
     if (!itemDialog) return;
-    if (itemDialog.mode === "create") {
-      await createItem(itemDialog.work.id, values, itemDialog.work.items);
-    } else {
-      await updateItem(itemDialog.item.id, values);
-    }
-    setItemDialog(null);
+    setItemSaveError(null);
+    const { error } =
+      itemDialog.mode === "create"
+        ? await createItem(itemDialog.work.id, values, itemDialog.work.items)
+        : await updateItem(itemDialog.item.id, values);
+    if (error) setItemSaveError(saveErrorText(error));
+    else setItemDialog(null);
     refetch();
   };
 
@@ -190,11 +211,13 @@ const BOQTypeReviewPage = () => {
   ) => {
     if (!itemDialog || itemDialog.mode !== "create") return;
     let nextSortOrder = computeNextSortOrder(itemDialog.work.items);
-    await bulkCreateItems(
+    setItemSaveError(null);
+    const { error } = await bulkCreateItems(
       itemDialog.work.id,
       items.map((item) => ({ ...item, sort_order: nextSortOrder++ })),
     );
-    setItemDialog(null);
+    if (error) setItemSaveError(saveErrorText(error));
+    else setItemDialog(null);
     refetch();
   };
 
@@ -244,9 +267,9 @@ const BOQTypeReviewPage = () => {
   const handleSaveQuantities = async (
     work: WorkFull,
     updates: ItemEditUpdate[],
-  ) => {
+  ): Promise<string | null> => {
     const updateById = new Map(updates.map((u) => [u.id, u]));
-    const nextItems = work.items.map((item) => {
+    const applyUpdate = (item: ItemRow): ItemRow => {
       const update = updateById.get(item.id);
       if (!update) return item;
       return {
@@ -258,14 +281,23 @@ const BOQTypeReviewPage = () => {
           ? { unit_price: update.unit_price }
           : {}),
       };
-    });
-    setWorks((prev) =>
-      prev.map((w) => (w.id === work.id ? { ...w, items: nextItems } : w)),
-    );
+    };
 
-    const changedItems = nextItems.filter((item) => updateById.has(item.id));
+    const changedItems = work.items
+      .filter((item) => updateById.has(item.id))
+      .map(applyUpdate);
     const { error } = await bulkUpdateQuantities(work.id, changedItems);
-    if (error) refetch();
+    if (error) {
+      refetch();
+      return saveErrorText(error);
+    }
+    // Only now: numbers that were not saved must not look saved.
+    setWorks((prev) =>
+      prev.map((w) =>
+        w.id === work.id ? { ...w, items: w.items.map(applyUpdate) } : w,
+      ),
+    );
+    return null;
   };
 
   const deleteMessage = (): string | undefined => {
@@ -456,22 +488,14 @@ const BOQTypeReviewPage = () => {
           onClose={() => setItemDialog(null)}
           onSubmit={handleItemSubmit}
           onSubmitFromTemplate={handleItemSubmitFromTemplate}
-          loading={savingItem || savingItemsFromTemplate}
+          loading={savingItem || updatingItem || savingItemsFromTemplate}
+          saveError={itemSaveError}
           templateWorkId={
             itemDialog?.mode === "create"
               ? itemDialog.work.template_work_id
               : null
           }
-          defaultValues={
-            itemDialog?.mode === "edit"
-              ? {
-                  name: itemDialog.item.name,
-                  unit: itemDialog.item.unit,
-                  quantity: itemDialog.item.quantity,
-                  unit_price: itemDialog.item.unit_price,
-                }
-              : undefined
-          }
+          defaultValues={itemDefaults}
         />
       )}
 
