@@ -5,10 +5,13 @@ import SortableList from "./SortableList";
 import { WorkFull, ItemRow } from "../../../hooks/operations/boq/types";
 import { Zone } from "../../../hooks/operations/boq/useZones";
 import { formatCurrency } from "../../../utils/helpper";
+import { evalQuantity, formatQuantity } from "../../../utils/quantityFormula";
 
 export type ItemEditUpdate = {
   id: string;
   quantity?: number;
+  /** Set with quantity: the formula it came from, or null for a plain number. */
+  quantity_formula?: string | null;
   unit_price?: number | null;
 };
 
@@ -315,6 +318,9 @@ const WorkRow: React.FC<WorkRowProps> = ({
     {},
   );
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  // The quantity box is a spreadsheet cell: the formula while it has the
+  // focus, its result otherwise (utils/quantityFormula.ts).
+  const [focusedQty, setFocusedQty] = useState<string | null>(null);
 
   const handleQuantityDraftChange = (itemId: string, value: string) => {
     setQuantityDrafts((prev) => ({ ...prev, [itemId]: value }));
@@ -330,10 +336,13 @@ const WorkRow: React.FC<WorkRowProps> = ({
       const priceDraft = priceDrafts[item.id];
 
       let quantity: number | undefined;
-      if (quantityDraft !== undefined && quantityDraft !== "") {
-        const parsed = Number(quantityDraft);
-        if (!Number.isNaN(parsed) && parsed !== item.quantity) {
-          quantity = parsed;
+      let quantity_formula: string | null | undefined;
+      if (quantityDraft !== undefined && quantityDraft.trim() !== "") {
+        const r = evalQuantity(quantityDraft);
+        const oldFormula = item.quantity_formula ?? null;
+        if (r.ok && (r.formula !== oldFormula || r.value !== Number(item.quantity))) {
+          quantity = r.value;
+          quantity_formula = r.formula;
         }
       }
 
@@ -346,12 +355,18 @@ const WorkRow: React.FC<WorkRowProps> = ({
       }
 
       if (quantity === undefined && unit_price === undefined) return null;
-      return { id: item.id, quantity, unit_price };
+      return { id: item.id, quantity, quantity_formula, unit_price };
     })
     .filter((u): u is ItemEditUpdate => u !== null);
 
+  // A formula that can't be worked out holds the save back.
+  const badQuantities = work.items.filter((item) => {
+    const d = quantityDrafts[item.id];
+    return d !== undefined && d.trim() !== "" && !evalQuantity(d).ok;
+  });
+
   const handleSaveQuantities = () => {
-    if (pendingUpdates.length === 0) return;
+    if (pendingUpdates.length === 0 || badQuantities.length > 0) return;
     onSaveQuantities(work, pendingUpdates);
     setQuantityDrafts({});
     setPriceDrafts({});
@@ -386,6 +401,7 @@ const WorkRow: React.FC<WorkRowProps> = ({
               size="xs"
               onClick={handleSaveQuantities}
               loading={savingQuantities}
+              disabled={badQuantities.length > 0}
             >
               حفظ التعديلات ({pendingUpdates.length})
             </Button>
@@ -426,13 +442,23 @@ const WorkRow: React.FC<WorkRowProps> = ({
             emptyMessage="لا توجد بنود بعد"
             renderItem={(item) => {
               const quantityDraft = quantityDrafts[item.id];
-              const parsedQuantity =
-                quantityDraft === undefined || quantityDraft === ""
-                  ? NaN
-                  : Number(quantityDraft);
-              const effectiveQuantity = Number.isNaN(parsedQuantity)
-                ? item.quantity
-                : parsedQuantity;
+              const draftResult =
+                quantityDraft === undefined || quantityDraft.trim() === ""
+                  ? null
+                  : evalQuantity(quantityDraft);
+              const effectiveQuantity =
+                draftResult && draftResult.ok ? draftResult.value : item.quantity;
+              const shownFormula = draftResult
+                ? draftResult.ok
+                  ? draftResult.formula
+                  : null
+                : (item.quantity_formula ?? null);
+              const quantityValue =
+                focusedQty === item.id
+                  ? (quantityDraft ?? item.quantity_formula ?? String(item.quantity))
+                  : draftResult && !draftResult.ok
+                    ? quantityDraft
+                    : formatQuantity(effectiveQuantity);
 
               const priceDraft = priceDrafts[item.id];
               const parsedPrice =
@@ -464,18 +490,44 @@ const WorkRow: React.FC<WorkRowProps> = ({
                     <div className="flex flex-col items-start gap-0.5">
                       <span className="text-[10px] text-gray-400 leading-none">
                         الكمية
+                        {shownFormula && focusedQty !== item.id && (
+                          <span
+                            className="ms-1 font-bold text-primary"
+                            title={shownFormula}
+                          >
+                            ƒ
+                          </span>
+                        )}
                       </span>
                       <input
                         aria-label="الكمية"
-                        type="number"
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
                         data-boq-col="qty"
                         onKeyDown={(e) => jumpOnEnter(e, "qty")}
-                        className="w-20 shrink-0 text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary"
-                        value={quantityDrafts[item.id] ?? item.quantity}
+                        onFocus={() => setFocusedQty(item.id)}
+                        onBlur={() => setFocusedQty(null)}
+                        title={
+                          draftResult && !draftResult.ok
+                            ? draftResult.message
+                            : (shownFormula ?? undefined)
+                        }
+                        className={`w-24 shrink-0 text-xs border rounded px-2 py-1 text-center focus:outline-none focus:ring-1 ${
+                          draftResult && !draftResult.ok
+                            ? "border-error bg-red-50 focus:ring-error"
+                            : "focus:ring-primary"
+                        }`}
+                        value={quantityValue}
                         onChange={(e) =>
                           handleQuantityDraftChange(item.id, e.target.value)
                         }
                       />
+                      {draftResult && !draftResult.ok && (
+                        <span className="text-[10px] text-error leading-none max-w-24">
+                          {draftResult.message}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-col items-start gap-0.5">
                       <span className="text-[10px] text-gray-400 leading-none">

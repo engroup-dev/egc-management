@@ -3,6 +3,8 @@ export interface ItemRow {
   name: string;
   unit: string;
   quantity: number;
+  /** The formula typed in the quantity box, or null for a plain number. */
+  quantity_formula?: string | null;
   unit_price: number | null;
   sort_order: number;
   created_by: string;

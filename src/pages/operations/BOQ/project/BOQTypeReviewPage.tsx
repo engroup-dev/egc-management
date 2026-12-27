@@ -235,7 +235,9 @@ const BOQTypeReviewPage = () => {
       if (!update) return item;
       return {
         ...item,
-        ...(update.quantity !== undefined ? { quantity: update.quantity } : {}),
+        ...(update.quantity !== undefined
+          ? { quantity: update.quantity, quantity_formula: update.quantity_formula ?? null }
+          : {}),
         ...(update.unit_price !== undefined
           ? { unit_price: update.unit_price }
           : {}),

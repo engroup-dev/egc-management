@@ -41,7 +41,7 @@ export async function fetchWorksForType(typeId: string): Promise<WorkFull[]> {
     .from("works")
     .select(
       `id, type_id, zone_id, name, sort_order, template_work_id,
-      items ( id, name, unit, quantity, unit_price, sort_order, created_by )`,
+      items ( id, name, unit, quantity, quantity_formula, unit_price, sort_order, created_by )`,
     )
     .eq("type_id", typeId)
     .order("sort_order", { ascending: true })
