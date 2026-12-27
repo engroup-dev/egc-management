@@ -5,10 +5,13 @@ import SortableList from "./SortableList";
 import { WorkFull, ItemRow } from "../../../hooks/operations/boq/types";
 import { Zone } from "../../../hooks/operations/boq/useZones";
 import { formatCurrency } from "../../../utils/helpper";
+import { evalQuantity, formatQuantity } from "../../../utils/quantityFormula";
 
 export type ItemEditUpdate = {
   id: string;
   quantity?: number;
+  /** Set with quantity: the formula it came from, or null for a plain number. */
+  quantity_formula?: string | null;
   unit_price?: number | null;
 };
 
@@ -21,6 +24,9 @@ type Selection = {
   toggleItem: (id: string) => void;
 } | null;
 const SelectionContext = createContext<Selection>(null);
+
+// A type in a contractor agreement: everything shown, nothing editable.
+const ReadOnlyContext = createContext(false);
 
 function WorkSelectBox({ work }: { work: WorkFull }) {
   const sel = useContext(SelectionContext);
@@ -81,6 +87,7 @@ function jumpOnEnter(e: React.KeyboardEvent<HTMLInputElement>, column: "qty" | "
 }
 
 type BOQTreeProps = {
+  readOnly?: boolean;
   selection?: BOQSelection;
   onToggleWork?: (id: string) => void;
   onToggleItem?: (id: string) => void;
@@ -113,6 +120,7 @@ function useExpanded() {
 }
 
 const BOQTree: React.FC<BOQTreeProps> = ({
+  readOnly = false,
   zones,
   works,
   onAddWork,
@@ -132,7 +140,7 @@ const BOQTree: React.FC<BOQTreeProps> = ({
 }) => {
   const { expanded, toggle } = useExpanded();
   const sel: Selection =
-    selection && onToggleWork && onToggleItem
+    !readOnly && selection && onToggleWork && onToggleItem
       ? { value: selection, toggleWork: onToggleWork, toggleItem: onToggleItem }
       : null;
 
@@ -145,6 +153,7 @@ const BOQTree: React.FC<BOQTreeProps> = ({
   }
 
   return (
+    <ReadOnlyContext.Provider value={readOnly}>
     <SelectionContext.Provider value={sel}>
     <div className="border rounded-xl shadow-sm overflow-hidden divide-y">
       {zones.map((zone) => (
@@ -169,6 +178,7 @@ const BOQTree: React.FC<BOQTreeProps> = ({
       ))}
     </div>
     </SelectionContext.Provider>
+    </ReadOnlyContext.Provider>
   );
 };
 
@@ -207,6 +217,7 @@ const ZoneRow: React.FC<ZoneRowProps> = ({
   onSaveQuantities,
   savingQuantities,
 }) => {
+  const readOnly = useContext(ReadOnlyContext);
   const key = `zone:${zone.id}`;
   const isOpen = expanded.has(key);
 
@@ -228,28 +239,30 @@ const ZoneRow: React.FC<ZoneRowProps> = ({
             {works.length} عمل
           </span>
         </button>
-        <div className="flex items-center gap-1 shrink-0">
-          {onCopyWorks && (
+        {!readOnly && (
+          <div className="flex items-center gap-1 shrink-0">
+            {onCopyWorks && (
+              <Button
+                size="xs"
+                variant="ghost"
+                className="gap-1"
+                onClick={() => onCopyWorks(zone)}
+              >
+                <Copy className="w-3.5 h-3.5" />
+                نسخ من أعمال سابقة
+              </Button>
+            )}
             <Button
               size="xs"
               variant="ghost"
               className="gap-1"
-              onClick={() => onCopyWorks(zone)}
+              onClick={() => onAddWork(zone)}
             >
-              <Copy className="w-3.5 h-3.5" />
-              نسخ من أعمال سابقة
+              <Plus className="w-3.5 h-3.5" />
+              عمل جديد
             </Button>
-          )}
-          <Button
-            size="xs"
-            variant="ghost"
-            className="gap-1"
-            onClick={() => onAddWork(zone)}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            عمل جديد
-          </Button>
-        </div>
+          </div>
+        )}
       </div>
 
       {isOpen && (
@@ -257,6 +270,7 @@ const ZoneRow: React.FC<ZoneRowProps> = ({
           <div className="border-r-2 border-gray-100 pr-4">
             <SortableList
               items={works}
+              disabled={readOnly}
               onReorder={(reordered) => onReorderWorks(zone, reordered)}
               emptyMessage="لا توجد أعمال بعد"
               renderItem={(work) => (
@@ -296,6 +310,8 @@ type WorkRowProps = {
   savingQuantities?: boolean;
 };
 
+const NO_DRAFTS: Record<string, string> = {};
+
 const WorkRow: React.FC<WorkRowProps> = ({
   work,
   expanded,
@@ -309,12 +325,19 @@ const WorkRow: React.FC<WorkRowProps> = ({
   onSaveQuantities,
   savingQuantities,
 }) => {
+  const readOnly = useContext(ReadOnlyContext);
   const key = `work:${work.id}`;
   const isOpen = expanded.has(key);
-  const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>(
+  const [quantityEdits, setQuantityDrafts] = useState<Record<string, string>>(
     {},
   );
-  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [priceEdits, setPriceDrafts] = useState<Record<string, string>>({});
+  // Locked while something was typed: show what is saved, not the draft.
+  const quantityDrafts = readOnly ? NO_DRAFTS : quantityEdits;
+  const priceDrafts = readOnly ? NO_DRAFTS : priceEdits;
+  // The quantity box is a spreadsheet cell: the formula while it has the
+  // focus, its result otherwise (utils/quantityFormula.ts).
+  const [focusedQty, setFocusedQty] = useState<string | null>(null);
 
   const handleQuantityDraftChange = (itemId: string, value: string) => {
     setQuantityDrafts((prev) => ({ ...prev, [itemId]: value }));
@@ -330,10 +353,13 @@ const WorkRow: React.FC<WorkRowProps> = ({
       const priceDraft = priceDrafts[item.id];
 
       let quantity: number | undefined;
-      if (quantityDraft !== undefined && quantityDraft !== "") {
-        const parsed = Number(quantityDraft);
-        if (!Number.isNaN(parsed) && parsed !== item.quantity) {
-          quantity = parsed;
+      let quantity_formula: string | null | undefined;
+      if (quantityDraft !== undefined && quantityDraft.trim() !== "") {
+        const r = evalQuantity(quantityDraft);
+        const oldFormula = item.quantity_formula ?? null;
+        if (r.ok && (r.formula !== oldFormula || r.value !== Number(item.quantity))) {
+          quantity = r.value;
+          quantity_formula = r.formula;
         }
       }
 
@@ -346,12 +372,18 @@ const WorkRow: React.FC<WorkRowProps> = ({
       }
 
       if (quantity === undefined && unit_price === undefined) return null;
-      return { id: item.id, quantity, unit_price };
+      return { id: item.id, quantity, quantity_formula, unit_price };
     })
     .filter((u): u is ItemEditUpdate => u !== null);
 
+  // A formula that can't be worked out holds the save back.
+  const badQuantities = work.items.filter((item) => {
+    const d = quantityDrafts[item.id];
+    return d !== undefined && d.trim() !== "" && !evalQuantity(d).ok;
+  });
+
   const handleSaveQuantities = () => {
-    if (pendingUpdates.length === 0) return;
+    if (pendingUpdates.length === 0 || badQuantities.length > 0) return;
     onSaveQuantities(work, pendingUpdates);
     setQuantityDrafts({});
     setPriceDrafts({});
@@ -380,59 +412,73 @@ const WorkRow: React.FC<WorkRowProps> = ({
           </span>
         </button>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          {pendingUpdates.length > 0 && (
+        {!readOnly && (
+          <div className="flex items-center gap-1 shrink-0">
+            {pendingUpdates.length > 0 && (
+              <Button
+                size="xs"
+                onClick={handleSaveQuantities}
+                loading={savingQuantities}
+                disabled={badQuantities.length > 0}
+              >
+                حفظ التعديلات ({pendingUpdates.length})
+              </Button>
+            )}
             <Button
               size="xs"
-              onClick={handleSaveQuantities}
-              loading={savingQuantities}
+              variant="ghost"
+              className="gap-1"
+              onClick={() => onAddItem(work)}
             >
-              حفظ التعديلات ({pendingUpdates.length})
+              <Plus className="w-3.5 h-3.5" />
+              بند جديد
             </Button>
-          )}
-          <Button
-            size="xs"
-            variant="ghost"
-            className="gap-1"
-            onClick={() => onAddItem(work)}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            بند جديد
-          </Button>
-          <button
-            type="button"
-            className="p-1.5 rounded text-gray-400 hover:text-primary hover:bg-white"
-            aria-label="تعديل العمل"
-            onClick={() => onEditWork(work)}
-          >
-            <Pencil className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            className="p-1.5 rounded text-gray-400 hover:text-error hover:bg-white"
-            aria-label="حذف العمل"
-            onClick={() => onDeleteWork(work)}
-          >
-            <Trash className="w-3.5 h-3.5" />
-          </button>
-        </div>
+            <button
+              type="button"
+              className="p-1.5 rounded text-gray-400 hover:text-primary hover:bg-white"
+              aria-label="تعديل العمل"
+              onClick={() => onEditWork(work)}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              className="p-1.5 rounded text-gray-400 hover:text-error hover:bg-white"
+              aria-label="حذف العمل"
+              onClick={() => onDeleteWork(work)}
+            >
+              <Trash className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {isOpen && (
         <div className="px-4 pb-4">
           <SortableList
             items={work.items}
+            disabled={readOnly}
             onReorder={(reordered) => onReorderItems(work, reordered)}
             emptyMessage="لا توجد بنود بعد"
             renderItem={(item) => {
               const quantityDraft = quantityDrafts[item.id];
-              const parsedQuantity =
-                quantityDraft === undefined || quantityDraft === ""
-                  ? NaN
-                  : Number(quantityDraft);
-              const effectiveQuantity = Number.isNaN(parsedQuantity)
-                ? item.quantity
-                : parsedQuantity;
+              const draftResult =
+                quantityDraft === undefined || quantityDraft.trim() === ""
+                  ? null
+                  : evalQuantity(quantityDraft);
+              const effectiveQuantity =
+                draftResult && draftResult.ok ? draftResult.value : item.quantity;
+              const shownFormula = draftResult
+                ? draftResult.ok
+                  ? draftResult.formula
+                  : null
+                : (item.quantity_formula ?? null);
+              const quantityValue =
+                focusedQty === item.id
+                  ? (quantityDraft ?? item.quantity_formula ?? String(item.quantity))
+                  : draftResult && !draftResult.ok
+                    ? quantityDraft
+                    : formatQuantity(effectiveQuantity);
 
               const priceDraft = priceDrafts[item.id];
               const parsedPrice =
@@ -464,18 +510,45 @@ const WorkRow: React.FC<WorkRowProps> = ({
                     <div className="flex flex-col items-start gap-0.5">
                       <span className="text-[10px] text-gray-400 leading-none">
                         الكمية
+                        {shownFormula && focusedQty !== item.id && (
+                          <span
+                            className="ms-1 font-bold text-primary"
+                            title={shownFormula}
+                          >
+                            ƒ
+                          </span>
+                        )}
                       </span>
                       <input
                         aria-label="الكمية"
-                        type="number"
+                        type="text"
+                        readOnly={readOnly}
+                        inputMode="decimal"
+                        dir="ltr"
                         data-boq-col="qty"
                         onKeyDown={(e) => jumpOnEnter(e, "qty")}
-                        className="w-20 shrink-0 text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary"
-                        value={quantityDrafts[item.id] ?? item.quantity}
+                        onFocus={() => setFocusedQty(item.id)}
+                        onBlur={() => setFocusedQty(null)}
+                        title={
+                          draftResult && !draftResult.ok
+                            ? draftResult.message
+                            : (shownFormula ?? undefined)
+                        }
+                        className={`w-24 shrink-0 text-xs border rounded px-2 py-1 text-center focus:outline-none focus:ring-1 ${
+                          draftResult && !draftResult.ok
+                            ? "border-error bg-red-50 focus:ring-error"
+                            : "focus:ring-primary"
+                        } ${readOnly ? "bg-gray-50 text-gray-500" : ""}`}
+                        value={quantityValue}
                         onChange={(e) =>
                           handleQuantityDraftChange(item.id, e.target.value)
                         }
                       />
+                      {draftResult && !draftResult.ok && (
+                        <span className="text-[10px] text-error leading-none max-w-24">
+                          {draftResult.message}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-col items-start gap-0.5">
                       <span className="text-[10px] text-gray-400 leading-none">
@@ -484,9 +557,12 @@ const WorkRow: React.FC<WorkRowProps> = ({
                       <input
                         aria-label="السعر"
                         type="number"
+                        readOnly={readOnly}
                         data-boq-col="price"
                         onKeyDown={(e) => jumpOnEnter(e, "price")}
-                        className="w-24 shrink-0 text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary"
+                        className={`w-24 shrink-0 text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary ${
+                          readOnly ? "bg-gray-50 text-gray-500" : ""
+                        }`}
                         value={priceDrafts[item.id] ?? item.unit_price ?? ""}
                         onChange={(e) =>
                           handlePriceDraftChange(item.id, e.target.value)
@@ -494,24 +570,26 @@ const WorkRow: React.FC<WorkRowProps> = ({
                       />
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      className="p-1 rounded text-gray-400 hover:text-primary hover:bg-gray-100"
-                      aria-label="تعديل البند"
-                      onClick={() => onEditItem(work, item)}
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      className="p-1 rounded text-gray-400 hover:text-error hover:bg-gray-100"
-                      aria-label="حذف البند"
-                      onClick={() => onDeleteItem(work, item)}
-                    >
-                      <Trash className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  {!readOnly && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        className="p-1 rounded text-gray-400 hover:text-primary hover:bg-gray-100"
+                        aria-label="تعديل البند"
+                        onClick={() => onEditItem(work, item)}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        className="p-1 rounded text-gray-400 hover:text-error hover:bg-gray-100"
+                        aria-label="حذف البند"
+                        onClick={() => onDeleteItem(work, item)}
+                      >
+                        <Trash className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             }}

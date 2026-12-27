@@ -2,6 +2,7 @@ import React, { useMemo, useState, useRef, useEffect } from "react";
 import {
   BarChart3,
   Building2,
+  Calculator,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -99,6 +100,19 @@ export const PROJECT_RIGHTS_CATALOG: ProjectRightItem[] = [
     description: "إظهار أيقونة إضافة مهمة الخضراء في المشروع",
     category: "site",
     icon: CheckCircle2,
+    defaultAllowed: false, // مغلق افتراضياً
+  },
+  // 2026-12-26: «حصر الكميات» in the app — the engineer fills quantities
+  // (a number or a formula) and prices at the site, adds works and items.
+  // The same project-scoped permission the desktop's BOQ screen asks, so
+  // one switch per engineer per project, like the agreements.
+  {
+    id: "boq",
+    permName: "view_operations_boq",
+    label: "حصر الكميات",
+    description: "إظهار أيقونة حصر الكميات وتعبئة الكميات والأسعار وإضافة الأعمال والبنود",
+    category: "site",
+    icon: Calculator,
     defaultAllowed: false, // مغلق افتراضياً
   },
 

@@ -31,6 +31,7 @@ import {
 } from "../../../../hooks/operations/boq/useItems";
 import { useZones, Zone } from "../../../../hooks/operations/boq/useZones";
 import { useTypes } from "../../../../hooks/operations/boq/useTypes";
+import { useLockedTypes } from "../../../../hooks/operations/boq/useLockedTypes";
 import { useReorder } from "../../../../hooks/operations/boq/useReorder";
 import { computeNextSortOrder } from "../../../../hooks/operations/boq/sortOrder";
 
@@ -38,6 +39,10 @@ import BOQTree, {
   BOQSelection,
   ItemEditUpdate,
 } from "../../../../components/operations/boq/BOQTree";
+import {
+  BOQLockCheckFailed,
+  BOQLockedNotice,
+} from "../../../../components/operations/boq/BOQLockNotice";
 import WorkFormDialog from "../../../../components/operations/boq/WorkFormDialog";
 import CopyWorksDialog from "../../../../components/operations/boq/CopyWorksDialog";
 import ItemFormDialog, {
@@ -68,9 +73,20 @@ const BOQTypeReviewPage = () => {
     typeId: string;
   }>();
 
-  const { works, setWorks, loading, error, refetch } = useTypeWorks(
-    typeId ?? "",
-  );
+  const {
+    works,
+    setWorks,
+    loading,
+    error,
+    refetch: refetchWorks,
+  } = useTypeWorks(typeId ?? "");
+  const locks = useLockedTypes(projectId ?? "");
+  const readOnly = !locks.canEdit(typeId ?? "");
+  // After every save: a refused one may mean the type was just locked.
+  const refetch = () => {
+    refetchWorks();
+    locks.refetch();
+  };
   const { types } = useTypes(projectId ?? "");
   const { zones } = useZones(projectId ?? "");
   const { project } = useProject(projectId ?? "");
@@ -116,7 +132,7 @@ const BOQTypeReviewPage = () => {
     );
   }
 
-  if (loading && works.length === 0) {
+  if ((loading && works.length === 0) || locks.loading) {
     return <LoadingPage label="جاري تحميل جدول الكميات..." />;
   }
   if (error) {
@@ -235,7 +251,9 @@ const BOQTypeReviewPage = () => {
       if (!update) return item;
       return {
         ...item,
-        ...(update.quantity !== undefined ? { quantity: update.quantity } : {}),
+        ...(update.quantity !== undefined
+          ? { quantity: update.quantity, quantity_formula: update.quantity_formula ?? null }
+          : {}),
         ...(update.unit_price !== undefined
           ? { unit_price: update.unit_price }
           : {}),
@@ -325,15 +343,17 @@ const BOQTypeReviewPage = () => {
           </h1>
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="primary-light"
-            className="gap-1"
-            onClick={() => setWorkDialog({ mode: "create", zone: null })}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            عمل جديد
-          </Button>
+          {!readOnly && (
+            <Button
+              size="sm"
+              variant="primary-light"
+              className="gap-1"
+              onClick={() => setWorkDialog({ mode: "create", zone: null })}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              عمل جديد
+            </Button>
+          )}
           {project && currentType && (
             <BOQPDFDialogButton
               project={project}
@@ -346,7 +366,10 @@ const BOQTypeReviewPage = () => {
         </div>
       </div>
 
-      {selCount > 0 && (
+      {locks.isLocked(typeId) && <BOQLockedNotice />}
+      {locks.failed && <BOQLockCheckFailed onRetry={() => locks.refetch()} />}
+
+      {!readOnly && selCount > 0 && (
         <div className="sticky top-2 z-20 mb-3 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 shadow-sm">
           <span className="text-sm font-semibold text-red-800">
             محدد: {selLabel}
@@ -376,6 +399,7 @@ const BOQTypeReviewPage = () => {
       )}
 
       <BOQTree
+        readOnly={readOnly}
         selection={selection}
         onToggleWork={toggleWork}
         onToggleItem={toggleItem}
@@ -394,7 +418,7 @@ const BOQTypeReviewPage = () => {
         savingQuantities={savingQuantities}
       />
 
-      {copyZone && (
+      {!readOnly && copyZone && (
         <CopyWorksDialog
           projectId={projectId}
           typeId={typeId}
@@ -408,7 +432,7 @@ const BOQTypeReviewPage = () => {
         />
       )}
 
-      {workDialog !== null && (
+      {!readOnly && workDialog !== null && (
         <WorkFormDialog
           isOpen={workDialog !== null}
           onClose={() => setWorkDialog(null)}
@@ -426,7 +450,7 @@ const BOQTypeReviewPage = () => {
         />
       )}
 
-      {itemDialog !== null && (
+      {!readOnly && itemDialog !== null && (
         <ItemFormDialog
           isOpen={itemDialog !== null}
           onClose={() => setItemDialog(null)}
@@ -452,7 +476,7 @@ const BOQTypeReviewPage = () => {
       )}
 
       <ConfirmDialog
-        open={deleteState !== null}
+        open={!readOnly && deleteState !== null}
         onCancel={() => setDeleteState(null)}
         onConfirm={handleConfirmDelete}
         loading={isDeleting}

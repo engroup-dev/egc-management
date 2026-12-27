@@ -32,6 +32,7 @@ export interface Item {
   name: string;
   unit: string;
   quantity: number;
+  quantity_formula?: string | null;
   unit_price: number | null;
   sort_order: number;
   created_at: string;
@@ -162,11 +163,18 @@ export function useBulkUpdateQuantities() {
     setLoading(true);
     setError(null);
 
-    // The API updates just the quantities, so no full-row upsert there.
+    // The API updates just these columns, so no full-row upsert there.
+    // quantity_formula: the database works quantity out from a formula,
+    // and a null one with a changed quantity is a plain number.
     const { error } = API_ENABLED
       ? await apiResult(
           api.put("/boq/items/quantities", {
-            rows: items.map(({ id, quantity }) => ({ id, quantity })),
+            rows: items.map(({ id, quantity, quantity_formula, unit_price }) => ({
+              id,
+              quantity,
+              quantity_formula: quantity_formula ?? null,
+              unit_price,
+            })),
           }),
         )
       : await supabase
@@ -179,6 +187,7 @@ export function useBulkUpdateQuantities() {
               name: item.name,
               unit: item.unit,
               quantity: item.quantity,
+              quantity_formula: item.quantity_formula ?? null,
               unit_price: item.unit_price,
               sort_order: item.sort_order,
               created_by: item.created_by,

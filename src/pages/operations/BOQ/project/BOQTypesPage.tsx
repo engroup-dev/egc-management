@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { FileSignature, Pencil, Trash } from "lucide-react";
+import { FileSignature, Lock, Pencil, Trash } from "lucide-react";
 import LoadingPage from "../../../../components/ui/LoadingPage";
 import ErrorPage from "../../../../components/ui/errorPage";
 import Button from "../../../../components/ui/Button";
@@ -10,6 +10,8 @@ import TypeFormDialog from "../../../../components/operations/boq/TypeFormDialog
 import CreateTypeFromTemplateDialog from "../../../../components/operations/boq/CreateTypeFromTemplateDialog";
 import AddTypeToAgreementDialog from "../../../../components/operations/boq/AddTypeToAgreementDialog";
 import { useBoqTypeLinks } from "../../../../hooks/operations/boq/useBoqAgreement";
+import { useLockedTypes } from "../../../../hooks/operations/boq/useLockedTypes";
+import { BOQLockCheckFailed } from "../../../../components/operations/boq/BOQLockNotice";
 import { useCan } from "../../../../hooks/permissions/useCan";
 import {
   BOQType,
@@ -38,6 +40,7 @@ const BOQTypesPage = () => {
   const canViewAll = useCan("view_all_project_agreements", projectId).can;
   const canAgreements = canView || canViewAll;
   const { data: links = [] } = useBoqTypeLinks(canAgreements ? projectId ?? "" : "");
+  const locks = useLockedTypes(projectId ?? "");
   const linkOf = (typeId: string) => links.find((l) => l.type_id === typeId) ?? null;
 
   if (!projectId) {
@@ -65,6 +68,7 @@ const BOQTypesPage = () => {
     await updateType(editingType.id, values);
     setEditingType(null);
     refetch();
+    locks.refetch();
   };
 
   const handleConfirmDelete = async () => {
@@ -72,6 +76,7 @@ const BOQTypesPage = () => {
     await deleteType(typeToDelete.id);
     setTypeToDelete(null);
     refetch();
+    locks.refetch();
   };
 
   const handleCreated = (newTypeId: string) => {
@@ -106,6 +111,8 @@ const BOQTypesPage = () => {
           <Button onClick={() => setIsCreateOpen(true)}>+ نوع جديد</Button>
         </div>
       </div>
+
+      {locks.failed && <BOQLockCheckFailed onRetry={() => locks.refetch()} />}
 
       <SortableList
         items={types}
@@ -157,28 +164,41 @@ const BOQTypesPage = () => {
               <span className="text-xs text-gray-400 whitespace-nowrap">
                 {new Date(type.created_at).toLocaleDateString("ar-LY")}
               </span>
-              <button
-                type="button"
-                className="p-1.5 text-gray-400 hover:text-primary transition-colors"
-                aria-label="تعديل النوع"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setEditingType(type);
-                }}
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                className="p-1.5 text-gray-400 hover:text-error transition-colors"
-                aria-label="حذف النوع"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setTypeToDelete(type);
-                }}
-              >
-                <Trash className="w-3.5 h-3.5" />
-              </button>
+              {locks.isLocked(type.id) && (
+                <span
+                  className="p-1.5 text-amber-600"
+                  title="مضاف لاتفاقية مقاول، للعرض فقط"
+                  aria-label="مضاف لاتفاقية مقاول، للعرض فقط"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                </span>
+              )}
+              {locks.canEdit(type.id) && (
+                <>
+                  <button
+                    type="button"
+                    className="p-1.5 text-gray-400 hover:text-primary transition-colors"
+                    aria-label="تعديل النوع"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingType(type);
+                    }}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    className="p-1.5 text-gray-400 hover:text-error transition-colors"
+                    aria-label="حذف النوع"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTypeToDelete(type);
+                    }}
+                  >
+                    <Trash className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}

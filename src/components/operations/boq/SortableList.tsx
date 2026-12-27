@@ -20,6 +20,8 @@ type SortableListProps<T extends { id: string; sort_order: number }> = {
   renderItem: (item: T) => React.ReactNode;
   rowClassName?: string;
   emptyMessage?: string;
+  /** No dragging: the rows only. */
+  disabled?: boolean;
 };
 
 function SortableList<T extends { id: string; sort_order: number }>({
@@ -28,6 +30,7 @@ function SortableList<T extends { id: string; sort_order: number }>({
   renderItem,
   rowClassName,
   emptyMessage = "لا توجد عناصر بعد",
+  disabled = false,
 }: SortableListProps<T>) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -48,6 +51,18 @@ function SortableList<T extends { id: string; sort_order: number }>({
     return (
       <div className="border border-dashed rounded-xl py-8 text-center text-sm text-gray-400">
         {emptyMessage}
+      </div>
+    );
+  }
+
+  if (disabled) {
+    return (
+      <div className="flex flex-col gap-3">
+        {items.map((item) => (
+          <div key={item.id} className={rowClassName}>
+            {renderItem(item)}
+          </div>
+        ))}
       </div>
     );
   }
