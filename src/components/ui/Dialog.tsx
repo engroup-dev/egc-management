@@ -4,9 +4,11 @@ type DialogProps = {
   isOpen: boolean;
   onClose: () => void;
   children: ReactNode;
+  /** A wider box, for forms with a table in them. */
+  wide?: boolean;
 };
 
-function Dialog({ isOpen, onClose, children }: DialogProps) {
+function Dialog({ isOpen, onClose, children, wide }: DialogProps) {
   useEffect(() => {
     if (!isOpen) return;
 
@@ -26,7 +28,7 @@ function Dialog({ isOpen, onClose, children }: DialogProps) {
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-3xl rounded-lg bg-white p-6 shadow-lg"
+        className={`relative w-full ${wide ? "max-w-6xl" : "max-w-3xl"} rounded-lg bg-white p-6 shadow-lg`}
         onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
       >
         <button
