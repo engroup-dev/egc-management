@@ -126,10 +126,6 @@ type Props = {
   onSaved?: (agreementId: string) => void;
 };
 
-// The item description box grows with its text (about 60 characters a
-// line at this width), two lines at least and six at most.
-const descriptionRows = (text: string) => Math.min(6, Math.max(2, Math.ceil(text.length / 60)));
-
 export default function AgreementFormDialog(props: Props) {
   // Remount on open so the form always starts from the latest data.
   if (!props.isOpen) return null;
@@ -437,7 +433,7 @@ function AgreementFormDialogBody({ projectId, isOpen, onClose, detail, presetCon
                             value={row.description}
                             onChange={(v) => update(row.key, { description: v })}
                             placeholder="وصف البند"
-                            rows={descriptionRows(row.description)}
+                            autoHeight
                           />
                         </div>
                       </td>
