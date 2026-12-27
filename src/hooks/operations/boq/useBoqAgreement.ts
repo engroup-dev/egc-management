@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../../lib/supabaseClient";
 import { API_ENABLED } from "../../../lib/apiClient";
 import { apiRpc } from "../../../lib/apiRpc";
+import { lockedTypesKey } from "./useLockedTypes";
 
 // RPCs from 20261206100000_boq_type_to_agreement.sql (contracts schema,
 // not in the generated types yet).
@@ -90,6 +91,7 @@ export function useAddBoqTypeToAgreement(projectId: string) {
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: linksKey(projectId) });
+      qc.invalidateQueries({ queryKey: lockedTypesKey(projectId) });
       qc.invalidateQueries({ queryKey: ["agreements"] });
     },
   });
