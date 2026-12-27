@@ -36,6 +36,8 @@ type ItemFormDialogProps = {
   ) => void | Promise<void>;
   defaultValues?: ItemFormValues;
   loading?: boolean;
+  /** Why the last save failed. The form stays open with what was typed. */
+  saveError?: string | null;
   templateWorkId?: string | null;
 };
 
@@ -46,6 +48,7 @@ const ItemFormDialog: React.FC<ItemFormDialogProps> = ({
   onSubmitFromTemplate,
   defaultValues,
   loading = false,
+  saveError = null,
   templateWorkId,
 }) => {
   if (!isOpen) return null;
@@ -132,6 +135,15 @@ const ItemFormDialog: React.FC<ItemFormDialogProps> = ({
         <h2 className="text-lg font-bold">
           {defaultValues ? "تعديل بند" : "بند جديد"}
         </h2>
+
+        {saveError !== null && (
+          <p
+            role="alert"
+            className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+          >
+            لم يتم الحفظ: {saveError}. ما كتبته ما زال موجودًا، حاول مرة أخرى.
+          </p>
+        )}
 
         {offerTemplate && (
           <div className="flex gap-2">
