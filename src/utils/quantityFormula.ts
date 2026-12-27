@@ -29,12 +29,25 @@ export function isPlainNumber(normalized: string): boolean {
 export type FormulaResult = { ok: true; value: number; formula: string | null } | { ok: false; message: string };
 
 /**
+ * "1,500" could be 1500 or 1.5, so a comma before exactly three digits is
+ * refused rather than guessed. "12,5" and "0,125" can only be decimals.
+ */
+function unclearComma(text: string): string | null {
+  const latin = [...text.replace(/\s/g, "")].map((c) => (c === "," ? c : (DIGITS[c] ?? c))).join("");
+  const m = /(?<![0-9.])([0-9]*[1-9][0-9]*),([0-9]{3})(?![0-9])/.exec(latin);
+  return m && `الفاصلة غير واضحة: اكتب ${m[1]}${m[2]} أو ${m[1]}.${m[2]}`;
+}
+
+/**
  * The quantity for what was typed: { value, formula } where formula is
  * null for a plain number, or the reason it can't be used.
  */
 export function evalQuantity(text: string): FormulaResult {
   const f = normalizeFormula(text);
-  if (f === "") return { ok: true, value: 0, formula: null };
+  // Blank is no quantity; a lone "=" is an unfinished formula.
+  if (f === "") return text.trim() === "" ? { ok: true, value: 0, formula: null } : { ok: false, message: "المعادلة غير صحيحة" };
+  const unclear = unclearComma(text);
+  if (unclear) return { ok: false, message: unclear };
   if (!/^[0-9.+*/()-]+$/.test(f) || !/[0-9]/.test(f)) {
     return { ok: false, message: "استخدم الأرقام و + - * / والأقواس فقط" };
   }
