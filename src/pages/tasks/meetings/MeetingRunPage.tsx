@@ -21,6 +21,9 @@ import ConfirmDialog from "../../../components/ui/ConfirmDialog";
 import MeetingFormDialog from "../../../components/meetings/MeetingFormDialog";
 import PeoplePicker from "../../../components/meetings/PeoplePicker";
 import MeetingPlanning from "../../../components/meetings/MeetingPlanning";
+import MeetingReview from "../../../components/meetings/MeetingReview";
+import MeetingSummary from "../../../components/meetings/MeetingSummary";
+import { LATE_GRACE_MIN, minutesLabel } from "../../../components/meetings/summaryModel";
 import {
   STATUS_LABEL,
   WEEKDAYS,
@@ -40,8 +43,8 @@ import {
 // One meeting. Part 1: the header (when, how it recurs, the projects),
 // changing it (this one / from now on / cancel / stop repeating), starting
 // it, and the attendance: a toggle per person that stamps the arrival time.
-// Part 2: step 3, planning the coming week (MeetingPlanning). Steps 2 and 4
-// (review, summary) come in part 3.
+// Step 2 reviews the last period (MeetingReview), step 3 plans the coming
+// week (MeetingPlanning), step 4 is the summary with its PDF (MeetingSummary).
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const hm = (iso: string) => {
@@ -50,10 +53,10 @@ const hm = (iso: string) => {
 };
 
 const STEPS = [
-  { n: 1, label: "الحضور", icon: UserCheck, ready: true },
-  { n: 2, label: "مراجعة الفترة الماضية", icon: ListChecks, ready: false },
-  { n: 3, label: "التخطيط للأسبوع القادم", icon: ClipboardList, ready: true },
-  { n: 4, label: "الملخص", icon: CheckCircle2, ready: false },
+  { n: 1, label: "الحضور", icon: UserCheck },
+  { n: 2, label: "مراجعة الفترة الماضية", icon: ListChecks },
+  { n: 3, label: "التخطيط للأسبوع القادم", icon: ClipboardList },
+  { n: 4, label: "الملخص", icon: CheckCircle2 },
 ];
 
 type Confirm = "cancel" | "stop" | "finish" | null;
@@ -94,8 +97,10 @@ export default function MeetingRunPage() {
     setActionError(null);
     try {
       await p;
+      return true;
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "تعذّر تنفيذ العملية");
+      return false;
     }
   };
 
@@ -184,22 +189,18 @@ export default function MeetingRunPage() {
       {/* Steps */}
       <div className="px-6 py-5 lg:px-8">
         <div className="mb-5 flex flex-wrap gap-2">
-          {STEPS.map(({ n, label, icon: Icon, ready }) => {
+          {STEPS.map(({ n, label, icon: Icon }) => {
             const on = step === n;
             return (
               <button
                 key={n}
                 type="button"
-                disabled={!ready}
                 onClick={() => setStep(n)}
                 className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-bold ${
                   on
                     ? "border-primary bg-white text-primary shadow-2xs"
-                    : ready
-                      ? "border-slate-200 bg-white text-slate-600 hover:border-primary/40 hover:text-primary"
-                      : "cursor-not-allowed border-slate-200 bg-slate-100/70 text-slate-400"
+                    : "border-slate-200 bg-white text-slate-600 hover:border-primary/40 hover:text-primary"
                 }`}
-                title={ready ? undefined : "قريباً"}
               >
                 <span
                   className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] ${
@@ -210,16 +211,15 @@ export default function MeetingRunPage() {
                 </span>
                 <Icon className="h-4 w-4" />
                 {label}
-                {!ready && <span className="text-[10px] font-normal">(قريباً)</span>}
               </button>
             );
           })}
         </div>
 
         {step === 1 && <Attendance meeting={m} open={open} />}
-        {step === 3 && (
-          <MeetingPlanning meetingId={m.id} locked={m.status === "done" || m.status === "cancelled"} />
-        )}
+        {step === 2 && <MeetingReview meetingId={m.id} locked={!open} />}
+        {step === 3 && <MeetingPlanning meetingId={m.id} locked={!open} />}
+        {step === 4 && <MeetingSummary meeting={m} />}
       </div>
 
       {editing && (
@@ -236,7 +236,7 @@ export default function MeetingRunPage() {
             ? "يُلغى هذا الموعد فقط، وتبقى المواعيد القادمة كما هي."
             : confirm === "stop"
               ? "لن تُنشأ مواعيد جديدة لهذا الاجتماع، وتُحذف المواعيد القادمة التي لم تبدأ."
-              : "يُغلق الاجتماع، وتُضاف مهام التخطيط إلى المشاريع وتُسند إلى المهندسين. لا يمكن تعديل الحضور أو التخطيط بعد ذلك."
+              : "يُغلق الاجتماع، وتُضاف مهام التخطيط إلى المشاريع وتُسند إلى المهندسين. لا يمكن تعديل الحضور أو المراجعة أو التخطيط بعد ذلك."
         }
         confirmLabel={confirm === "finish" ? "إنهاء" : "تأكيد"}
         confirmVariant={confirm === "finish" ? "success" : "error"}
@@ -247,7 +247,7 @@ export default function MeetingRunPage() {
           setConfirm(null);
           if (c === "cancel") await run(cancel.mutateAsync(m.id));
           if (c === "stop") await run(stop.mutateAsync(m.series_id));
-          if (c === "finish") await run(finish.mutateAsync(m.id));
+          if (c === "finish" && (await run(finish.mutateAsync(m.id)))) setStep(4);
         }}
       />
     </div>
@@ -292,7 +292,7 @@ function Attendance({ meeting: m, open }: { meeting: MeetingDetail; open: boolea
   const canMark = m.status === "started";
 
   const present = m.attendees.filter((a) => a.present).length;
-  const onTime = m.attendees.filter((a) => a.present && (a.late_min ?? 0) <= 5).length;
+  const onTime = m.attendees.filter((a) => a.present && (a.late_min ?? 0) <= LATE_GRACE_MIN).length;
 
   const mark = (a: MeetingAttendee, patch: { present: boolean; arrived_at?: string; excused?: boolean }) => {
     setError(null);
@@ -396,10 +396,10 @@ function AttendeeRow({
         <div className="flex items-center gap-2">
           <span
             className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-              late <= 5 ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
+              late <= LATE_GRACE_MIN ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
             }`}
           >
-            {late <= 5 ? "في الموعد" : `متأخر ${late} دقيقة`}
+            {late <= LATE_GRACE_MIN ? "في الموعد" : `متأخر ${minutesLabel(late)}`}
           </span>
           <input
             type="time"

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabaseClient";
 import { api, API_ENABLED } from "../../lib/apiClient";
+import { invalidateSchedule } from "../tasks/useTaskSchedule";
 
 // =====================================================================
 // «الاجتماعات» — recurring meetings, their occurrences and attendance.
@@ -470,6 +471,122 @@ export function useCreateQuickContractor() {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: [...KEY, "people"] });
       qc.invalidateQueries({ queryKey: ["contractors"] });
+    },
+  });
+}
+
+// =====================================================================
+// Part 3: reviewing the last period (egc-api 20261229160000_meeting_review.sql).
+// Changes here are on the real tasks. Once the meeting is finished the server
+// returns the review as it stood then.
+// =====================================================================
+
+export type ReviewGroup = "late" | "done" | "running" | "upcoming";
+
+export interface ReviewTask {
+  id: string;
+  title: string;
+  group: ReviewGroup;
+  board: string;
+  parent: string | null;
+  engineers: string | null;
+  contractors: string | null;
+  start_date: string; // YYYY-MM-DD
+  due_date: string;
+  duration_days: number;
+  /** Late: days past the end date. Done: how many days late it finished. */
+  late_days: number;
+  /** Planned in an earlier meeting. */
+  from_meeting: boolean;
+  /** An unpaid agreement item: it closes by approving the payment. */
+  needs_approval: boolean;
+  /** Marked finished in this meeting, so it can be taken back. */
+  done_here: boolean;
+  /** The dates before this meeting touched the task; null = untouched. */
+  old_start: string | null;
+  old_due: string | null;
+}
+
+export interface ReviewProject {
+  id: string;
+  name: string;
+  workers: {
+    /** What an earlier meeting asked for that week; null = nothing asked. */
+    target: number | null;
+    actual: number;
+    /** Saturday→Thursday; workers null = nothing recorded that day. */
+    days: { day: string; workers: number | null }[];
+    engineers: string | null;
+  };
+  done_before: number;
+  tasks: ReviewTask[];
+}
+
+export interface MeetingReview {
+  today: string;
+  period_from: string;
+  week_start: string; // the Saturday
+  week_end: string; // the Thursday
+  projects: ReviewProject[];
+}
+
+const reviewKey = (meetingId: string) => [...KEY, "review", meetingId];
+
+export function useMeetingReview(meetingId: string | undefined) {
+  return useQuery({
+    queryKey: reviewKey(meetingId ?? ""),
+    enabled: !!meetingId,
+    staleTime: 0, // tasks and workers change outside the meeting too
+    queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: MeetingReview }>(`/meetings/${meetingId}/review`);
+        return data;
+      }
+      return call<MeetingReview>("meeting_review", { p_meeting: meetingId });
+    },
+  });
+}
+
+/** Send only what changed: a new start keeps the days, a new end changes them. Returns how many linked tasks moved. */
+export function useReviewDates(meetingId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { taskId: string; start?: string; due?: string }) => {
+      if (API_ENABLED) {
+        const { data } = await api.put<{ data: number }>(`/meetings/${meetingId}/review/tasks/${v.taskId}/dates`, {
+          start_date: v.start ?? null,
+          due_date: v.due ?? null,
+        });
+        return data;
+      }
+      return call<number>("meeting_review_dates", {
+        p_meeting: meetingId,
+        p_task: v.taskId,
+        p_start: v.start ?? null,
+        p_due: v.due ?? null,
+      });
+    },
+    onSettled: () => {
+      invalidateSchedule(qc);
+      return qc.invalidateQueries({ queryKey: reviewKey(meetingId) });
+    },
+  });
+}
+
+/** done=false takes back a finish made in this meeting. */
+export function useReviewDone(meetingId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { taskId: string; done: boolean }) => {
+      if (API_ENABLED) {
+        await api.put(`/meetings/${meetingId}/review/tasks/${v.taskId}/done`, { done: v.done });
+        return;
+      }
+      await call("meeting_review_done", { p_meeting: meetingId, p_task: v.taskId, p_done: v.done });
+    },
+    onSettled: () => {
+      invalidateSchedule(qc);
+      return qc.invalidateQueries({ queryKey: reviewKey(meetingId) });
     },
   });
 }

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, Notification, shell } from "electron";
 import path from "node:path";
 import os from "node:os";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import started from "electron-squirrel-startup";
 import { updateElectronApp } from "update-electron-app";
 
@@ -57,6 +58,40 @@ ipcMain.handle("notify-badge", (_event, count: number) => {
   const n = Math.max(0, Math.floor(Number(count) || 0));
   app.setBadgeCount(n);
 });
+
+// ---------------------------------------------------------------------
+// HTML → PDF on this computer (the meeting summary). The page is only laid
+// out: a hidden sandboxed window without our preload, from a temporary file
+// (a data: URL has a length limit), which is removed afterwards. The page's
+// own Content-Security-Policy allows it no scripts.
+// ---------------------------------------------------------------------
+ipcMain.handle("html-to-pdf", async (_event, html: string) => {
+  const dir = await mkdtemp(path.join(app.getPath("temp"), "egc-pdf-"));
+  const win = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  try {
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    const file = path.join(dir, "page.html");
+    await writeFile(file, String(html), "utf8");
+    // The font comes from the internet and is only asked for on layout; printing
+    // before it arrives leaves the text blank. Offline: go on without it.
+    const ready = win
+      .loadFile(file)
+      .then(() => win.webContents.executeJavaScript("document.body.offsetHeight; document.fonts.ready.then(() => true)"));
+    await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+    return await win.webContents.printToPDF({
+      pageSize: "A4",
+      printBackground: true,
+      margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 },
+    });
+  } finally {
+    win.destroy();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
   app.quit();

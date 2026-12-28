@@ -12,6 +12,8 @@ declare global {
       isWindowFocused?: () => Promise<boolean>;
       showNotification?: (payload: { title: string; body: string; route?: string | null }) => Promise<boolean>;
       setBadgeCount?: (count: number) => Promise<void>;
+      /** main.ts "html-to-pdf" */
+      htmlToPdf?: (html: string) => Promise<Uint8Array>;
       onNotificationOpen?: (callback: (route: string) => void) => () => void;
     };
   }
