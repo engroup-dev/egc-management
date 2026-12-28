@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from "react-router-dom";
 import {
   Users,
   UserCog,
+  CalendarClock,
   Building2,
   FolderKanban,
   Building,
@@ -33,6 +34,7 @@ import { useTaskDirectory } from "../../hooks/tasks/useTaskDirectory";
 import DirectoryTaskRow, { directoryRowGridStyle } from "../../components/tasks/board/DirectoryTaskRow";
 import { matchSpaceNode, searchSidebarEntities } from "../../hooks/tasks/tasksSidebarSearch";
 import { useMyTaskAccess, useSpaceCaps } from "../../hooks/tasks/useTaskAccess";
+import { useCan } from "../../hooks/permissions/useCan";
 import NewBoardModal from "../../components/sidebar/NewBoardModal";
 import { SpaceCardsPageSkeleton } from "../../components/tasks/TasksSkeletons";
 
@@ -609,6 +611,7 @@ export default function TasksPage() {
   };
 
   const canBrowse = !!access && (access.view_all || Object.keys(access.spaces).length > 0);
+  const { can: canMeetings } = useCan("manage_task_meetings");
 
   const spaceGroups = useMemo(() => {
     if (!data) return [];
@@ -668,10 +671,10 @@ export default function TasksPage() {
         </div>
       </div>
 
-      {/* Quick View Hub (أعمالي & حسب الموظف) */}
+      {/* Quick View Hub (أعمالي & حسب الموظف & الاجتماعات) */}
       {!searching && (
         <div className="mb-6">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className={`grid grid-cols-1 gap-3 ${canMeetings ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
             <ViewCard
               to="/tasks/my-work"
               icon={Users}
@@ -685,6 +688,14 @@ export default function TasksPage() {
                 icon={UserCog}
                 label="حسب الموظف المسؤول"
                 subtitle="استعراض وتوزيع المهام المفتوحة مجمعة بحسب أعضاء الفريق"
+              />
+            )}
+            {canMeetings && (
+              <ViewCard
+                to="/tasks/meetings"
+                icon={CalendarClock}
+                label="الاجتماعات"
+                subtitle="الحضور، مراجعة الأسبوع الماضي، والتخطيط للأسبوع القادم"
               />
             )}
           </div>
