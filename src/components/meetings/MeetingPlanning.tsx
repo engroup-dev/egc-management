@@ -77,10 +77,11 @@ function ProjectPlan({
           <FolderKanban className="h-4 w-4 text-primary" />
           {project.name}
         </h3>
-        <WorkersTarget meetingId={meetingId} project={project} locked={locked} />
       </header>
 
       <div className="px-5 py-4">
+        <WorkersTarget meetingId={meetingId} plan={plan} project={project} locked={locked} />
+
         {noEngineers && !locked && (
           <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
             لا يوجد مهندسون في فريق هذا المشروع. أضف المهندس إلى فريق المشروع أولاً ليمكن إسناد المهام إليه.
@@ -124,7 +125,17 @@ function ProjectPlan({
   );
 }
 
-function WorkersTarget({ meetingId, project, locked }: { meetingId: string; project: PlanProject; locked: boolean }) {
+function WorkersTarget({
+  meetingId,
+  plan,
+  project,
+  locked,
+}: {
+  meetingId: string;
+  plan: MeetingPlan;
+  project: PlanProject;
+  locked: boolean;
+}) {
   const set = useSetPlanWorkers(meetingId);
   const [value, setValue] = useState(project.workers?.toString() ?? "");
   const [err, setErr] = useState<string | null>(null);
@@ -143,28 +154,44 @@ function WorkersTarget({ meetingId, project, locked }: { meetingId: string; proj
     }
   };
 
+  const missing = project.workers == null;
   return (
-    <label className="flex items-center gap-2 text-sm text-slate-600">
-      <HardHat className="h-4 w-4 text-amber-500" />
-      العمال المطلوبون هذا الأسبوع
-      {locked ? (
-        <span className="font-bold text-slate-900">{project.workers ?? "—"}</span>
-      ) : (
-        <input
-          type="number"
-          min={0}
-          inputMode="numeric"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onBlur={save}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-          placeholder="مثلاً 70"
-          className="w-24 rounded-lg border border-slate-200 px-2.5 py-1.5 text-center font-bold text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-        />
-      )}
-      {set.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
-      {err && <span className="text-xs text-rose-600">{err}</span>}
-    </label>
+    <div
+      className={`mb-4 flex flex-wrap items-center gap-4 rounded-xl border px-4 py-3.5 ${
+        missing && !locked ? "border-amber-300 bg-amber-50" : "border-amber-200 bg-amber-50/50"
+      }`}
+    >
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100">
+        <HardHat className="h-5 w-5 text-amber-600" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-bold text-slate-900">العمال المطلوبون للأسبوع القادم</div>
+        <div className="mt-0.5 text-xs text-slate-600">
+          مجموع العمال من السبت {dm(plan.week_start)} إلى الخميس {dm(plan.week_end)}، ويُحاسَب عليه كل مهندس في
+          المشروع
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        {locked ? (
+          <span className="text-2xl font-bold text-slate-900">{project.workers ?? "—"}</span>
+        ) : (
+          <input
+            type="number"
+            min={0}
+            inputMode="numeric"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+            placeholder="0"
+            className="h-11 w-28 rounded-lg border border-amber-300 bg-white px-2 text-center text-xl font-bold text-slate-900 outline-none placeholder:text-slate-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
+          />
+        )}
+        <span className="text-sm font-semibold text-slate-600">عامل</span>
+        {set.isPending && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+      </div>
+      {err && <p className="w-full text-xs text-rose-600">{err}</p>}
+    </div>
   );
 }
 
