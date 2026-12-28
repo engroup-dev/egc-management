@@ -23,7 +23,7 @@ import PeoplePicker from "../../../components/meetings/PeoplePicker";
 import MeetingPlanning from "../../../components/meetings/MeetingPlanning";
 import MeetingReview from "../../../components/meetings/MeetingReview";
 import MeetingSummary from "../../../components/meetings/MeetingSummary";
-import { LATE_GRACE_MIN, minutesLabel } from "../../../components/meetings/summaryModel";
+import { LATE_GRACE_MIN, minutesLabel, timeLabel } from "../../../components/meetings/summaryModel";
 import {
   STATUS_LABEL,
   WEEKDAYS,
@@ -121,7 +121,7 @@ export default function MeetingRunPage() {
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
               <span className="flex items-center gap-1.5">
                 <CalendarClock className="h-4 w-4 text-slate-400" />
-                {WEEKDAYS[at.getDay()]} {at.getDate()}/{at.getMonth() + 1}/{at.getFullYear()} — الساعة {hm(m.scheduled_at)}
+                {WEEKDAYS[at.getDay()]} {at.getDate()}/{at.getMonth() + 1}/{at.getFullYear()} — الساعة {timeLabel(m.scheduled_at)}
               </span>
               <span className="flex items-center gap-1.5">
                 <Repeat className="h-4 w-4 text-slate-400" />

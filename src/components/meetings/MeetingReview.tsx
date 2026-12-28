@@ -13,7 +13,7 @@ import {
   WEEKDAYS,
 } from "../../hooks/meetings/useMeetings";
 import AttendanceList from "./AttendanceList";
-import { daysLabel, dm, hm } from "./summaryModel";
+import { daysLabel, dm, timeLabel } from "./summaryModel";
 
 // Step 2 of a meeting, «مراجعة الفترة الماضية». Who came to the previous
 // meeting and when; then per project: the workers of each week since it (what an earlier meeting asked for against what the engineers
@@ -65,7 +65,7 @@ function LastMeeting({ last }: { last: NonNullable<Review["last_meeting"]> }) {
       <h3 className="mb-3 flex flex-wrap items-baseline gap-x-2 text-base font-bold text-slate-900">
         الحضور في الاجتماع الماضي
         <span className="text-sm font-semibold text-slate-500">
-          {WEEKDAYS[at.getDay()]} {at.getDate()}/{at.getMonth() + 1} الساعة {hm(last.scheduled_at)} ·{" "}
+          {WEEKDAYS[at.getDay()]} {at.getDate()}/{at.getMonth() + 1} الساعة {timeLabel(last.scheduled_at)} ·{" "}
           {last.attendees.filter((a) => a.present).length} من {last.attendees.length}
         </span>
       </h3>

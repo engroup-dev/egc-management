@@ -33,10 +33,15 @@ export function minutesLabel(n: number): string {
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-/** "10:05" */
-export const hm = (iso: string) => {
+/** "10:05 صباحاً", "2:30 مساءً" — from "HH:MM" (24 hours). */
+export const clockLabel = (hhmm: string) => {
+  const [h, min] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}:${pad(min)} ${h < 12 ? "صباحاً" : "مساءً"}`;
+};
+/** The same, from a timestamp. */
+export const timeLabel = (iso: string) => {
   const d = new Date(iso);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return clockLabel(`${d.getHours()}:${d.getMinutes()}`);
 };
 
 export type AttendanceState = "ontime" | "late" | "excused" | "absent";
@@ -118,7 +123,7 @@ export function summaryHtml(
 ): string {
   const s = buildSummary(m, review, plan);
   const at = new Date(m.scheduled_at);
-  const when = `${WEEKDAYS[at.getDay()]} ${at.getDate()}/${at.getMonth() + 1}/${at.getFullYear()} — الساعة ${hm(m.scheduled_at)}`;
+  const when = `${WEEKDAYS[at.getDay()]} ${at.getDate()}/${at.getMonth() + 1}/${at.getFullYear()} — الساعة ${timeLabel(m.scheduled_at)}`;
 
   const projects = s.projects
     .map((p) => {
@@ -202,7 +207,7 @@ ${table(
   m.attendees.map((a) => [
     a.name,
     m.status === "scheduled" ? "—" : attendanceOf(a).label,
-    a.present && a.arrived_at ? hm(a.arrived_at) : "—",
+    a.present && a.arrived_at ? timeLabel(a.arrived_at) : "—",
   ]),
 )}
 ${projects}

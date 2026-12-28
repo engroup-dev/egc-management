@@ -1,5 +1,5 @@
 import type { MeetingAttendee } from "../../hooks/meetings/useMeetings";
-import { attendanceOf, hm, type AttendanceState } from "./summaryModel";
+import { attendanceOf, timeLabel, type AttendanceState } from "./summaryModel";
 
 // Who came to a meeting and when; read only (the review and the summary).
 
@@ -21,7 +21,7 @@ export default function AttendanceList({ attendees, pending }: { attendees: Meet
             <span className="min-w-0 flex-1 truncate text-slate-800">{a.name}</span>
             {!pending && (
               <>
-                {a.present && a.arrived_at && <span className="font-semibold text-slate-700">{hm(a.arrived_at)}</span>}
+                {a.present && a.arrived_at && <span className="font-semibold text-slate-700">{timeLabel(a.arrived_at)}</span>}
                 <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${STATE_CLS[state]}`}>
                   {label}
                 </span>

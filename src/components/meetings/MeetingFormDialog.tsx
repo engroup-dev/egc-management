@@ -12,6 +12,7 @@ import {
   type MeetingDetail,
   type MeetingFreq,
 } from "../../hooks/meetings/useMeetings";
+import { clockLabel } from "./summaryModel";
 
 // Three uses of one form:
 //   create — a new meeting "process" (from «الاجتماعات», or a project's page)
@@ -296,7 +297,7 @@ export default function MeetingFormDialog({
                     ))}
                   </select>
                   <span className="text-xs text-slate-400">
-                    ({describeRecurrence({ freq, interval_weeks: interval, weekday, month_week: monthWeek })} الساعة {time})
+                    ({describeRecurrence({ freq, interval_weeks: interval, weekday, month_week: monthWeek })} الساعة {time ? clockLabel(time) : "—"})
                   </span>
                 </div>
               )}

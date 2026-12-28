@@ -11,6 +11,7 @@ import {
   useMeetingList,
   type MeetingListItem,
 } from "../../../hooks/meetings/useMeetings";
+import { timeLabel } from "../../../components/meetings/summaryModel";
 
 // «الاجتماعات»: one card per meeting (a series), not one per date. The card
 // shows the projects, the time, how often it repeats and when the next one is;
@@ -179,7 +180,7 @@ function MeetingCard({ entry, past = false }: { entry: SeriesEntry; past?: boole
   const open = (id: string) => navigate(`/tasks/meetings/${id}`);
   const at = new Date(m.scheduled_at);
   const live = m.status === "started";
-  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  const time = timeLabel(m.scheduled_at);
   return (
     <div
       role="link"
