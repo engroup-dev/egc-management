@@ -3,13 +3,18 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, Search } from "lucide-react";
 import { projectsListQueryOptions } from "../../hooks/useProjects";
 
-/** Pick the projects a meeting discusses (active and paused ones first). */
+/**
+ * Pick the projects a meeting discusses (active and paused ones first).
+ * `members` is how many people are registered on each project.
+ */
 export default function ProjectsPicker({
   value,
   onChange,
+  members,
 }: {
   value: string[];
   onChange: (next: string[]) => void;
+  members?: Map<string, number>;
 }) {
   const { data: projects = [], isPending } = useQuery(projectsListQueryOptions());
   const [q, setQ] = useState("");
@@ -63,6 +68,11 @@ export default function ProjectsPicker({
                 {on && <Check className="h-3 w-3" />}
               </span>
               <span className="flex-1 truncate">{p.name}</span>
+              {!!members?.get(p.id) && (
+                <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500">
+                  {members.get(p.id)} شخص
+                </span>
+              )}
               {p.code && <span className="shrink-0 text-[11px] text-slate-400">#{p.code}</span>}
             </button>
           );

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, Loader2, X } from "lucide-react";
 import PeoplePicker, { personKey, type PickedPerson } from "./PeoplePicker";
 import ProjectsPicker from "./ProjectsPicker";
@@ -6,6 +6,7 @@ import {
   WEEKDAYS,
   describeRecurrence,
   useCreateSeries,
+  useMeetingPeople,
   useUpdateMeeting,
   useUpdateSeries,
   type MeetingDetail,
@@ -68,6 +69,41 @@ export default function MeetingFormDialog({
   const [weekday, setWeekday] = useState<number>(m?.weekday ?? dowOf(date));
   const [monthWeek, setMonthWeek] = useState<number>(m?.month_week ?? 1);
   const [error, setError] = useState<string | null>(null);
+
+  // Choosing a project brings everyone registered on it (its team and its
+  // contractors); they can then be removed or others added by hand.
+  const { data: everyone = [] } = useMeetingPeople();
+  const members = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const p of everyone) for (const id of p.project_ids ?? []) n.set(id, (n.get(id) ?? 0) + 1);
+    return n;
+  }, [everyone]);
+  const addMembersOf = (ids: string[], current: PickedPerson[]): PickedPerson[] => {
+    if (!ids.length) return current;
+    const have = new Set(current.map((p) => p.key));
+    const extra: PickedPerson[] = [];
+    for (const p of everyone) {
+      if (!(p.project_ids ?? []).some((id) => ids.includes(id))) continue;
+      const ref = p.kind === "user" ? { user_id: p.id } : { contractor_id: p.id };
+      const key = personKey(ref);
+      if (have.has(key)) continue;
+      have.add(key);
+      extra.push({ key, ref, name: p.name, sub: p.role });
+    }
+    return extra.length ? [...current, ...extra] : current;
+  };
+  const onProjects = (next: string[]) => {
+    const added = next.filter((id) => !projects.includes(id));
+    setProjects(next);
+    setPeople((cur) => addMembersOf(added, cur));
+  };
+  // A new meeting opened from a project's page starts with that project's people.
+  const prefilled = useRef(false);
+  useEffect(() => {
+    if (prefilled.current || mode.kind !== "create" || !everyone.length) return;
+    prefilled.current = true;
+    setPeople((cur) => (cur.length ? cur : addMembersOf(projects, cur)));
+  }, [everyone]);
 
   const create = useCreateSeries();
   const updateSeries = useUpdateSeries();
@@ -165,7 +201,7 @@ export default function MeetingFormDialog({
           <div className="space-y-6">
 
           <Field label="المشاريع التي ستُناقش">
-            <ProjectsPicker value={projects} onChange={setProjects} />
+            <ProjectsPicker value={projects} onChange={onProjects} members={members} />
           </Field>
 
           <div className="grid grid-cols-2 gap-4">

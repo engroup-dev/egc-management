@@ -34,6 +34,8 @@ export interface MeetingPerson {
   name: string;
   role: string | null;
   projects: number;
+  /** The active/paused projects they are on (team, or a contractor's agreement). */
+  project_ids?: string[];
 }
 
 /** One invitee as the functions take it. */
