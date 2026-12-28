@@ -186,13 +186,22 @@ function MeetingCard({ m, past = false }: { m: MeetingListItem; past?: boolean }
         )}
       </div>
 
-      <div className="mt-3 flex items-start gap-1.5 text-xs text-slate-600">
-        <FolderKanban className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-        <span className="line-clamp-2">
-          {m.projects.length ? m.projects.map((p) => p.name).join("، ") : "بدون مشروع"}
-        </span>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        {m.projects.length ? (
+          m.projects.map((p) => (
+            <span
+              key={p.id}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary-superLight/60 px-2.5 py-1 text-sm font-bold text-primary"
+            >
+              <FolderKanban className="h-3.5 w-3.5 shrink-0" />
+              {p.name}
+            </span>
+          ))
+        ) : (
+          <span className="text-xs text-slate-400">بدون مشروع</span>
+        )}
       </div>
-      <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
+      <div className="mt-3 flex items-center gap-1.5 text-xs text-slate-600">
         <Repeat className="h-3.5 w-3.5 shrink-0 text-slate-400" />
         {describeRecurrence(m)} · الساعة {time}
       </div>
