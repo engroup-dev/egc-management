@@ -20,6 +20,13 @@ import DashboardPage from "../../pages/tasks/DashboardPage";
 import TaskLogPage from "../../pages/tasks/TaskLogPage";
 import SiteWorkersPage from "../../pages/tasks/SiteWorkersPage";
 
+/** /tasks/board/:id/gantt[/task/:taskId] (and /types) → the same on the list. */
+function BoardListRedirect() {
+  const { boardId, "*": rest } = useParams();
+  const tail = rest ? `/${rest}` : "";
+  return <Navigate to={`/tasks/board/${boardId}${tail}`} replace />;
+}
+
 /** /tasks/space/:id/gantt[/task/:taskId] (and /zones) → the same on the list. */
 function SpaceListRedirect() {
   const { spaceId, "*": rest } = useParams();
@@ -67,13 +74,10 @@ export default function TasksRoutes() {
         <Route path="board/:boardId" element={<TaskBoardPage view="list" />}>
           <Route path="task/:taskId" element={<TaskDetailPanel />} />
         </Route>
-        <Route path="board/:boardId/gantt" element={<TaskBoardPage view="gantt" />}>
-          <Route path="task/:taskId" element={<TaskDetailPanel />} />
-        </Route>
+        {/* the board's "مخطط زمني" and "الأنواع" views were removed (2026-12-28): old links land on the list */}
+        <Route path="board/:boardId/gantt/*" element={<BoardListRedirect />} />
+        <Route path="board/:boardId/types/*" element={<BoardListRedirect />} />
         <Route path="board/:boardId/flow" element={<TaskBoardPage view="flow" />}>
-          <Route path="task/:taskId" element={<TaskDetailPanel />} />
-        </Route>
-        <Route path="board/:boardId/types" element={<TaskBoardPage view="types" />}>
           <Route path="task/:taskId" element={<TaskDetailPanel />} />
         </Route>
         <Route element={<RequireTaskAccess scope="browse" />}>
