@@ -79,8 +79,8 @@ import {
 // "المسار الحرج" (Construction Flow's "Focus on") colours the critical
 // path — schedule/criticalPath.ts — and fades everything that can slip.
 //
-// The space page (SpaceTasksPage.tsx, /tasks/space/:id/gantt) shows every
-// board of the space on one chart by passing `groups`: each board gets a band
+// Passing `groups` shows several boards on one chart (the space page used
+// to, at /tasks/space/:id/gantt, until 2026-12-28): each board gets a band
 // (name, count, "+", a summary bar) with the board's own tasks under it. The
 // critical path is worked out per board there.
 

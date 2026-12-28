@@ -5,7 +5,7 @@ import { supabase } from "../../lib/supabaseClient";
 import { api, API_ENABLED } from "../../lib/apiClient";
 import { apiRpc } from "../../lib/apiRpc";
 import { invalidateSchedule } from "../../hooks/tasks/useTaskSchedule";
-import { FileStack, ChevronRight, List, ChartGantt, Workflow, SquareKanban, Download, Link2, ArrowLeftRight } from "lucide-react";
+import { FileStack, ChevronRight, List, ChartGantt, Workflow, SquareKanban, Download, Link2 } from "lucide-react";
 import { useTaskBoard, type TaskBoardData, type TaskRow } from "../../hooks/tasks/useTaskBoard";
 import TaskTable from "../../components/tasks/board/TaskTable";
 import BoardSwitcher from "../../components/tasks/board/BoardSwitcher";
@@ -374,15 +374,6 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
                 <Download className="h-3.5 w-3.5 text-gray-500" />
                 <span>استيراد مهام</span>
               </button>
-
-              <Link
-                to={`/tasks/space/${data.board.space_id}/zones`}
-                className="flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-bold text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-all cursor-pointer shadow-2xs"
-                title="عرض المخطط الزمني الشامل للمناطق"
-              >
-                <ArrowLeftRight className="h-3.5 w-3.5 text-gray-500" />
-                <span>الخط الزمني للمناطق</span>
-              </Link>
             </div>
           )}
         </div>

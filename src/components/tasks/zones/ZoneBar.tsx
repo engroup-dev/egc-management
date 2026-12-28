@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Download, Layers, Link2, Plus, Settings2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Layers, Link2, Plus, Settings2 } from "lucide-react";
 import { useSpaceZones, useZoneActions, type ZoneSpan } from "../../../hooks/tasks/useZones";
 import { useClickOutside } from "../../../hooks/tasks/useClickOutside";
 import Tooltip from "../../ui/Tooltip";
@@ -155,17 +155,6 @@ export default function ZoneBar({
               <span>ربط المناطق</span>
             </button>
           </Tooltip>
-        )}
-
-        {zones.length > 0 && (
-          <Link
-            to={`/tasks/space/${spaceId}/zones`}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-primary hover:text-primary hover:bg-primary-superLight/20 transition-all shadow-2xs cursor-pointer"
-            title="عرض المخطط الزمني الشامل لكل المناطق معاً"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5 text-slate-500" />
-            <span>الخط الزمني للمناطق</span>
-          </Link>
         )}
       </div>
 

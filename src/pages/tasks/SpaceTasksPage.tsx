@@ -2,18 +2,13 @@ import { useCallback, useMemo, useState } from "react";
 import { useSpaceCaps } from "../../hooks/tasks/useTaskAccess";
 import { Link, Outlet, useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowLeftRight,
-  ChartGantt,
   FileSignature,
-  List,
   Map as MapIcon,
   Plus,
   Presentation,
   Ruler,
   Search,
   ShoppingCart,
-  SlidersHorizontal,
-  Sparkles,
   Layers,
   ChevronLeft,
   RotateCcw,
@@ -32,16 +27,9 @@ import DirectoryTaskRow, {
   directoryRowGridStyle,
 } from "../../components/tasks/board/DirectoryTaskRow";
 import InlineCreateTaskRow from "../../components/tasks/board/InlineCreateTaskRow";
-import DirectoryFilterSortPopover from "../../components/tasks/board/DirectoryFilterSortPopover";
 import SpaceKpiStrip from "../../components/tasks/board/SpaceKpiStrip";
 import OverdueNotifyButton from "../../components/tasks/board/OverdueNotifyButton";
 import SpaceTourDialog from "../../components/tasks/tour/SpaceTourDialog";
-import MasterCleanDialog from "../../components/tasks/clean/MasterCleanDialog";
-import DailyStandupDialog from "../../components/tasks/daily/DailyStandupDialog";
-import { ClipboardCheck } from "lucide-react";
-import TaskGantt, {
-  type GanttGroup,
-} from "../../components/tasks/gantt/TaskGantt";
 import {
   countActiveFilters,
   createDefaultFilters,
@@ -56,8 +44,6 @@ import {
 import type { TaskRow } from "../../hooks/tasks/useTaskBoard";
 import { TaskListPageSkeleton } from "../../components/tasks/TasksSkeletons";
 import { useCreateTaskDialog } from "../../components/tasks/schedule/CreateTaskDialogContext";
-import ZonesTimeline from "../../components/tasks/zones/ZonesTimeline";
-import { useSpaceZones } from "../../hooks/tasks/useZones";
 
 interface BoardGroup {
   key: string;
@@ -151,7 +137,6 @@ function SpaceMasterTableHeader({ showSource }: { showSource: boolean }) {
   );
 }
 
-const boardOf = (task: TaskRow) => task.board_id;
 
 type CreationMode = "inline" | "modal";
 const CREATION_MODE_KEY = "egc_task_creation_mode";
@@ -164,16 +149,14 @@ function getSavedCreationMode(): CreationMode {
   return "inline";
 }
 
-export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zones" }) {
+export default function SpaceTasksPage() {
   const { spaceId, taskId } = useParams<{ spaceId: string; taskId?: string }>();
   const navigate = useNavigate();
-  const { data, loading, error, onChangeTaskDates, ...mutations } =
+  const { data, loading, error, ...mutations } =
     useTaskDirectory({ spaceId });
-  const basePath = `/tasks/space/${spaceId}${view === "list" ? "" : `/${view}`}`;
-  const openTask = (id: string) => navigate(`${basePath}/task/${id}`);
+  const openTask = (id: string) => navigate(`/tasks/space/${spaceId}/task/${id}`);
   const { data: sidebarData } = useTasksSidebar();
   const spaceCaps = useSpaceCaps(spaceId);
-  const { zones } = useSpaceZones(spaceId);
   const { openCreateTask } = useCreateTaskDialog();
   const [creationMode, setCreationModeState] = useState<CreationMode>(getSavedCreationMode);
   const [isInlineAdding, setIsInlineAdding] = useState(false);
@@ -193,14 +176,11 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
   const [search, setSearch] = useState("");
   const [selectedZoneKey, setSelectedZoneKey] = useState<string>("all");
   const [filters, setFilters] = useState<DirectoryFilterState>(createDefaultFilters());
-  const [sort, setSort] = useState<DirectorySortState>({
+  const [sort] = useState<DirectorySortState>({
     ...DEFAULT_SORT,
     groupSort: "order",
   });
-  const [showFilterDialog, setShowFilterDialog] = useState(false);
   const [showTour, setShowTour] = useState(false);
-  const [showMasterClean, setShowMasterClean] = useState(false);
-  const [showDailyStandup, setShowDailyStandup] = useState(false);
   const closeTour = useCallback(() => setShowTour(false), []);
   const searching = search.trim().length > 0;
 
@@ -285,31 +265,7 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
     }
     return out;
   }, [data]);
-  const { link, unlink, reverse } = useDependencyEdit(undefined);
-
-  const ganttGroups = useMemo<GanttGroup[]>(
-    () =>
-      groups.map((g) => ({
-        id: g.key,
-        label: g.label,
-        href: `/tasks/board/${g.key}/gantt`,
-      })),
-    [groups],
-  );
-  const ganttTasks = useMemo(() => {
-    const visibleIds = new Set(visibleTasks.map((t) => t.id));
-    return [...visibleTasks]
-      .sort(
-        (a, b) =>
-          a.sort_order - b.sort_order ||
-          a.created_at.localeCompare(b.created_at),
-      )
-      .map((t) =>
-        t.parent_task_id && !visibleIds.has(t.parent_task_id)
-          ? { ...t, parent_task_id: null }
-          : t,
-      );
-  }, [visibleTasks]);
+  const { link, unlink } = useDependencyEdit(undefined);
 
   if (loading) {
     return <TaskListPageSkeleton />;
@@ -362,45 +318,6 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* View Switcher */}
-            <div className="flex overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-sm font-bold shadow-2xs">
-              <Link
-                to={`/tasks/space/${spaceId}`}
-                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 transition-all ${
-                  view === "list"
-                    ? "bg-white text-primary shadow-xs font-extrabold"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                <List className="h-4 w-4" />
-                قائمة
-              </Link>
-              <Link
-                to={`/tasks/space/${spaceId}/gantt`}
-                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 transition-all ${
-                  view === "gantt"
-                    ? "bg-white text-primary shadow-xs font-extrabold"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                <ChartGantt className="h-4 w-4" />
-                مخطط زمني
-              </Link>
-              {(zones.length > 0 || view === "zones") && (
-                <Link
-                  to={`/tasks/space/${spaceId}/zones`}
-                  className={`flex items-center gap-1.5 rounded-lg px-4 py-2 transition-all ${
-                    view === "zones"
-                      ? "bg-white text-primary shadow-xs font-extrabold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <ArrowLeftRight className="h-4 w-4" />
-                  المناطق
-                </Link>
-              )}
-            </div>
-
             {/* Search Box */}
             <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 shadow-2xs focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/10">
               <Search className="h-4 w-4 shrink-0 text-slate-400" />
@@ -430,36 +347,6 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
               جولة في المساحة
             </button>
 
-            <button
-              onClick={() => setShowMasterClean(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50/70 px-3.5 py-2 text-sm font-bold text-purple-700 shadow-2xs hover:bg-purple-100 hover:border-purple-300 transition-colors cursor-pointer"
-              title="الجدول التنفيذي الصافي - ضبط المدد والتواريخ ومعالجة التأخيرات"
-            >
-              <Sparkles className="h-4 w-4 text-purple-600" />
-              Master Clean
-            </button>
-
-            <button
-              onClick={() => setShowDailyStandup(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-sm font-bold text-emerald-800 shadow-2xs hover:bg-emerald-100 hover:border-emerald-300 transition-colors cursor-pointer"
-              title="المتابعة الميدانية اليومية - تسجيل سير العمل وتحديث المهام النشطة والمتأخرة"
-            >
-              <ClipboardCheck className="h-4 w-4 text-emerald-600" />
-              يومية الموقع
-            </button>
-
-            <button
-              onClick={() => setShowFilterDialog(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-bold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
-            >
-              <SlidersHorizontal className="h-4 w-4 text-slate-500" />
-              فلترة وترتيب
-              {activeFilterCount > 0 && (
-                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-white">
-                  {activeFilterCount}
-                </span>
-              )}
-            </button>
           </div>
         </div>
 
@@ -471,55 +358,6 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
         )}
       </div>
 
-      {showFilterDialog && (
-        <DirectoryFilterSortPopover
-          filters={filters}
-          onChangeFilters={setFilters}
-          sort={sort}
-          onChangeSort={setSort}
-          data={data}
-          onClose={() => setShowFilterDialog(false)}
-          showBoardOrder
-        />
-      )}
-
-      {view === "zones" ? (
-        <div className="flex-1 overflow-hidden">
-          <ZonesTimeline
-            spaceId={spaceId as string}
-            tasks={visibleTasks}
-            zones={zones}
-            statuses={data.statuses}
-            dependencies={data.dependencies}
-            onOpenTask={openTask}
-          />
-        </div>
-      ) : view === "gantt" ? (
-        <div className="flex-1 overflow-hidden">
-          <TaskGantt
-            key={spaceId}
-            tasks={ganttTasks}
-            groups={ganttGroups}
-            groupOf={boardOf}
-            onOpenTask={openTask}
-            statuses={data.statuses}
-            taskTypes={data.taskTypes}
-            dependencies={data.dependencies}
-            dependencyFlags={data.dependencyFlags}
-            onChangeDates={onChangeTaskDates}
-            onLink={(pair) => link(pair)}
-            onUnlink={(pair) => unlink([pair])}
-            onReverseLink={(pair) => reverse(pair)}
-            onAddToGroup={
-              spaceCaps.create
-                ? (boardId) => openCreateTask({ boardId })
-                : undefined
-            }
-            readOnly={!spaceCaps.edit}
-            emptyLabel="لا توجد مهام في هذه المساحة بعد"
-          />
-        </div>
-      ) : (
         <div className="flex-1 overflow-y-auto p-5 lg:p-7">
           {/* 1. Executive KPI Strip */}
           <div className="mb-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
@@ -748,7 +586,6 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
             </div>
           </DirectoryColumnProvider>
         </div>
-      )}
 
       {showTour && (
         // its own column widths (the same saved ones as the table): drag to widen
@@ -769,30 +606,6 @@ export default function SpaceTasksPage({ view }: { view: "list" | "gantt" | "zon
           onChangeAssignees={mutations.onChangeAssignees}
         />
         </DirectoryColumnProvider>
-      )}
-
-      {showMasterClean && (
-        <MasterCleanDialog
-          data={data}
-          spaceName={projectName}
-          spaceColor={spaceColor}
-          onClose={() => setShowMasterClean(false)}
-          onOpenTask={openTask}
-          onChangeTaskDates={onChangeTaskDates}
-          onChangeStatus={mutations.onChangeStatus}
-        />
-      )}
-
-      {showDailyStandup && (
-        <DailyStandupDialog
-          data={data}
-          spaceName={projectName}
-          spaceColor={spaceColor}
-          onClose={() => setShowDailyStandup(false)}
-          onOpenTask={openTask}
-          onChangeTaskDates={onChangeTaskDates}
-          onChangeStatus={mutations.onChangeStatus}
-        />
       )}
 
       <Outlet />
