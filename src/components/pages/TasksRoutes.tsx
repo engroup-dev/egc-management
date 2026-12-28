@@ -19,6 +19,8 @@ import PerformancePage from "../../pages/tasks/PerformancePage";
 import DashboardPage from "../../pages/tasks/DashboardPage";
 import TaskLogPage from "../../pages/tasks/TaskLogPage";
 import SiteWorkersPage from "../../pages/tasks/SiteWorkersPage";
+import MeetingsPage from "../../pages/tasks/meetings/MeetingsPage";
+import MeetingRunPage from "../../pages/tasks/meetings/MeetingRunPage";
 
 /** /tasks/board/:id/gantt[/task/:taskId] (and /types) → the same on the list. */
 function BoardListRedirect() {
@@ -111,6 +113,11 @@ export default function TasksRoutes() {
         </Route>
         <Route element={<RequirePermission permission="view_task_logs" />}>
           <Route path="activity" element={<TaskLogPage />} />
+        </Route>
+        {/* «الاجتماعات» (database: meetings schema, egc-api 20261228100000) */}
+        <Route element={<RequirePermission permission="manage_task_meetings" />}>
+          <Route path="meetings" element={<MeetingsPage />} />
+          <Route path="meetings/:meetingId" element={<MeetingRunPage />} />
         </Route>
         <Route element={<RequireTaskAccess scope="space" />}>
           <Route path="space/:spaceId/settings" element={<SpaceSettingsPage />} />

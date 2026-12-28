@@ -1,0 +1,330 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "../../lib/supabaseClient";
+import { api, API_ENABLED } from "../../lib/apiClient";
+
+// =====================================================================
+// «الاجتماعات» — recurring meetings, their occurrences and attendance.
+// Functions: egc-api database/changes/20261228100000_project_meetings.sql
+// (public.meeting_*), each checking can_i('manage_task_meetings').
+// With the EGC API on (API_ENABLED) they are reached through /meetings/...
+// (egc-api routes/api/meetings.php).
+// =====================================================================
+
+type Rpc = {
+  rpc: (
+    fn: string,
+    args?: Record<string, unknown>,
+  ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+};
+const db = supabase as unknown as Rpc;
+
+async function call<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
+  const { data, error } = await db.rpc(fn, args);
+  if (error) throw new Error(error.message);
+  return data as T;
+}
+
+export type MeetingFreq = "once" | "weekly" | "monthly";
+export type MeetingStatus = "scheduled" | "started" | "done" | "cancelled";
+export type PersonKind = "user" | "contractor" | "other";
+
+export interface MeetingPerson {
+  kind: "user" | "contractor";
+  id: string;
+  name: string;
+  role: string | null;
+  projects: number;
+}
+
+/** One invitee as the functions take it. */
+export type PersonRef =
+  | { user_id: string }
+  | { contractor_id: string }
+  | { other_name: string };
+
+export interface MeetingListItem {
+  id: string;
+  series_id: string;
+  title: string;
+  freq: MeetingFreq;
+  interval_weeks: number;
+  weekday: number | null;
+  month_week: number | null;
+  series_active: boolean;
+  series_project_id: string | null;
+  scheduled_at: string;
+  status: MeetingStatus;
+  edited: boolean;
+  projects: { id: string; name: string }[];
+  people: number;
+  present: number;
+}
+
+export interface MeetingAttendee {
+  id: string;
+  kind: PersonKind;
+  user_id: string | null;
+  contractor_id: string | null;
+  name: string;
+  present: boolean;
+  excused: boolean;
+  arrived_at: string | null;
+  late_min: number | null;
+}
+
+export interface MeetingDetail {
+  id: string;
+  series_id: string;
+  title: string;
+  notes: string | null;
+  series_project_id: string | null;
+  freq: MeetingFreq;
+  interval_weeks: number;
+  weekday: number | null;
+  month_week: number | null;
+  start_time: string;
+  starts_on: string;
+  ends_on: string | null;
+  slot: string;
+  scheduled_at: string;
+  duration_min: number;
+  status: MeetingStatus;
+  edited: boolean;
+  started_at: string | null;
+  ended_at: string | null;
+  projects: { id: string; name: string; code: string }[];
+  attendees: MeetingAttendee[];
+}
+
+export interface SeriesInput {
+  title: string;
+  notes?: string | null;
+  project_id?: string | null;
+  freq: MeetingFreq;
+  interval_weeks?: number;
+  weekday?: number | null;
+  month_week?: number | null;
+  start_time: string; // HH:MM
+  duration_min?: number;
+  starts_on: string; // YYYY-MM-DD
+  ends_on?: string | null;
+  projects: string[];
+  people: PersonRef[];
+}
+
+export const WEEKDAYS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const MONTH_WEEKS = ["", "الأول", "الثاني", "الثالث", "الرابع", "الأخير"];
+
+/** "كل خميس الساعة 10:00", "كل أسبوعين يوم الأحد", "أول خميس من كل شهر"… */
+export function describeRecurrence(m: {
+  freq: MeetingFreq;
+  interval_weeks: number;
+  weekday: number | null;
+  month_week: number | null;
+}): string {
+  const day = m.weekday != null ? WEEKDAYS[m.weekday] : "";
+  if (m.freq === "once") return "مرة واحدة";
+  if (m.freq === "monthly") return `${day} ${MONTH_WEEKS[m.month_week ?? 1]} من كل شهر`;
+  if (m.interval_weeks === 1) return `كل أسبوع يوم ${day}`;
+  if (m.interval_weeks === 2) return `كل أسبوعين يوم ${day}`;
+  return `كل ${m.interval_weeks} أسابيع يوم ${day}`;
+}
+
+export const STATUS_LABEL: Record<MeetingStatus, { label: string; cls: string }> = {
+  scheduled: { label: "مجدول", cls: "bg-slate-100 text-slate-600" },
+  started: { label: "جارٍ الآن", cls: "bg-blue-100 text-blue-700" },
+  done: { label: "انتهى", cls: "bg-emerald-100 text-emerald-700" },
+  cancelled: { label: "ملغى", cls: "bg-rose-50 text-rose-600" },
+};
+
+const KEY = ["meetings"] as const;
+
+export function useMeetingPeople() {
+  return useQuery({
+    queryKey: [...KEY, "people"],
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: MeetingPerson[] | null }>("/meetings/people");
+        return data ?? [];
+      }
+      return (await call<MeetingPerson[] | null>("meeting_people")) ?? [];
+    },
+  });
+}
+
+export function useMeetingList(projectId?: string | null) {
+  return useQuery({
+    queryKey: [...KEY, "list", projectId ?? ""],
+    queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: MeetingListItem[] | null }>("/meetings", {
+          query: projectId ? { project: projectId } : undefined,
+        });
+        return data ?? [];
+      }
+      return (
+        (await call<MeetingListItem[] | null>("meeting_list", {
+          p_from: null,
+          p_to: null,
+          p_project_id: projectId ?? null,
+        })) ?? []
+      );
+    },
+  });
+}
+
+export function useMeeting(id: string | undefined) {
+  return useQuery({
+    queryKey: [...KEY, "one", id ?? ""],
+    enabled: !!id,
+    queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: MeetingDetail }>(`/meetings/${id}`);
+        return data;
+      }
+      return call<MeetingDetail>("meeting_get", { p_id: id });
+    },
+  });
+}
+
+function useInvalidate() {
+  const qc = useQueryClient();
+  return () => qc.invalidateQueries({ queryKey: KEY });
+}
+
+/** Returns the first meeting's id (null when every slot is already past). */
+export function useCreateSeries() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: async (v: SeriesInput): Promise<string | null> => {
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: string | null }>("/meetings/series", v);
+        return data;
+      }
+      return call<string | null>("meeting_series_create", { p: v });
+    },
+    onSettled: invalidate,
+  });
+}
+
+/** The series "from now on". */
+export function useUpdateSeries() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: async (v: { seriesId: string; patch: Partial<SeriesInput> & { active?: boolean } }) => {
+      if (API_ENABLED) {
+        await api.put(`/meetings/series/${v.seriesId}`, v.patch);
+        return;
+      }
+      await call("meeting_series_update", { p_series_id: v.seriesId, p: v.patch });
+    },
+    onSettled: invalidate,
+  });
+}
+
+export function useStopSeries() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: async (seriesId: string) => {
+      if (API_ENABLED) {
+        await api.post(`/meetings/series/${seriesId}/stop`);
+        return;
+      }
+      await call("meeting_series_stop", { p_series_id: seriesId });
+    },
+    onSettled: invalidate,
+  });
+}
+
+/** This meeting only. */
+export function useUpdateMeeting() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: async (v: {
+      id: string;
+      patch: { scheduled_at?: string; duration_min?: number; projects?: string[]; people?: PersonRef[] };
+    }) => {
+      if (API_ENABLED) {
+        await api.put(`/meetings/${v.id}`, v.patch);
+        return;
+      }
+      await call("meeting_update_one", { p_id: v.id, p: v.patch });
+    },
+    onSettled: invalidate,
+  });
+}
+
+function useMeetingAction(path: string, fn: string) {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      if (API_ENABLED) {
+        await api.post(`/meetings/${id}/${path}`);
+        return;
+      }
+      await call(fn, { p_id: id });
+    },
+    onSettled: invalidate,
+  });
+}
+
+export const useCancelMeeting = () => useMeetingAction("cancel", "meeting_cancel");
+export const useStartMeeting = () => useMeetingAction("start", "meeting_start");
+export const useFinishMeeting = () => useMeetingAction("finish", "meeting_finish");
+
+export function useAddAttendee() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: async (v: { meetingId: string; person: PersonRef }) => {
+      if (API_ENABLED) {
+        await api.post(`/meetings/${v.meetingId}/attendees`, v.person);
+        return;
+      }
+      await call("meeting_add_attendee", { p_id: v.meetingId, p: v.person });
+    },
+    onSettled: invalidate,
+  });
+}
+
+/** The toggle. Optimistic, so the switch moves at once. */
+export function useSetAttendance(meetingId: string) {
+  const qc = useQueryClient();
+  const key = [...KEY, "one", meetingId];
+  return useMutation({
+    mutationFn: async (v: { attendeeId: string; present: boolean; arrived_at?: string; excused?: boolean }) => {
+      const body: Record<string, unknown> = { present: v.present };
+      if (v.arrived_at) body.arrived_at = v.arrived_at;
+      if (v.excused != null) body.excused = v.excused;
+      if (API_ENABLED) {
+        await api.put(`/meetings/attendees/${v.attendeeId}`, body);
+        return;
+      }
+      await call("meeting_set_attendance", { p_attendee_id: v.attendeeId, p: body });
+    },
+    onMutate: async (v) => {
+      await qc.cancelQueries({ queryKey: key });
+      const prev = qc.getQueryData<MeetingDetail>(key);
+      if (prev) {
+        qc.setQueryData<MeetingDetail>(key, {
+          ...prev,
+          attendees: prev.attendees.map((a) =>
+            a.id === v.attendeeId
+              ? {
+                  ...a,
+                  present: v.present,
+                  excused: v.present ? false : (v.excused ?? a.excused),
+                  arrived_at: v.present ? (v.arrived_at ?? a.arrived_at ?? new Date().toISOString()) : null,
+                }
+              : a,
+          ),
+        });
+      }
+      return { prev };
+    },
+    onError: (_e, _v, ctx) => {
+      if (ctx?.prev) qc.setQueryData(key, ctx.prev);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
+  });
+}

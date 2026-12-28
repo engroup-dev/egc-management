@@ -1,0 +1,284 @@
+import { useState } from "react";
+import { CalendarClock, Loader2, X } from "lucide-react";
+import PeoplePicker, { personKey, type PickedPerson } from "./PeoplePicker";
+import ProjectsPicker from "./ProjectsPicker";
+import {
+  WEEKDAYS,
+  describeRecurrence,
+  useCreateSeries,
+  useUpdateMeeting,
+  useUpdateSeries,
+  type MeetingDetail,
+  type MeetingFreq,
+} from "../../hooks/meetings/useMeetings";
+
+// Three uses of one form:
+//   create — a new meeting "process" (from «الاجتماعات», or a project's page)
+//   series — change it from now on (the series and its untouched meetings)
+//   one    — change this meeting only (its time, people, projects)
+
+type Mode =
+  | { kind: "create"; projectId?: string | null }
+  | { kind: "series"; meeting: MeetingDetail }
+  | { kind: "one"; meeting: MeetingDetail };
+
+type Repeat = "once" | "weekly" | "biweekly" | "monthly";
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const dowOf = (date: string) => new Date(`${date}T00:00:00`).getDay();
+
+function picked(m: MeetingDetail): PickedPerson[] {
+  return m.attendees.map((a) => {
+    const ref =
+      a.kind === "user"
+        ? { user_id: a.user_id as string }
+        : a.kind === "contractor"
+          ? { contractor_id: a.contractor_id as string }
+          : { other_name: a.name };
+    return { key: personKey(ref), ref, name: a.name, sub: a.kind === "contractor" ? "مقاول" : a.kind === "other" ? "أخرى" : null };
+  });
+}
+
+export default function MeetingFormDialog({
+  mode,
+  onClose,
+  onCreated,
+}: {
+  mode: Mode;
+  onClose: () => void;
+  onCreated?: (firstMeetingId: string | null) => void;
+}) {
+  const m = mode.kind === "create" ? null : mode.meeting;
+  const at = m ? new Date(m.scheduled_at) : null;
+
+  const [title, setTitle] = useState(m?.title ?? "");
+  const [people, setPeople] = useState<PickedPerson[]>(m ? picked(m) : []);
+  const [projects, setProjects] = useState<string[]>(
+    m ? m.projects.map((p) => p.id) : mode.kind === "create" && mode.projectId ? [mode.projectId] : [],
+  );
+  const [date, setDate] = useState(
+    mode.kind === "one" && at ? ymd(at) : m ? (m.starts_on < ymd(new Date()) ? ymd(new Date()) : m.starts_on) : ymd(new Date()),
+  );
+  const [time, setTime] = useState(mode.kind === "one" && at ? hm(at) : (m?.start_time ?? "10:00"));
+  const [repeat, setRepeat] = useState<Repeat>(
+    !m ? "weekly" : m.freq === "once" ? "once" : m.freq === "monthly" ? "monthly" : m.interval_weeks === 2 ? "biweekly" : "weekly",
+  );
+  const [weekday, setWeekday] = useState<number>(m?.weekday ?? dowOf(date));
+  const [monthWeek, setMonthWeek] = useState<number>(m?.month_week ?? 1);
+  const [error, setError] = useState<string | null>(null);
+
+  const create = useCreateSeries();
+  const updateSeries = useUpdateSeries();
+  const updateOne = useUpdateMeeting();
+  const saving = create.isPending || updateSeries.isPending || updateOne.isPending;
+
+  const freq: MeetingFreq = repeat === "once" ? "once" : repeat === "monthly" ? "monthly" : "weekly";
+  const interval = repeat === "biweekly" ? 2 : 1;
+
+  const heading =
+    mode.kind === "create" ? "اجتماع جديد" : mode.kind === "series" ? "تعديل التكرار من الآن فصاعداً" : "تعديل هذا الموعد فقط";
+
+  const submit = async () => {
+    setError(null);
+    if (mode.kind !== "one" && !title.trim()) return setError("اكتب عنوان الاجتماع");
+    if (people.length === 0) return setError("اختر من سيحضر الاجتماع");
+    if (projects.length === 0) return setError("اختر مشروعاً واحداً على الأقل");
+    try {
+      if (mode.kind === "one") {
+        await updateOne.mutateAsync({
+          id: mode.meeting.id,
+          patch: {
+            scheduled_at: new Date(`${date}T${time}:00`).toISOString(),
+            projects,
+            people: people.map((p) => p.ref),
+          },
+        });
+        onClose();
+        return;
+      }
+      const body = {
+        title: title.trim(),
+        freq,
+        interval_weeks: interval,
+        weekday: freq === "once" ? null : weekday,
+        month_week: freq === "monthly" ? monthWeek : null,
+        start_time: time,
+        starts_on: date,
+        projects,
+        people: people.map((p) => p.ref),
+      };
+      if (mode.kind === "series") {
+        await updateSeries.mutateAsync({ seriesId: mode.meeting.series_id, patch: body });
+        onClose();
+        return;
+      }
+      const first = await create.mutateAsync({
+        ...body,
+        project_id: mode.projectId ?? null,
+      });
+      onCreated?.(first);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذّر الحفظ");
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl" onClick={onClose}>
+      <div
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+          <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+            <CalendarClock className="h-5 w-5 text-primary" />
+            {heading}
+          </h2>
+          <button onClick={onClose} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          {mode.kind !== "one" && (
+            <Field label="عنوان الاجتماع">
+              <input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="مثال: الاجتماع الأسبوعي للمهندسين"
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+              />
+            </Field>
+          )}
+
+          <Field label="الحاضرون" hint="قدام كل شخص عدد مشاريعه">
+            <PeoplePicker value={people} onChange={setPeople} />
+          </Field>
+
+          <Field label="المشاريع التي ستُناقش">
+            <ProjectsPicker value={projects} onChange={setProjects} />
+          </Field>
+
+          <div className="grid grid-cols-2 gap-4">
+            <Field label={mode.kind === "one" ? "التاريخ" : repeat === "once" ? "التاريخ" : "يبدأ من"}>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  if (e.target.value) setWeekday(dowOf(e.target.value));
+                }}
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-primary"
+              />
+            </Field>
+            <Field label="الساعة">
+              <input
+                type="time"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-primary"
+              />
+            </Field>
+          </div>
+
+          {mode.kind !== "one" && (
+            <Field label="التكرار">
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ["once", "مرة واحدة"],
+                    ["weekly", "كل أسبوع"],
+                    ["biweekly", "كل أسبوعين"],
+                    ["monthly", "مرة في الشهر"],
+                  ] as [Repeat, string][]
+                ).map(([r, label]) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRepeat(r)}
+                    className={`rounded-lg border px-3.5 py-1.5 text-sm font-semibold ${
+                      repeat === r
+                        ? "border-primary bg-primary text-white"
+                        : "border-gray-200 bg-white text-slate-600 hover:bg-gray-50"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {repeat !== "once" && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-600">
+                  {repeat === "monthly" && (
+                    <select
+                      value={monthWeek}
+                      onChange={(e) => setMonthWeek(Number(e.target.value))}
+                      className="rounded-lg border border-gray-200 px-2 py-1.5"
+                    >
+                      <option value={1}>الأول</option>
+                      <option value={2}>الثاني</option>
+                      <option value={3}>الثالث</option>
+                      <option value={4}>الرابع</option>
+                      <option value={5}>الأخير</option>
+                    </select>
+                  )}
+                  <span>يوم</span>
+                  <select
+                    value={weekday}
+                    onChange={(e) => setWeekday(Number(e.target.value))}
+                    className="rounded-lg border border-gray-200 px-2 py-1.5"
+                  >
+                    {WEEKDAYS.map((d, i) => (
+                      <option key={d} value={i}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs text-slate-400">
+                    ({describeRecurrence({ freq, interval_weeks: interval, weekday, month_week: monthWeek })} الساعة {time})
+                  </span>
+                </div>
+              )}
+            </Field>
+          )}
+
+          {mode.kind === "series" && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              يُطبّق التعديل على المواعيد القادمة. المواعيد السابقة والمواعيد التي عُدّلت وحدها تبقى كما هي.
+            </p>
+          )}
+
+          {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-gray-100 px-6 py-4">
+          <button onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-gray-100">
+            إلغاء
+          </button>
+          <button
+            onClick={submit}
+            disabled={saving}
+            className="flex items-center gap-2 rounded-lg bg-primary px-5 py-2 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60"
+          >
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+            {mode.kind === "create" ? "إنشاء الاجتماع" : "حفظ"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-baseline gap-2">
+        <label className="text-sm font-bold text-slate-800">{label}</label>
+        {hint && <span className="text-xs text-slate-400">{hint}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}

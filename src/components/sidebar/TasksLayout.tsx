@@ -19,6 +19,7 @@ import {
   Trophy,
   LayoutDashboard,
   History,
+  CalendarClock,
   Plus,
   AlertTriangle,
   X,
@@ -145,6 +146,7 @@ const TasksLayoutInner = () => {
   const { can: canSeePerformance } = useCan("view_task_performance");
   const { can: canSeeDashboard } = useCan("view_task_dashboard");
   const { can: canSeeTaskLog } = useCan("view_task_logs");
+  const { can: canSeeMeetings } = useCan("manage_task_meetings");
   const navigate = useNavigate();
   const [showNewSpace, setShowNewSpace] = useState(false);
 
@@ -283,6 +285,13 @@ const TasksLayoutInner = () => {
             <Tooltip label="أداء المهام" side="left">
               <Link to="/tasks/performance" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
                 <Trophy className="h-5 w-5" />
+              </Link>
+            </Tooltip>
+          )}
+          {canSeeMeetings && (
+            <Tooltip label="الاجتماعات" side="left">
+              <Link to="/tasks/meetings" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
+                <CalendarClock className="h-5 w-5" />
               </Link>
             </Tooltip>
           )}
@@ -492,6 +501,15 @@ const TasksLayoutInner = () => {
                   >
                     <Trophy className="h-3.5 w-3.5 shrink-0 text-gray-400" />
                     <span className="flex-1 truncate">أداء المهام</span>
+                  </Link>
+                )}
+                {canSeeMeetings && (
+                  <Link
+                    to="/tasks/meetings"
+                    className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-gray-600 hover:bg-gray-100"
+                  >
+                    <CalendarClock className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                    <span className="flex-1 truncate">الاجتماعات</span>
                   </Link>
                 )}
                 {canSeeTaskLog && (

@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
 import { useSpaceCaps } from "../../hooks/tasks/useTaskAccess";
+import { useCan } from "../../hooks/permissions/useCan";
 import { Link, Outlet, useNavigate, useParams } from "react-router-dom";
 import {
+  CalendarClock,
   FileSignature,
   Map as MapIcon,
   Plus,
@@ -53,6 +55,7 @@ interface BoardGroup {
 
 /** Compact inline pills — not big cards — for project sections (BOQ, maps, procurement, agreements). */
 function ProjectSectionPills({ projectId }: { projectId: string }) {
+  const { can: canMeetings } = useCan("manage_task_meetings");
   const sections = [
     {
       label: "حصر الكميات",
@@ -78,6 +81,10 @@ function ProjectSectionPills({ projectId }: { projectId: string }) {
       icon: FileSignature,
       color: "#7C3AED",
     },
+    // «الاجتماعات»: this project's meetings, and a new one for it
+    ...(canMeetings
+      ? [{ label: "الاجتماعات", to: `/tasks/meetings?project=${projectId}`, icon: CalendarClock, color: "#0F766E" }]
+      : []),
   ];
 
   return (
