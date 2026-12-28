@@ -20,6 +20,7 @@ import {
 import ConfirmDialog from "../../../components/ui/ConfirmDialog";
 import MeetingFormDialog from "../../../components/meetings/MeetingFormDialog";
 import PeoplePicker from "../../../components/meetings/PeoplePicker";
+import MeetingPlanning from "../../../components/meetings/MeetingPlanning";
 import {
   STATUS_LABEL,
   WEEKDAYS,
@@ -39,7 +40,8 @@ import {
 // One meeting. Part 1: the header (when, how it recurs, the projects),
 // changing it (this one / from now on / cancel / stop repeating), starting
 // it, and the attendance: a toggle per person that stamps the arrival time.
-// Steps 2–4 (review, planning, summary) come in the next parts.
+// Part 2: step 3, planning the coming week (MeetingPlanning). Steps 2 and 4
+// (review, summary) come in part 3.
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const hm = (iso: string) => {
@@ -48,10 +50,10 @@ const hm = (iso: string) => {
 };
 
 const STEPS = [
-  { n: 1, label: "الحضور", icon: UserCheck },
-  { n: 2, label: "مراجعة الفترة الماضية", icon: ListChecks },
-  { n: 3, label: "التخطيط للأسبوع القادم", icon: ClipboardList },
-  { n: 4, label: "الملخص", icon: CheckCircle2 },
+  { n: 1, label: "الحضور", icon: UserCheck, ready: true },
+  { n: 2, label: "مراجعة الفترة الماضية", icon: ListChecks, ready: false },
+  { n: 3, label: "التخطيط للأسبوع القادم", icon: ClipboardList, ready: true },
+  { n: 4, label: "الملخص", icon: CheckCircle2, ready: false },
 ];
 
 type Confirm = "cancel" | "stop" | "finish" | null;
@@ -67,6 +69,7 @@ export default function MeetingRunPage() {
   const [editing, setEditing] = useState<"one" | "series" | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [step, setStep] = useState(1);
 
   if (isLoading) {
     return (
@@ -181,29 +184,42 @@ export default function MeetingRunPage() {
       {/* Steps */}
       <div className="px-6 py-5 lg:px-8">
         <div className="mb-5 flex flex-wrap gap-2">
-          {STEPS.map(({ n, label, icon: Icon }) => (
-            <div
-              key={n}
-              className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-bold ${
-                n === 1 ? "border-primary bg-white text-primary shadow-2xs" : "border-slate-200 bg-slate-100/70 text-slate-400"
-              }`}
-              title={n === 1 ? undefined : "قريباً"}
-            >
-              <span
-                className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] ${
-                  n === 1 ? "bg-primary text-white" : "bg-slate-200 text-slate-500"
+          {STEPS.map(({ n, label, icon: Icon, ready }) => {
+            const on = step === n;
+            return (
+              <button
+                key={n}
+                type="button"
+                disabled={!ready}
+                onClick={() => setStep(n)}
+                className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-bold ${
+                  on
+                    ? "border-primary bg-white text-primary shadow-2xs"
+                    : ready
+                      ? "border-slate-200 bg-white text-slate-600 hover:border-primary/40 hover:text-primary"
+                      : "cursor-not-allowed border-slate-200 bg-slate-100/70 text-slate-400"
                 }`}
+                title={ready ? undefined : "قريباً"}
               >
-                {n}
-              </span>
-              <Icon className="h-4 w-4" />
-              {label}
-              {n > 1 && <span className="text-[10px] font-normal">(قريباً)</span>}
-            </div>
-          ))}
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] ${
+                    on ? "bg-primary text-white" : "bg-slate-200 text-slate-500"
+                  }`}
+                >
+                  {n}
+                </span>
+                <Icon className="h-4 w-4" />
+                {label}
+                {!ready && <span className="text-[10px] font-normal">(قريباً)</span>}
+              </button>
+            );
+          })}
         </div>
 
-        <Attendance meeting={m} open={open} />
+        {step === 1 && <Attendance meeting={m} open={open} />}
+        {step === 3 && (
+          <MeetingPlanning meetingId={m.id} locked={m.status === "done" || m.status === "cancelled"} />
+        )}
       </div>
 
       {editing && (
@@ -220,7 +236,7 @@ export default function MeetingRunPage() {
             ? "يُلغى هذا الموعد فقط، وتبقى المواعيد القادمة كما هي."
             : confirm === "stop"
               ? "لن تُنشأ مواعيد جديدة لهذا الاجتماع، وتُحذف المواعيد القادمة التي لم تبدأ."
-              : "يُغلق الاجتماع ولا يمكن تعديل الحضور بعد ذلك."
+              : "يُغلق الاجتماع، وتُضاف مهام التخطيط إلى المشاريع وتُسند إلى المهندسين. لا يمكن تعديل الحضور أو التخطيط بعد ذلك."
         }
         confirmLabel={confirm === "finish" ? "إنهاء" : "تأكيد"}
         confirmVariant={confirm === "finish" ? "success" : "error"}

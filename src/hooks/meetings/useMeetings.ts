@@ -331,3 +331,106 @@ export function useSetAttendance(meetingId: string) {
     onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   });
 }
+
+// =====================================================================
+// Part 2: planning the coming week (egc-api 20261229120000_meeting_planning.sql).
+// Draft tasks live in the meeting until it is finished; then each becomes a
+// real task given to its engineer. One workers total per project per week.
+// =====================================================================
+
+export interface PlanTask {
+  id: string;
+  title: string;
+  engineer_id: string;
+  engineer_name: string;
+  board_id: string | null;
+  start_date: string; // YYYY-MM-DD
+  duration_days: number;
+  /** The real task, once the meeting is finished. */
+  task_id: string | null;
+}
+
+export interface PlanProject {
+  id: string;
+  name: string;
+  boards: { id: string; name: string }[];
+  engineers: { id: string; name: string }[];
+  workers: number | null;
+  tasks: PlanTask[];
+}
+
+export interface MeetingPlan {
+  week_start: string; // the Saturday
+  week_end: string; // the Thursday
+  projects: PlanProject[];
+}
+
+export interface PlanTaskInput {
+  id?: string;
+  project_id: string;
+  title: string;
+  engineer_id: string;
+  board_id: string | null;
+  start_date: string;
+  duration_days: number;
+}
+
+const planKey = (meetingId: string) => [...KEY, "plan", meetingId];
+
+export function useMeetingPlan(meetingId: string | undefined) {
+  return useQuery({
+    queryKey: planKey(meetingId ?? ""),
+    enabled: !!meetingId,
+    queryFn: async () => {
+      if (API_ENABLED) {
+        const { data } = await api.get<{ data: MeetingPlan }>(`/meetings/${meetingId}/plan`);
+        return data;
+      }
+      return call<MeetingPlan>("meeting_plan", { p_meeting: meetingId });
+    },
+  });
+}
+
+export function useSavePlanTask(meetingId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (t: PlanTaskInput) => {
+      const { id, ...body } = t;
+      if (API_ENABLED) {
+        if (id) await api.put(`/meetings/${meetingId}/plan/tasks/${id}`, body);
+        else await api.post(`/meetings/${meetingId}/plan/tasks`, body);
+        return;
+      }
+      await call("meeting_plan_save_task", { p_meeting: meetingId, p: t });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: planKey(meetingId) }),
+  });
+}
+
+export function useDeletePlanTask(meetingId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      if (API_ENABLED) {
+        await api.delete(`/meetings/${meetingId}/plan/tasks/${id}`);
+        return;
+      }
+      await call("meeting_plan_delete_task", { p_meeting: meetingId, p_id: id });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: planKey(meetingId) }),
+  });
+}
+
+export function useSetPlanWorkers(meetingId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { projectId: string; workers: number | null }) => {
+      if (API_ENABLED) {
+        await api.put(`/meetings/${meetingId}/plan/workers/${v.projectId}`, { workers: v.workers });
+        return;
+      }
+      await call("meeting_plan_set_workers", { p_meeting: meetingId, p_project: v.projectId, p_workers: v.workers });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: planKey(meetingId) }),
+  });
+}
