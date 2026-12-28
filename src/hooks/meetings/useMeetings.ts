@@ -507,17 +507,23 @@ export interface ReviewTask {
   old_due: string | null;
 }
 
+export interface ReviewWeek {
+  week_start: string; // the Saturday
+  week_end: string; // the Thursday
+  /** What an earlier meeting asked for that week; null = nothing asked. */
+  target: number | null;
+  actual: number;
+  /** Saturday→Thursday; workers null = nothing recorded that day. */
+  days: { day: string; workers: number | null }[];
+}
+
 export interface ReviewProject {
   id: string;
   name: string;
-  workers: {
-    /** What an earlier meeting asked for that week; null = nothing asked. */
-    target: number | null;
-    actual: number;
-    /** Saturday→Thursday; workers null = nothing recorded that day. */
-    days: { day: string; workers: number | null }[];
-    engineers: string | null;
-  };
+  /** Those who record the workers. */
+  engineers: string | null;
+  /** The weeks ended since the previous meeting (at least the last one), oldest first. */
+  weeks: ReviewWeek[];
   done_before: number;
   tasks: ReviewTask[];
 }
@@ -525,8 +531,8 @@ export interface ReviewProject {
 export interface MeetingReview {
   today: string;
   period_from: string;
-  week_start: string; // the Saturday
-  week_end: string; // the Thursday
+  /** The previous meeting: who came and when. */
+  last_meeting: { title: string; scheduled_at: string; attendees: MeetingAttendee[] } | null;
   projects: ReviewProject[];
 }
 

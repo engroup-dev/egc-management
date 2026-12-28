@@ -9,11 +9,14 @@ import {
   type ReviewGroup,
   type ReviewProject,
   type ReviewTask,
+  type ReviewWeek,
+  WEEKDAYS,
 } from "../../hooks/meetings/useMeetings";
-import { daysLabel, dm } from "./summaryModel";
+import AttendanceList from "./AttendanceList";
+import { daysLabel, dm, hm } from "./summaryModel";
 
-// Step 2 of a meeting, «مراجعة الفترة الماضية». Per project: the workers of
-// the last week (what an earlier meeting asked for against what the engineers
+// Step 2 of a meeting, «مراجعة الفترة الماضية». Who came to the previous
+// meeting and when; then per project: the workers of each week since it (what an earlier meeting asked for against what the engineers
 // recorded) and the tasks: late, finished since the previous meeting, under
 // way, and coming. New dates and «مكتملة» change the real task, and tasks
 // linked to it move too, so dates are saved with a button, not on typing.
@@ -47,21 +50,36 @@ export default function MeetingReview({ meetingId, locked }: { meetingId: string
           <span className="text-xs text-slate-400"> · أي تعديل هنا يُطبَّق على المهمة نفسها وعلى المهام المرتبطة بها</span>
         )}
       </div>
+      {review.last_meeting && <LastMeeting last={review.last_meeting} />}
       {review.projects.map((p) => (
-        <ProjectReview key={p.id} meetingId={meetingId} review={review} project={p} locked={locked} />
+        <ProjectReview key={p.id} meetingId={meetingId} project={p} locked={locked} />
       ))}
     </div>
   );
 }
 
+function LastMeeting({ last }: { last: NonNullable<Review["last_meeting"]> }) {
+  const at = new Date(last.scheduled_at);
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-2xs">
+      <h3 className="mb-3 flex flex-wrap items-baseline gap-x-2 text-base font-bold text-slate-900">
+        الحضور في الاجتماع الماضي
+        <span className="text-sm font-semibold text-slate-500">
+          {WEEKDAYS[at.getDay()]} {at.getDate()}/{at.getMonth() + 1} الساعة {hm(last.scheduled_at)} ·{" "}
+          {last.attendees.filter((a) => a.present).length} من {last.attendees.length}
+        </span>
+      </h3>
+      <AttendanceList attendees={last.attendees} />
+    </section>
+  );
+}
+
 function ProjectReview({
   meetingId,
-  review,
   project,
   locked,
 }: {
   meetingId: string;
-  review: Review;
   project: ReviewProject;
   locked: boolean;
 }) {
@@ -76,7 +94,11 @@ function ProjectReview({
         </h3>
       </header>
       <div className="space-y-5 px-5 py-4">
-        <WorkersReview review={review} project={project} />
+        <div className="space-y-3">
+          {project.weeks.map((w) => (
+            <WorkersReview key={w.week_start} week={w} engineers={project.engineers} />
+          ))}
+        </div>
 
         {project.tasks.length === 0 && <p className="text-sm text-slate-400">لا توجد مهام بتواريخ في هذه الفترة.</p>}
 
@@ -123,10 +145,10 @@ function ProjectReview({
 
 const DAY_NAMES = ["السبت", "الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس"];
 
-function WorkersReview({ review, project }: { review: Review; project: ReviewProject }) {
-  const { target, actual, days, engineers } = project.workers;
+function WorkersReview({ week, engineers }: { week: ReviewWeek; engineers: string | null }) {
+  const { target, actual, days } = week;
   const short = target != null && actual < target;
-  const running = localToday() <= review.week_end && review.today <= review.week_end;
+  const running = localToday() <= week.week_end;
   return (
     <div className="rounded-xl border border-amber-200 bg-amber-50/50 px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-4">
@@ -135,7 +157,7 @@ function WorkersReview({ review, project }: { review: Review; project: ReviewPro
         </span>
         <div className="min-w-0 flex-1">
           <div className="text-sm font-bold text-slate-900">
-            عمال الأسبوع من السبت {dm(review.week_start)} إلى الخميس {dm(review.week_end)}
+            عمال الأسبوع من السبت {dm(week.week_start)} إلى الخميس {dm(week.week_end)}
           </div>
           <div className="mt-0.5 text-xs text-slate-600">
             {engineers ? `المهندسون: ${engineers}` : "لا يوجد مهندس مسؤول عن تسجيل العمال في هذا المشروع"}

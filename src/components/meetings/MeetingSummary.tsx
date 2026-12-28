@@ -4,14 +4,13 @@ import { FileDown, FolderKanban, Loader2 } from "lucide-react";
 // eslint-disable-next-line import/no-unresolved -- vite "?inline" asset
 import logo from "../../public/logo.png?inline";
 import { useMeetingPlan, useMeetingReview, type MeetingDetail } from "../../hooks/meetings/useMeetings";
+import AttendanceList from "./AttendanceList";
 import {
-  attendanceOf,
   buildSummary,
   daysLabel,
   dm,
   planDates,
   summaryHtml,
-  type AttendanceState,
   type SummaryProject,
 } from "./summaryModel";
 
@@ -19,13 +18,6 @@ import {
 // what was agreed for the next one. Live until the meeting is finished, then
 // fixed (the server keeps the review as it stood). The PDF is made on this
 // computer by Electron (main.ts "html-to-pdf").
-
-const STATE_CLS: Record<AttendanceState, string> = {
-  ontime: "bg-emerald-100 text-emerald-700",
-  late: "bg-amber-100 text-amber-700",
-  excused: "bg-slate-100 text-slate-600",
-  absent: "bg-rose-100 text-rose-700",
-};
 
 export default function MeetingSummary({ meeting: m }: { meeting: MeetingDetail }) {
   const review = useMeetingReview(m.id);
@@ -91,28 +83,13 @@ export default function MeetingSummary({ meeting: m }: { meeting: MeetingDetail 
             {s.late > 0 && ` · متأخر: ${s.late}`}
           </span>
         </h3>
-        <div className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
-          {m.attendees.map((a) => {
-            const { state, label } = attendanceOf(a);
-            return (
-              <div key={a.id} className="flex items-center justify-between gap-3 text-sm">
-                <span className="truncate text-slate-800">{a.name}</span>
-                {m.status !== "scheduled" && (
-                  <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${STATE_CLS[state]}`}>
-                    {label}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <AttendanceList attendees={m.attendees} pending={m.status === "scheduled"} />
       </section>
 
       {s.projects.map((p) => (
         <ProjectSummary
           key={p.id}
           p={p}
-          lastWeek={`${dm(r.week_start)} ← ${dm(r.week_end)}`}
           nextWeek={`${dm(pl.week_start)} ← ${dm(pl.week_end)}`}
         />
       ))}
@@ -120,8 +97,7 @@ export default function MeetingSummary({ meeting: m }: { meeting: MeetingDetail 
   );
 }
 
-function ProjectSummary({ p, lastWeek, nextWeek }: { p: SummaryProject; lastWeek: string; nextWeek: string }) {
-  const met = p.workersTarget == null || p.workersActual >= p.workersTarget;
+function ProjectSummary({ p, nextWeek }: { p: SummaryProject; nextWeek: string }) {
   return (
     <section className="rounded-2xl border border-slate-200 bg-white shadow-2xs">
       <header className="border-b border-slate-100 px-5 py-4">
@@ -132,11 +108,14 @@ function ProjectSummary({ p, lastWeek, nextWeek }: { p: SummaryProject; lastWeek
       </header>
       <div className="space-y-5 px-5 py-4 text-sm">
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Fact
-            label={`عمال الأسبوع ${lastWeek}`}
-            value={p.workersTarget != null ? `${p.workersActual} من ${p.workersTarget}` : String(p.workersActual)}
-            cls={p.workersTarget == null ? undefined : met ? "text-emerald-600" : "text-rose-600"}
-          />
+          {p.weeks.map((w) => (
+            <Fact
+              key={w.week_start}
+              label={`عمال الأسبوع ${dm(w.week_start)} ← ${dm(w.week_end)}`}
+              value={w.target != null ? `${w.actual} من ${w.target}` : String(w.actual)}
+              cls={w.target == null ? undefined : w.actual >= w.target ? "text-emerald-600" : "text-rose-600"}
+            />
+          ))}
           <Fact label="مهام اكتملت" value={String(p.done.length)} />
           <Fact label="مهام متأخرة" value={String(p.late.length)} cls={p.late.length ? "text-rose-600" : undefined} />
           <Fact label={`العمال المطلوبون ${nextWeek}`} value={p.nextWorkers?.toString() ?? "—"} />

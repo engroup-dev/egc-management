@@ -6,6 +6,7 @@ import {
   type MeetingReview,
   type PlanTask,
   type ReviewTask,
+  type ReviewWeek,
 } from "../../hooks/meetings/useMeetings";
 import { dueFromDays } from "../tasks/board/workingDays";
 
@@ -31,6 +32,13 @@ export function minutesLabel(n: number): string {
   return n <= 10 ? `${n} دقائق` : `${n} دقيقة`;
 }
 
+const pad = (n: number) => String(n).padStart(2, "0");
+/** "10:05" */
+export const hm = (iso: string) => {
+  const d = new Date(iso);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
 export type AttendanceState = "ontime" | "late" | "excused" | "absent";
 
 export function attendanceOf(a: MeetingAttendee): { state: AttendanceState; label: string } {
@@ -44,8 +52,7 @@ export function attendanceOf(a: MeetingAttendee): { state: AttendanceState; labe
 export interface SummaryProject {
   id: string;
   name: string;
-  workersTarget: number | null;
-  workersActual: number;
+  weeks: ReviewWeek[];
   done: ReviewTask[];
   late: ReviewTask[];
   /** Dates changed in this meeting. */
@@ -76,8 +83,7 @@ export function buildSummary(m: MeetingDetail, review: MeetingReview, plan: Meet
       return {
         id: r.id,
         name: r.name,
-        workersTarget: r.workers.target,
-        workersActual: r.workers.actual,
+        weeks: r.weeks,
         done: r.tasks.filter((t) => t.group === "done"),
         late: r.tasks.filter((t) => t.group === "late"),
         moved: r.tasks.filter(
@@ -112,16 +118,20 @@ export function summaryHtml(
 ): string {
   const s = buildSummary(m, review, plan);
   const at = new Date(m.scheduled_at);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const when = `${WEEKDAYS[at.getDay()]} ${at.getDate()}/${at.getMonth() + 1}/${at.getFullYear()} — الساعة ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  const when = `${WEEKDAYS[at.getDay()]} ${at.getDate()}/${at.getMonth() + 1}/${at.getFullYear()} — الساعة ${hm(m.scheduled_at)}`;
 
   const projects = s.projects
     .map((p) => {
       const parts: string[] = [
         `<div class="facts">
-          <div><span>عمال الأسبوع ${dm(review.week_start)} ← ${dm(review.week_end)}</span><b>${p.workersActual}${
-            p.workersTarget != null ? ` من ${p.workersTarget}` : ""
-          }</b></div>
+          ${p.weeks
+            .map(
+              (w) =>
+                `<div><span>عمال الأسبوع ${dm(w.week_start)} ← ${dm(w.week_end)}</span><b>${w.actual}${
+                  w.target != null ? ` من ${w.target}` : ""
+                }</b></div>`,
+            )
+            .join("")}
           <div><span>مهام اكتملت</span><b>${p.done.length}</b></div>
           <div><span>مهام متأخرة</span><b>${p.late.length}</b></div>
           <div><span>العمال المطلوبون ${dm(plan.week_start)} ← ${dm(plan.week_end)}</span><b>${p.nextWorkers ?? "—"}</b></div>
@@ -188,8 +198,12 @@ tr,.facts{break-inside:avoid}
 <header><div><h1>${esc(m.title)}</h1><div>${esc(when)}</div></div><img src="${logoDataUri}" alt=""></header>
 <h2>الحضور (${s.present} من ${m.attendees.length})</h2>
 ${table(
-  ["الاسم", "الحالة"],
-  m.attendees.map((a) => [a.name, m.status === "scheduled" ? "—" : attendanceOf(a).label]),
+  ["الاسم", "الحالة", "وقت الوصول"],
+  m.attendees.map((a) => [
+    a.name,
+    m.status === "scheduled" ? "—" : attendanceOf(a).label,
+    a.present && a.arrived_at ? hm(a.arrived_at) : "—",
+  ]),
 )}
 ${projects}
 </body></html>`;
