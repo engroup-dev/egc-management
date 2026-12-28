@@ -268,6 +268,7 @@ function TaskRow({
           className={inputCls}
         />
         {err && <p className="mt-1 text-xs text-rose-600">{err}</p>}
+        <CannotTake project={project} engineerId={task.engineer_id} />
       </td>
       <td className="py-2 pl-2">
         <select value={task.engineer_id} onChange={(e) => put({ engineer_id: e.target.value })} className={inputCls}>
@@ -481,7 +482,21 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
         </button>
       </div>
       {err && <p className="mt-2 text-xs text-rose-600">{err}</p>}
+      <CannotTake project={project} engineerId={f.engineer_id} />
     </div>
+  );
+}
+
+/** The chosen person has no manage_project_tasks on the project (or is an admin). */
+function CannotTake({ project, engineerId }: { project: PlanProject; engineerId: string }) {
+  const who = project.engineers.find((e) => e.id === engineerId);
+  if (!who || who.can_take !== false) return null;
+  return (
+    <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+      {who.admin
+        ? `${who.name} مدير، والمدير لا يُسجَّل مسؤولاً عن المهمة في تطبيق الهاتف. اختر مهندساً من الفريق.`
+        : `لن يكون ${who.name} مسؤولاً عن المهمة في تطبيق الهاتف. فعّل له «إضافة مهمة جديدة» في هذا المشروع من «صلاحيات تطبيق الهاتف»، أو اختر مهندساً آخر.`}
+    </p>
   );
 }
 

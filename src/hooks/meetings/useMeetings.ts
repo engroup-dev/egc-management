@@ -359,7 +359,8 @@ export interface PlanProject {
   id: string;
   name: string;
   boards: { id: string; name: string }[];
-  engineers: { id: string; name: string }[];
+  /** can_take false: a task given to them has nobody responsible in the phone app. */
+  engineers: { id: string; name: string; can_take?: boolean; admin?: boolean }[];
   /** Contractors with an agreement on the project. */
   contractors: { id: string; name: string }[];
   workers: number | null;
@@ -389,6 +390,7 @@ export function useMeetingPlan(meetingId: string | undefined) {
   return useQuery({
     queryKey: planKey(meetingId ?? ""),
     enabled: !!meetingId,
+    staleTime: 0, // the team and its permissions change outside the meeting
     queryFn: async () => {
       if (API_ENABLED) {
         const { data } = await api.get<{ data: MeetingPlan }>(`/meetings/${meetingId}/plan`);
