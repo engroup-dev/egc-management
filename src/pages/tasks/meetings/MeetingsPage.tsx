@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarClock, ChevronLeft, Plus, Repeat, Users, X } from "lucide-react";
+import { CalendarClock, Clock, FolderKanban, Plus, Repeat, Users, X } from "lucide-react";
 import MeetingFormDialog from "../../../components/meetings/MeetingFormDialog";
 import { projectsListQueryOptions } from "../../../hooks/useProjects";
 import {
@@ -12,7 +12,10 @@ import {
   type MeetingListItem,
 } from "../../../hooks/meetings/useMeetings";
 
-// «الاجتماعات»: the coming meetings and the past ones. With ?project=<id>
+// «الاجتماعات»: one card per meeting (a series), not one per date. The card
+// shows the projects, the time, how often it repeats and when the next one is;
+// opening it goes to that next meeting, where attendance and edits live.
+// With ?project=<id>
 // (the project page's «الاجتماعات» button) only that project's meetings,
 // and a new meeting starts with that project in it.
 
@@ -42,17 +45,31 @@ export default function MeetingsPage() {
 
   const projectName = projectId ? projects.find((p) => p.id === projectId)?.name : null;
 
+  // One entry per series: its live or next meeting; a series with nothing
+  // left to come (stopped, or a one-off already held) goes to «السابقة».
   const { upcoming, past } = useMemo(() => {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
+    const isComing = (m: MeetingListItem) =>
+      m.status === "started" ||
+      (m.status === "scheduled" && new Date(m.scheduled_at) >= startOfToday);
+    const bySeries = new Map<string, MeetingListItem[]>();
+    for (const m of meetings) {
+      const list = bySeries.get(m.series_id) ?? [];
+      list.push(m);
+      bySeries.set(m.series_id, list);
+    }
     const up: MeetingListItem[] = [];
     const old: MeetingListItem[] = [];
-    for (const m of meetings) {
-      const live = m.status === "started";
-      if (live || (new Date(m.scheduled_at) >= startOfToday && m.status !== "done")) up.push(m);
-      else old.push(m);
+    for (const list of bySeries.values()) {
+      list.sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
+      const next = list.find((m) => m.status === "started") ?? list.find(isComing);
+      if (next) up.push(next);
+      else old.push(list[list.length - 1]);
     }
-    return { upcoming: up, past: old.reverse() };
+    up.sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
+    old.sort((a, b) => b.scheduled_at.localeCompare(a.scheduled_at));
+    return { upcoming: up, past: old };
   }, [meetings]);
 
   return (
@@ -104,7 +121,7 @@ export default function MeetingsPage() {
             {upcoming.length === 0 ? (
               <Empty onCreate={() => setCreating(true)} />
             ) : (
-              upcoming.map((m) => <Row key={m.id} m={m} />)
+              upcoming.map((m) => <MeetingCard key={m.series_id} m={m} />)
             )}
           </Section>
 
@@ -116,7 +133,7 @@ export default function MeetingsPage() {
               >
                 {showPast ? "إخفاء" : "عرض"} الاجتماعات السابقة ({past.length})
               </button>
-              {showPast && <div className="space-y-2">{past.map((m) => <Row key={m.id} m={m} />)}</div>}
+              {showPast && <Grid>{past.map((m) => <MeetingCard key={m.series_id} m={m} past />)}</Grid>}
             </div>
           )}
         </>
@@ -140,45 +157,55 @@ function Section({ title, count, children }: { title: string; count: number; chi
         {title}
         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">{count}</span>
       </div>
-      <div className="space-y-2">{children}</div>
+      <Grid>{children}</Grid>
     </div>
   );
 }
 
-function Row({ m }: { m: MeetingListItem }) {
+function Grid({ children }: { children: React.ReactNode }) {
+  return <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{children}</div>;
+}
+
+function MeetingCard({ m, past = false }: { m: MeetingListItem; past?: boolean }) {
   const at = new Date(m.scheduled_at);
-  const st = STATUS_LABEL[m.status];
+  const live = m.status === "started";
+  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
   return (
     <Link
       to={`/tasks/meetings/${m.id}`}
-      className={`flex items-center gap-4 rounded-xl border bg-white px-4 py-3 shadow-2xs transition-colors hover:border-primary/40 hover:bg-primary-superLight/10 ${
-        m.status === "started" ? "border-blue-300" : "border-slate-200"
-      } ${m.status === "cancelled" ? "opacity-60" : ""}`}
+      className={`flex flex-col rounded-2xl border bg-white p-5 shadow-2xs transition-colors hover:border-primary/40 hover:bg-primary-superLight/10 ${
+        live ? "border-blue-300" : "border-slate-200"
+      } ${past ? "opacity-70" : ""}`}
     >
-      <div className="w-36 shrink-0">
-        <div className="text-sm font-bold text-slate-800">{dayLabel(at)}</div>
-        <div className="text-xs text-slate-500">
-          الساعة {pad(at.getHours())}:{pad(at.getMinutes())}
-        </div>
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="truncate text-sm font-bold text-slate-900">{m.title}</span>
-          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${st.cls}`}>{st.label}</span>
-        </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-          <span className="flex items-center gap-1">
-            <Repeat className="h-3 w-3" />
-            {describeRecurrence(m)}
+      <div className="flex items-start justify-between gap-2">
+        <span className="line-clamp-2 text-base font-bold text-slate-900">{m.title}</span>
+        {live && (
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${STATUS_LABEL.started.cls}`}>
+            {STATUS_LABEL.started.label}
           </span>
-          <span className="flex items-center gap-1">
-            <Users className="h-3 w-3" />
-            {m.status === "done" || m.status === "started" ? `${m.present} من ${m.people} حضروا` : `${m.people} مدعوون`}
-          </span>
-          <span className="truncate">{m.projects.map((p) => p.name).join("، ")}</span>
-        </div>
+        )}
       </div>
-      <ChevronLeft className="h-4 w-4 shrink-0 text-slate-300" />
+
+      <div className="mt-3 flex items-start gap-1.5 text-xs text-slate-600">
+        <FolderKanban className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <span className="line-clamp-2">
+          {m.projects.length ? m.projects.map((p) => p.name).join("، ") : "بدون مشروع"}
+        </span>
+      </div>
+      <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
+        <Repeat className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        {describeRecurrence(m)} · الساعة {time}
+      </div>
+      <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
+        <Users className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        {m.people} مدعوون
+      </div>
+
+      <div className="mt-4 flex items-center gap-1.5 border-t border-slate-100 pt-3 text-sm">
+        <Clock className="h-4 w-4 shrink-0 text-primary" />
+        <span className="text-slate-500">{live ? "يجري الآن" : past ? "آخر موعد" : "الموعد القادم"}</span>
+        <span className="font-bold text-slate-800">{dayLabel(at)}</span>
+      </div>
     </Link>
   );
 }
