@@ -165,7 +165,7 @@ function WorkersTarget({ meetingId, project, locked }: { meetingId: string; proj
 }
 
 const inputCls =
-  "w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
+  "block h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-0 text-sm leading-9 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
 
 /** A saved draft row; every change saves at once. */
 function TaskRow({
@@ -416,7 +416,7 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
         <button
           onClick={add}
           disabled={save.isPending}
-          className="flex h-[34px] items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60"
+          className="flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60"
         >
           {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
           إضافة
@@ -430,7 +430,7 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
 function Cell({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block min-w-0">
-      <span className="mb-1 block text-[11px] font-semibold text-slate-400">{label}</span>
+      <span className="mb-1 block h-4 truncate text-[11px] font-semibold leading-4 text-slate-400">{label}</span>
       {children}
     </label>
   );

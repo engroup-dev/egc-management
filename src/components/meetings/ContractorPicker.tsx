@@ -95,7 +95,7 @@ export default function ContractorPicker({
         ref={btn}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-right text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+        className="flex h-9 w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-right text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
       >
         <span className={`flex-1 truncate ${selected ? "text-slate-900" : "text-slate-400"}`}>
           {selected?.name ?? "يحدده المهندس"}
