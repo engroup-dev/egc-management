@@ -10,6 +10,7 @@ import {
   Pencil,
   Play,
   Repeat,
+  RotateCcw,
   Square,
   User,
   UserCheck,
@@ -25,6 +26,7 @@ import {
   describeRecurrence,
   useAddAttendee,
   useCancelMeeting,
+  useRestoreMeeting,
   useFinishMeeting,
   useMeeting,
   useSetAttendance,
@@ -60,6 +62,7 @@ export default function MeetingRunPage() {
   const start = useStartMeeting();
   const finish = useFinishMeeting();
   const cancel = useCancelMeeting();
+  const restore = useRestoreMeeting();
   const stop = useStopSeries();
   const [editing, setEditing] = useState<"one" | "series" | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
@@ -158,6 +161,16 @@ export default function MeetingRunPage() {
               >
                 <CheckCircle2 className="h-4 w-4" />
                 إنهاء الاجتماع
+              </button>
+            )}
+            {m.status === "cancelled" && (
+              <button
+                onClick={() => run(restore.mutateAsync(m.id))}
+                disabled={restore.isPending}
+                className="flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60"
+              >
+                <RotateCcw className="h-4 w-4" />
+                إرجاع الاجتماع
               </button>
             )}
           </div>

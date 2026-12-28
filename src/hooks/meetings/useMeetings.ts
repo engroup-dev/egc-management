@@ -270,6 +270,7 @@ function useMeetingAction(path: string, fn: string) {
 }
 
 export const useCancelMeeting = () => useMeetingAction("cancel", "meeting_cancel");
+export const useRestoreMeeting = () => useMeetingAction("restore", "meeting_restore");
 export const useStartMeeting = () => useMeetingAction("start", "meeting_start");
 export const useFinishMeeting = () => useMeetingAction("finish", "meeting_finish");
 

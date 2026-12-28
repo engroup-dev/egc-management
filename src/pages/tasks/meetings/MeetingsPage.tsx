@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, Clock, FolderKanban, Plus, Repeat, Users, X } from "lucide-react";
 import MeetingFormDialog from "../../../components/meetings/MeetingFormDialog";
@@ -47,6 +47,8 @@ export default function MeetingsPage() {
 
   // One entry per series: its live or next meeting; a series with nothing
   // left to come (stopped, or a one-off already held) goes to «السابقة».
+  // Coming dates that were cancelled ride along, so they can be opened and
+  // brought back.
   const { upcoming, past } = useMemo(() => {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
@@ -59,16 +61,19 @@ export default function MeetingsPage() {
       list.push(m);
       bySeries.set(m.series_id, list);
     }
-    const up: MeetingListItem[] = [];
-    const old: MeetingListItem[] = [];
+    const up: SeriesEntry[] = [];
+    const old: SeriesEntry[] = [];
     for (const list of bySeries.values()) {
       list.sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
       const next = list.find((m) => m.status === "started") ?? list.find(isComing);
-      if (next) up.push(next);
-      else old.push(list[list.length - 1]);
+      const cancelled = list.filter(
+        (m) => m.status === "cancelled" && new Date(m.scheduled_at) >= startOfToday,
+      );
+      if (next) up.push({ m: next, cancelled });
+      else old.push({ m: list[list.length - 1], cancelled: [] });
     }
-    up.sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
-    old.sort((a, b) => b.scheduled_at.localeCompare(a.scheduled_at));
+    up.sort((a, b) => a.m.scheduled_at.localeCompare(b.m.scheduled_at));
+    old.sort((a, b) => b.m.scheduled_at.localeCompare(a.m.scheduled_at));
     return { upcoming: up, past: old };
   }, [meetings]);
 
@@ -121,7 +126,7 @@ export default function MeetingsPage() {
             {upcoming.length === 0 ? (
               <Empty onCreate={() => setCreating(true)} />
             ) : (
-              upcoming.map((m) => <MeetingCard key={m.series_id} m={m} />)
+              upcoming.map((e) => <MeetingCard key={e.m.series_id} entry={e} />)
             )}
           </Section>
 
@@ -133,7 +138,7 @@ export default function MeetingsPage() {
               >
                 {showPast ? "إخفاء" : "عرض"} الاجتماعات السابقة ({past.length})
               </button>
-              {showPast && <Grid>{past.map((m) => <MeetingCard key={m.series_id} m={m} past />)}</Grid>}
+              {showPast && <Grid>{past.map((e) => <MeetingCard key={e.m.series_id} entry={e} past />)}</Grid>}
             </div>
           )}
         </>
@@ -166,14 +171,22 @@ function Grid({ children }: { children: React.ReactNode }) {
   return <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{children}</div>;
 }
 
-function MeetingCard({ m, past = false }: { m: MeetingListItem; past?: boolean }) {
+type SeriesEntry = { m: MeetingListItem; cancelled: MeetingListItem[] };
+
+function MeetingCard({ entry, past = false }: { entry: SeriesEntry; past?: boolean }) {
+  const { m, cancelled } = entry;
+  const navigate = useNavigate();
+  const open = (id: string) => navigate(`/tasks/meetings/${id}`);
   const at = new Date(m.scheduled_at);
   const live = m.status === "started";
   const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
   return (
-    <Link
-      to={`/tasks/meetings/${m.id}`}
-      className={`flex flex-col rounded-2xl border bg-white p-5 shadow-2xs transition-colors hover:border-primary/40 hover:bg-primary-superLight/10 ${
+    <div
+      role="link"
+      tabIndex={0}
+      onClick={() => open(m.id)}
+      onKeyDown={(e) => e.key === "Enter" && open(m.id)}
+      className={`flex cursor-pointer flex-col rounded-2xl border bg-white p-5 shadow-2xs transition-colors hover:border-primary/40 hover:bg-primary-superLight/10 ${
         live ? "border-blue-300" : "border-slate-200"
       } ${past ? "opacity-70" : ""}`}
     >
@@ -215,7 +228,29 @@ function MeetingCard({ m, past = false }: { m: MeetingListItem; past?: boolean }
         <span className="text-slate-500">{live ? "يجري الآن" : past ? "آخر موعد" : "الموعد القادم"}</span>
         <span className="font-bold text-slate-800">{dayLabel(at)}</span>
       </div>
-    </Link>
+
+      {cancelled.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-slate-400">ملغى:</span>
+          {cancelled.map((c) => {
+            const d = new Date(c.scheduled_at);
+            return (
+              <button
+                key={c.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  open(c.id);
+                }}
+                title="افتح هذا الموعد لإرجاعه"
+                className="rounded-full bg-rose-50 px-2 py-0.5 font-semibold text-rose-600 line-through hover:bg-rose-100"
+              >
+                {d.getDate()}/{d.getMonth() + 1}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
