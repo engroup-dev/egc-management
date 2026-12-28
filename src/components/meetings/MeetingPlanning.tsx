@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import ContractorPicker from "./ContractorPicker";
+import { daysFromDue, dueFromDays } from "../tasks/board/workingDays";
 import { CheckCircle2, FolderKanban, HardHat, Loader2, Plus, Trash2 } from "lucide-react";
 import {
   useDeletePlanTask,
@@ -16,6 +17,8 @@ import {
 // the coming week, each given to one engineer of the project team, and the
 // week's workers total (Saturday→Thursday). The tasks stay a draft in the
 // meeting; finishing it makes them real and puts them in each engineer's app.
+// The end date is worked out from the start and the working days (Friday
+// off), as the task schedule does; changing it changes the days.
 
 const dm = (ymd: string) => {
   const [, m, d] = ymd.split("-");
@@ -91,7 +94,7 @@ function ProjectPlan({
 
         {project.tasks.length > 0 && (
           <div className="mb-3 overflow-x-auto">
-            <table className="w-full min-w-[860px] text-sm">
+            <table className="w-full min-w-[1000px] text-sm">
               <thead>
                 <tr className="text-right text-xs text-slate-400">
                   <th className="pb-2 font-semibold">المهمة</th>
@@ -99,6 +102,7 @@ function ProjectPlan({
                   <th className="pb-2 font-semibold">المقاول</th>
                   <th className="pb-2 font-semibold">البداية</th>
                   <th className="pb-2 font-semibold">المدة (أيام)</th>
+                  <th className="pb-2 font-semibold">النهاية</th>
                   {project.boards.length > 0 && <th className="pb-2 font-semibold">اللوحة</th>}
                   <th className="w-10 pb-2" />
                 </tr>
@@ -220,6 +224,7 @@ function TaskRow({
         <td className="py-2.5 text-slate-600">{task.contractor_name ?? "—"}</td>
         <td className="py-2.5 text-slate-600">{dm(task.start_date)}</td>
         <td className="py-2.5 text-slate-600">{task.duration_days}</td>
+        <td className="py-2.5 text-slate-600">{dm(dueFromDays(task.start_date, task.duration_days))}</td>
         {project.boards.length > 0 && <td className="py-2.5 text-slate-500">{board?.name ?? "—"}</td>}
         <td />
       </tr>
@@ -272,6 +277,20 @@ function TaskRow({
             if (Number.isInteger(n) && n >= 1 && n !== task.duration_days) put({ duration_days: n });
           }}
           className={`${inputCls} text-center`}
+        />
+      </td>
+      <td className="w-40 py-2 pl-2">
+        <input
+          type="date"
+          min={task.start_date}
+          value={dueFromDays(task.start_date, task.duration_days)}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (!v || v < task.start_date) return;
+            const n = daysFromDue(task.start_date, v);
+            if (n !== task.duration_days) put({ duration_days: n });
+          }}
+          className={inputCls}
         />
       </td>
       {project.boards.length > 0 && (
@@ -347,8 +366,8 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
         className="grid items-end gap-2"
         style={{
           gridTemplateColumns: withBoard
-            ? "minmax(200px,2fr) minmax(150px,1fr) minmax(150px,1fr) 150px 80px minmax(130px,1fr) auto"
-            : "minmax(200px,2fr) minmax(150px,1fr) minmax(150px,1fr) 150px 80px auto",
+            ? "minmax(180px,2fr) minmax(140px,1fr) minmax(140px,1fr) 145px 70px 145px minmax(120px,1fr) auto"
+            : "minmax(180px,2fr) minmax(140px,1fr) minmax(140px,1fr) 145px 70px 145px auto",
         }}
       >
         <Cell label="المهمة">
@@ -396,6 +415,18 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
             value={f.days}
             onChange={(e) => setF({ ...f, days: e.target.value })}
             className={`${inputCls} text-center`}
+          />
+        </Cell>
+        <Cell label="النهاية">
+          <input
+            type="date"
+            min={f.start_date}
+            value={dueFromDays(f.start_date, Number(f.days) >= 1 ? Number(f.days) : 1)}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v && v >= f.start_date) setF({ ...f, days: String(daysFromDue(f.start_date, v)) });
+            }}
+            className={inputCls}
           />
         </Cell>
         {withBoard && (
