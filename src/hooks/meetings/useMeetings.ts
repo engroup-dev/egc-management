@@ -344,6 +344,9 @@ export interface PlanTask {
   engineer_id: string;
   engineer_name: string;
   board_id: string | null;
+  /** Who will do it; null = the engineer picks one in the app. */
+  contractor_id: string | null;
+  contractor_name: string | null;
   start_date: string; // YYYY-MM-DD
   duration_days: number;
   /** The real task, once the meeting is finished. */
@@ -355,6 +358,8 @@ export interface PlanProject {
   name: string;
   boards: { id: string; name: string }[];
   engineers: { id: string; name: string }[];
+  /** Contractors with an agreement on the project. */
+  contractors: { id: string; name: string }[];
   workers: number | null;
   tasks: PlanTask[];
 }
@@ -371,6 +376,7 @@ export interface PlanTaskInput {
   title: string;
   engineer_id: string;
   board_id: string | null;
+  contractor_id: string | null;
   start_date: string;
   duration_days: number;
 }

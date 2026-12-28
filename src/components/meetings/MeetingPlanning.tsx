@@ -90,11 +90,12 @@ function ProjectPlan({
 
         {project.tasks.length > 0 && (
           <div className="mb-3 overflow-x-auto">
-            <table className="w-full min-w-[720px] text-sm">
+            <table className="w-full min-w-[860px] text-sm">
               <thead>
                 <tr className="text-right text-xs text-slate-400">
                   <th className="pb-2 font-semibold">المهمة</th>
                   <th className="pb-2 font-semibold">المهندس</th>
+                  <th className="pb-2 font-semibold">المقاول</th>
                   <th className="pb-2 font-semibold">البداية</th>
                   <th className="pb-2 font-semibold">المدة (أيام)</th>
                   {project.boards.length > 0 && <th className="pb-2 font-semibold">اللوحة</th>}
@@ -191,6 +192,7 @@ function TaskRow({
     title: task.title,
     engineer_id: task.engineer_id,
     board_id: task.board_id,
+    contractor_id: task.contractor_id,
     start_date: task.start_date,
     duration_days: task.duration_days,
   };
@@ -214,6 +216,7 @@ function TaskRow({
           </span>
         </td>
         <td className="py-2.5 text-slate-600">{task.engineer_name}</td>
+        <td className="py-2.5 text-slate-600">{task.contractor_name ?? "—"}</td>
         <td className="py-2.5 text-slate-600">{dm(task.start_date)}</td>
         <td className="py-2.5 text-slate-600">{task.duration_days}</td>
         {project.boards.length > 0 && <td className="py-2.5 text-slate-500">{board?.name ?? "—"}</td>}
@@ -241,6 +244,13 @@ function TaskRow({
             </option>
           ))}
         </select>
+      </td>
+      <td className="py-2 pl-2">
+        <ContractorSelect
+          project={project}
+          value={task.contractor_id}
+          onChange={(v) => put({ contractor_id: v })}
+        />
       </td>
       <td className="py-2 pl-2">
         <input
@@ -302,6 +312,7 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
     start_date: plan.week_start,
     days: "1",
     board_id: project.boards[0]?.id ?? null,
+    contractor_id: null as string | null,
   });
   const [f, setF] = useState(blank);
   const [err, setErr] = useState<string | null>(null);
@@ -318,6 +329,7 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
         title: f.title.trim(),
         engineer_id: f.engineer_id,
         board_id: f.board_id,
+        contractor_id: f.contractor_id,
         start_date: f.start_date,
         duration_days: n,
       });
@@ -334,8 +346,8 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
         className="grid items-end gap-2"
         style={{
           gridTemplateColumns: withBoard
-            ? "minmax(200px,2fr) minmax(150px,1fr) 150px 80px minmax(130px,1fr) auto"
-            : "minmax(200px,2fr) minmax(150px,1fr) 150px 80px auto",
+            ? "minmax(200px,2fr) minmax(150px,1fr) minmax(150px,1fr) 150px 80px minmax(130px,1fr) auto"
+            : "minmax(200px,2fr) minmax(150px,1fr) minmax(150px,1fr) 150px 80px auto",
         }}
       >
         <Cell label="المهمة">
@@ -360,6 +372,13 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
               </option>
             ))}
           </select>
+        </Cell>
+        <Cell label="المقاول (اختياري)">
+          <ContractorSelect
+            project={project}
+            value={f.contractor_id}
+            onChange={(v) => setF({ ...f, contractor_id: v })}
+          />
         </Cell>
         <Cell label="البداية">
           <input
@@ -413,5 +432,32 @@ function Cell({ label, children }: { label: string; children: React.ReactNode })
       <span className="mb-1 block text-[11px] font-semibold text-slate-400">{label}</span>
       {children}
     </label>
+  );
+}
+
+/** Optional: none means the engineer puts a contractor on it from the app. */
+function ContractorSelect({
+  project,
+  value,
+  onChange,
+}: {
+  project: PlanProject;
+  value: string | null;
+  onChange: (v: string | null) => void;
+}) {
+  return (
+    <select
+      value={value ?? ""}
+      onChange={(e) => onChange(e.target.value || null)}
+      className={inputCls}
+      title={project.contractors.length ? undefined : "لا يوجد مقاولون باتفاقيات على هذا المشروع"}
+    >
+      <option value="">يحدده المهندس</option>
+      {project.contractors.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name}
+        </option>
+      ))}
+    </select>
   );
 }
