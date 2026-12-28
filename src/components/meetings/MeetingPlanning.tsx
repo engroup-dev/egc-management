@@ -327,61 +327,76 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
     }
   };
 
+  const withBoard = project.boards.length > 1;
   return (
     <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          value={f.title}
-          onChange={(e) => setF({ ...f, title: e.target.value })}
-          onKeyDown={(e) => e.key === "Enter" && add()}
-          placeholder="مهمة جديدة..."
-          className={`${inputCls} min-w-[220px] flex-[2]`}
-        />
-        <select
-          value={f.engineer_id}
-          onChange={(e) => setF({ ...f, engineer_id: e.target.value })}
-          className={`${inputCls} min-w-[160px] flex-1`}
-        >
-          <option value="">المهندس...</option>
-          {project.engineers.map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.name}
-            </option>
-          ))}
-        </select>
-        <input
-          type="date"
-          value={f.start_date}
-          onChange={(e) => setF({ ...f, start_date: e.target.value })}
-          className={`${inputCls} w-40`}
-          title="تاريخ البداية"
-        />
-        <input
-          type="number"
-          min={1}
-          value={f.days}
-          onChange={(e) => setF({ ...f, days: e.target.value })}
-          className={`${inputCls} w-20 text-center`}
-          title="المدة بالأيام"
-        />
-        {project.boards.length > 1 && (
+      <div
+        className="grid items-end gap-2"
+        style={{
+          gridTemplateColumns: withBoard
+            ? "minmax(200px,2fr) minmax(150px,1fr) 150px 80px minmax(130px,1fr) auto"
+            : "minmax(200px,2fr) minmax(150px,1fr) 150px 80px auto",
+        }}
+      >
+        <Cell label="المهمة">
+          <input
+            value={f.title}
+            onChange={(e) => setF({ ...f, title: e.target.value })}
+            onKeyDown={(e) => e.key === "Enter" && add()}
+            placeholder="مهمة جديدة..."
+            className={inputCls}
+          />
+        </Cell>
+        <Cell label="المهندس">
           <select
-            value={f.board_id ?? ""}
-            onChange={(e) => setF({ ...f, board_id: e.target.value || null })}
-            className={`${inputCls} min-w-[140px] flex-1`}
-            title="اللوحة"
+            value={f.engineer_id}
+            onChange={(e) => setF({ ...f, engineer_id: e.target.value })}
+            className={inputCls}
           >
-            {project.boards.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
+            <option value="">اختر...</option>
+            {project.engineers.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
               </option>
             ))}
           </select>
+        </Cell>
+        <Cell label="البداية">
+          <input
+            type="date"
+            value={f.start_date}
+            onChange={(e) => setF({ ...f, start_date: e.target.value })}
+            className={inputCls}
+          />
+        </Cell>
+        <Cell label="الأيام">
+          <input
+            type="number"
+            min={1}
+            value={f.days}
+            onChange={(e) => setF({ ...f, days: e.target.value })}
+            className={`${inputCls} text-center`}
+          />
+        </Cell>
+        {withBoard && (
+          <Cell label="اللوحة">
+            <select
+              value={f.board_id ?? ""}
+              onChange={(e) => setF({ ...f, board_id: e.target.value || null })}
+              className={inputCls}
+            >
+              {project.boards.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </Cell>
         )}
         <button
           onClick={add}
           disabled={save.isPending}
-          className="flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60"
+          className="flex h-[34px] items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60"
         >
           {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
           إضافة
@@ -389,5 +404,14 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
       </div>
       {err && <p className="mt-2 text-xs text-rose-600">{err}</p>}
     </div>
+  );
+}
+
+function Cell({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block min-w-0">
+      <span className="mb-1 block text-[11px] font-semibold text-slate-400">{label}</span>
+      {children}
+    </label>
   );
 }
