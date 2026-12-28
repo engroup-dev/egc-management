@@ -78,32 +78,47 @@ export default function MeetingFormDialog({
     for (const p of everyone) for (const id of p.project_ids ?? []) n.set(id, (n.get(id) ?? 0) + 1);
     return n;
   }, [everyone]);
-  const addMembersOf = (ids: string[], current: PickedPerson[]): PickedPerson[] => {
-    if (!ids.length) return current;
-    const have = new Set(current.map((p) => p.key));
-    const extra: PickedPerson[] = [];
-    for (const p of everyone) {
-      if (!(p.project_ids ?? []).some((id) => ids.includes(id))) continue;
-      const ref = p.kind === "user" ? { user_id: p.id } : { contractor_id: p.id };
-      const key = personKey(ref);
-      if (have.has(key)) continue;
-      have.add(key);
-      extra.push({ key, ref, name: p.name, sub: p.role });
-    }
-    return extra.length ? [...current, ...extra] : current;
-  };
-  // Each chosen project fills its people once; the list may arrive after
-  // the click, so this waits for it. Unticking a project lets it fill again
-  // if ticked back. A meeting being edited keeps the people it has.
-  const filled = useRef<Set<string>>(new Set(mode.kind === "create" ? [] : projects));
+  // Choosing a project brings its people; unticking it takes away the ones
+  // it brought, except those still on another chosen project. People added
+  // by hand are never taken away. The list may arrive after the click, so
+  // this waits for it. A meeting being edited keeps the people it has.
+  const membersOf = (id: string): PickedPerson[] =>
+    everyone
+      .filter((p) => (p.project_ids ?? []).includes(id))
+      .map((p) => {
+        const ref = p.kind === "user" ? { user_id: p.id } : { contractor_id: p.id };
+        return { key: personKey(ref), ref, name: p.name, sub: p.role };
+      });
+  // project id -> the people keys it added
+  const brought = useRef<Map<string, Set<string>>>(
+    new Map(mode.kind === "create" ? [] : projects.map((id) => [id, new Set<string>()])),
+  );
   const loaded = everyone.some((p) => p.project_ids !== undefined);
   useEffect(() => {
-    for (const id of [...filled.current]) if (!projects.includes(id)) filled.current.delete(id);
-    if (!loaded) return;
-    const fresh = projects.filter((id) => !filled.current.has(id));
-    if (!fresh.length) return;
-    fresh.forEach((id) => filled.current.add(id));
-    setPeople((cur) => addMembersOf(fresh, cur));
+    const gone = [...brought.current.keys()].filter((id) => !projects.includes(id));
+    const fresh = loaded ? projects.filter((id) => !brought.current.has(id)) : [];
+    if (!gone.length && !fresh.length) return;
+
+    let next = people;
+    if (gone.length) {
+      const drop = new Set<string>();
+      for (const id of gone) brought.current.get(id)?.forEach((k) => drop.add(k));
+      gone.forEach((id) => brought.current.delete(id));
+      // still wanted by a project that stays
+      for (const set of brought.current.values()) set.forEach((k) => drop.delete(k));
+      next = next.filter((p) => !drop.has(p.key));
+    }
+    // people already there and not brought by a project were added by hand
+    const byHand = new Set(next.map((p) => p.key));
+    for (const set of brought.current.values()) set.forEach((k) => byHand.delete(k));
+    for (const id of fresh) {
+      const have = new Set(next.map((p) => p.key));
+      const members = membersOf(id);
+      brought.current.set(id, new Set(members.map((m) => m.key).filter((k) => !byHand.has(k))));
+      const extra = members.filter((m) => !have.has(m.key));
+      if (extra.length) next = [...next, ...extra];
+    }
+    if (next !== people) setPeople(next);
   }, [projects, loaded]);
 
   const create = useCreateSeries();
