@@ -143,8 +143,9 @@ const KEY = ["meetings"] as const;
 
 export function useMeetingPeople() {
   return useQuery({
-    queryKey: [...KEY, "people"],
-    staleTime: 5 * 60_000,
+    // v2: the list now carries project_ids; a cached older one must not be used.
+    queryKey: [...KEY, "people", 2],
+    staleTime: 0,
     queryFn: async () => {
       if (API_ENABLED) {
         const { data } = await api.get<{ data: MeetingPerson[] | null }>("/meetings/people");

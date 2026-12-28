@@ -92,18 +92,19 @@ export default function MeetingFormDialog({
     }
     return extra.length ? [...current, ...extra] : current;
   };
-  const onProjects = (next: string[]) => {
-    const added = next.filter((id) => !projects.includes(id));
-    setProjects(next);
-    setPeople((cur) => addMembersOf(added, cur));
-  };
-  // A new meeting opened from a project's page starts with that project's people.
-  const prefilled = useRef(false);
+  // Each chosen project fills its people once; the list may arrive after
+  // the click, so this waits for it. Unticking a project lets it fill again
+  // if ticked back. A meeting being edited keeps the people it has.
+  const filled = useRef<Set<string>>(new Set(mode.kind === "create" ? [] : projects));
+  const loaded = everyone.some((p) => p.project_ids !== undefined);
   useEffect(() => {
-    if (prefilled.current || mode.kind !== "create" || !everyone.length) return;
-    prefilled.current = true;
-    setPeople((cur) => (cur.length ? cur : addMembersOf(projects, cur)));
-  }, [everyone]);
+    for (const id of [...filled.current]) if (!projects.includes(id)) filled.current.delete(id);
+    if (!loaded) return;
+    const fresh = projects.filter((id) => !filled.current.has(id));
+    if (!fresh.length) return;
+    fresh.forEach((id) => filled.current.add(id));
+    setPeople((cur) => addMembersOf(fresh, cur));
+  }, [projects, loaded]);
 
   const create = useCreateSeries();
   const updateSeries = useUpdateSeries();
@@ -201,7 +202,7 @@ export default function MeetingFormDialog({
           <div className="space-y-6">
 
           <Field label="المشاريع التي ستُناقش">
-            <ProjectsPicker value={projects} onChange={onProjects} members={members} />
+            <ProjectsPicker value={projects} onChange={setProjects} members={members} />
           </Field>
 
           <div className="grid grid-cols-2 gap-4">
