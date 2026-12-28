@@ -128,7 +128,7 @@ export default function MeetingFormDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" dir="rtl" onClick={onClose}>
       <div
-        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
+        className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
@@ -141,7 +141,10 @@ export default function MeetingFormDialog({
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+        <div className="flex-1 overflow-y-auto px-8 py-6">
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+          {/* right: what and who */}
+          <div className="space-y-6">
           {mode.kind !== "one" && (
             <Field label="عنوان الاجتماع">
               <input
@@ -156,6 +159,10 @@ export default function MeetingFormDialog({
           <Field label="الحاضرون" hint="قدام كل شخص عدد مشاريعه">
             <PeoplePicker value={people} onChange={setPeople} />
           </Field>
+          </div>
+
+          {/* left: which projects, and when */}
+          <div className="space-y-6">
 
           <Field label="المشاريع التي ستُناقش">
             <ProjectsPicker value={projects} onChange={setProjects} />
@@ -250,7 +257,10 @@ export default function MeetingFormDialog({
             </p>
           )}
 
-          {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+          </div>
+          </div>
+
+          {error && <p className="mt-5 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-gray-100 px-6 py-4">

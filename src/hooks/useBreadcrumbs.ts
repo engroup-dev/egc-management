@@ -119,6 +119,7 @@ export const SEGMENT_NAMES: Record<string, string> = {
   purchases: "المشتريات",
   task: "مهمة",
   tasks: "إدارة المشروعات",
+  meetings: "الاجتماعات",
   team: "الفريق",
   teams: "فرق المشاريع",
   templates: "القوالب",

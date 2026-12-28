@@ -42,7 +42,7 @@ export default function ProjectsPicker({
           </span>
         )}
       </div>
-      <div className="max-h-44 overflow-y-auto p-1">
+      <div className="max-h-64 overflow-y-auto p-1">
         {isPending && <div className="p-3 text-center text-xs text-gray-400">جارٍ التحميل...</div>}
         {list.map((p) => {
           const on = chosen.has(p.id);
