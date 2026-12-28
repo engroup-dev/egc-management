@@ -441,3 +441,35 @@ export function useSetPlanWorkers(meetingId: string) {
     onSettled: () => qc.invalidateQueries({ queryKey: planKey(meetingId) }),
   });
 }
+
+/**
+ * A contractor not in the system yet, added from a meeting: the same quick
+ * add as the phone app (public.create_site_contractor: name + phone). They
+ * stay a permanent contractor. Returns the new id.
+ */
+export function useCreateQuickContractor() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { name: string; phone: string }) => {
+      const [first, ...rest] = v.name.trim().split(/\s+/);
+      const last = rest.join(" ") || null;
+      if (API_ENABLED) {
+        const { data } = await api.post<{ data: string }>("/site-contractors", {
+          first_name: first,
+          last_name: last,
+          phone: v.phone.trim(),
+        });
+        return data;
+      }
+      return call<string>("create_site_contractor", {
+        p_first_name: first,
+        p_last_name: last,
+        p_phone: v.phone.trim(),
+      });
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: [...KEY, "people"] });
+      qc.invalidateQueries({ queryKey: ["contractors"] });
+    },
+  });
+}

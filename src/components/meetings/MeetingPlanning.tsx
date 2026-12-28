@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import ContractorPicker from "./ContractorPicker";
 import { CheckCircle2, FolderKanban, HardHat, Loader2, Plus, Trash2 } from "lucide-react";
 import {
   useDeletePlanTask,
@@ -445,19 +446,6 @@ function ContractorSelect({
   value: string | null;
   onChange: (v: string | null) => void;
 }) {
-  return (
-    <select
-      value={value ?? ""}
-      onChange={(e) => onChange(e.target.value || null)}
-      className={inputCls}
-      title={project.contractors.length ? undefined : "لا يوجد مقاولون باتفاقيات على هذا المشروع"}
-    >
-      <option value="">يحدده المهندس</option>
-      {project.contractors.map((c) => (
-        <option key={c.id} value={c.id}>
-          {c.name}
-        </option>
-      ))}
-    </select>
-  );
+  const ids = useMemo(() => project.contractors.map((c) => c.id), [project.contractors]);
+  return <ContractorPicker value={value} onChange={onChange} projectContractorIds={ids} />;
 }
