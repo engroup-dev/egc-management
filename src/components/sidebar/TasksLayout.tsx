@@ -249,7 +249,7 @@ const TasksLayoutInner = () => {
               <ChevronLeft className="h-5 w-5 text-gray-600" />
             </button>
           </Tooltip>
-          <Tooltip label="المهام" side="left">
+          <Tooltip label="إدارة المشروعات" side="left">
             <Link to="/tasks" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
               <ListTodo className="h-5 w-5" />
             </Link>
@@ -305,7 +305,7 @@ const TasksLayoutInner = () => {
     <div className="flex h-[calc(100vh-64px)] bg-gray-50">
       <aside className="fixed right-0 top-16 bottom-0 flex w-72 flex-col border-l border-gray-200 bg-white">
         <div className="relative flex-shrink-0 border-b border-gray-200 p-4">
-          <h2 className="text-lg font-semibold text-gray-900">المهام</h2>
+          <h2 className="text-lg font-semibold text-gray-900">إدارة المشروعات</h2>
           <p className="mt-1 text-sm text-gray-500">
             المساحات، اللوحات، وأعمالي
           </p>

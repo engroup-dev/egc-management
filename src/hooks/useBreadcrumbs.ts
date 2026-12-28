@@ -118,7 +118,7 @@ export const SEGMENT_NAMES: Record<string, string> = {
   "client-app": "تطبيق الزبائن",
   purchases: "المشتريات",
   task: "مهمة",
-  tasks: "المهام",
+  tasks: "إدارة المشروعات",
   team: "الفريق",
   teams: "فرق المشاريع",
   templates: "القوالب",
