@@ -13,6 +13,7 @@ import { NumberField } from "../../ui/inputs/NumberField";
 import Button from "../../ui/Button";
 import { DateField } from "../../ui/inputs/DateField";
 import { useBookProject } from "../../../hooks/projects/useBookProjects";
+import { ApiError } from "../../../lib/apiClient";
 
 interface ProjectIncomeFormProps {
   projectId: string;
@@ -60,7 +61,11 @@ const ProjectIncomeForm = ({ projectId }: ProjectIncomeFormProps) => {
       const { error } = await addIncome(data);
 
       if (error) {
-        setSubmitError("حدث خطأ أثناء إضافة الدخل");
+        const refused =
+          error instanceof ApiError && error.status >= 400 && error.status < 500;
+        setSubmitError(refused ? error.message : "حدث خطأ أثناء إضافة الدخل");
+        // The switch may have turned on since the check, or the check failed.
+        if (refused) void access.refetch();
         return;
       }
 
@@ -75,7 +80,8 @@ const ProjectIncomeForm = ({ projectId }: ProjectIncomeFormProps) => {
   };
 
   // First answer only: after a failure the form stays while the check is retried.
-  if (access.isLoading && !access.errorUpdatedAt) return null;
+  // Pending, not loading: an offline check is paused and has no answer either.
+  if (access.isPending && !access.errorUpdatedAt) return null;
 
   if (access.data?.in_enabled) {
     return (

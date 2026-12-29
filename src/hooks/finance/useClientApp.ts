@@ -17,7 +17,7 @@ import { buildInvoicePayload } from "../../utils/finance/invoicePayload";
 import { amountToArabicWords } from "../../utils/arabicNumberToWords";
 import { getUserData } from "../../lib/userStorage";
 import { bookProjectQueryOptions } from "../projects/useBookProjects";
-import { pairSignedUrls } from "./clientAppHelpers";
+import { differsFromHeld, pairSignedUrls } from "./clientAppHelpers";
 import { shouldRemoveUploads } from "./moneyHelpers";
 import {
   uploadMoneyFiles,
@@ -443,10 +443,13 @@ export interface FinancePayment {
   decided_at: string | null;
   decided_by_name: string | null;
   /** The «المالية» entry on this payment, if any. An older server omits it. */
-  movement?: Pick<
-    MoneyMovement,
-    "id" | "status" | "version" | "reason" | "created_by"
-  > | null;
+  movement?:
+    | (Pick<
+        MoneyMovement,
+        "id" | "status" | "version" | "reason" | "created_by"
+      > &
+        Partial<Pick<MoneyMovement, "amount" | "currency" | "kind">>)
+    | null;
 }
 
 export function useClientPayments() {
@@ -528,10 +531,25 @@ export function useReceivePayment() {
   });
 }
 
+/**
+ * One hold, from the first press of send until it is saved: the dialog may be
+ * closed and opened again in between.
+ */
+export interface HoldAttempt {
+  /** The server makes one entry however often this is sent. */
+  clientKey: string;
+  /** Files already uploaded, so a retry sends the same ones. */
+  stored: Map<File, string>;
+}
+
+export const newHoldAttempt = (): HoldAttempt => ({
+  clientKey: crypto.randomUUID(),
+  stored: new Map(),
+});
+
 export interface HoldPaymentInput {
   paymentId: string;
-  /** Made when the form opens and sent again on every retry. */
-  clientKey: string;
+  attempt: HoldAttempt;
   amount: number;
   method: MoneyKind;
   date: string;
@@ -548,13 +566,26 @@ export interface HoldPaymentInput {
 export function useHoldPayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ paymentId, files, ...v }: HoldPaymentInput) => {
-      const { paths, uploaded } = await uploadMoneyFiles(files);
+    mutationFn: async (v: HoldPaymentInput) => {
+      const { stored, clientKey } = v.attempt;
       try {
-        const res = await api.post<{ data: MoneyMovement }>(
-          `/client-app/payments/${paymentId}/hold`,
+        const paths: string[] = [];
+        for (const item of v.files) {
+          if ("path" in item) {
+            paths.push(item.path);
+            continue;
+          }
+          let path = stored.get(item.file);
+          if (!path) {
+            path = (await uploadMoneyFiles([item])).paths[0];
+            stored.set(item.file, path);
+          }
+          paths.push(path);
+        }
+        const { data } = await api.post<{ data: MoneyMovement }>(
+          `/client-app/payments/${v.paymentId}/hold`,
           {
-            client_key: v.clientKey,
+            client_key: clientKey,
             amount: v.amount,
             method: v.method,
             date: v.date,
@@ -564,12 +595,15 @@ export function useHoldPayment() {
             files: paths,
           },
         );
-        return res.data;
+        // `differs`: a resend answered with the first, older entry.
+        return { ...data, differs: differsFromHeld(data, v, paths) };
       } catch (e) {
         // Kept when the server may have saved the entry with them.
-        if (uploaded.length > 0 && shouldRemoveUploads(e)) {
+        if (shouldRemoveUploads(e) && stored.size > 0) {
+          const mine = [...stored.values()];
+          stored.clear();
           await api
-            .delete("/storage/money-files", { body: { paths: uploaded } })
+            .delete("/storage/money-files", { body: { paths: mine } })
             .catch((): void => undefined);
         }
         throw e;

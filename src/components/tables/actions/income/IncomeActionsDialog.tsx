@@ -78,10 +78,12 @@ export function IncomeActionsDialog({ projectId, incomeId }: Props) {
       setOpen(false);
       window.location.reload();
     } else {
-      // A refusal says why; a server fault says nothing worth showing.
+      // Only what is written for the person: a refusal, or no connection.
       const err: unknown = res.error;
-      const fault = err instanceof ApiError && err.status >= 500;
-      setLocalMsg((!fault && res.error.message) || "فشل حذف الدخل");
+      const readable =
+        (err instanceof ApiError && err.status >= 400 && err.status < 500) ||
+        res.error.message === "تعذر الاتصال بالخادم";
+      setLocalMsg(readable ? res.error.message : "فشل حذف الدخل");
     }
   };
 

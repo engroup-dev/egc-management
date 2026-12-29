@@ -4,6 +4,7 @@ import {
   libyaToday,
   pairSignedUrls,
   isOnHold,
+  differsFromHeld,
 } from "./clientAppHelpers";
 
 test("pairs each receipt with its own signed url, in the paths' order", () => {
@@ -50,4 +51,55 @@ test("an entry waiting for review holds its payment; a decided one does not", ()
   // none, or a server that doesn't send the field
   assert.equal(isOnHold(null), false);
   assert.equal(isOnHold(undefined), false);
+});
+
+const sent = {
+  method: "bank" as const,
+  amount: 1500,
+  date: "2026-12-28",
+  partyName: "سالم",
+  transferNumber: "77",
+  description: "دفعة",
+};
+const saved = {
+  status: "pending" as const,
+  kind: "bank" as const,
+  amount: 1500,
+  date: "2026-12-28",
+  party_name: "سالم",
+  transfer_number: "77",
+  description: "دفعة",
+  files: ["u/1.pdf"],
+};
+
+test("an entry that holds what was just sent is not a different one", () => {
+  assert.equal(differsFromHeld(saved, sent, ["u/1.pdf"]), false);
+  // the server trims and stores blanks as null
+  assert.equal(
+    differsFromHeld(
+      { ...saved, transfer_number: null, description: null, files: [] },
+      { ...sent, partyName: " سالم ", transferNumber: "", description: "  " },
+      [],
+    ),
+    false,
+  );
+});
+
+test("a resend answered with the first entry is told apart by any field", () => {
+  const changes = [
+    { kind: "cash" as const },
+    { amount: 1501 },
+    { date: "2026-12-27" },
+    { party_name: "علي" },
+    { transfer_number: "78" },
+    { description: "غيرها" },
+    { files: ["u/2.pdf"] },
+  ];
+  for (const change of changes) {
+    assert.equal(
+      differsFromHeld({ ...saved, ...change }, sent, ["u/1.pdf"]),
+      true,
+      JSON.stringify(change),
+    );
+  }
 });

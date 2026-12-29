@@ -14,6 +14,7 @@ import {
   useHoldPayment,
   useRefreshClientPayments,
   type FinancePayment,
+  type HoldAttempt,
 } from "../../hooks/finance/useClientApp";
 import { libyaToday } from "../../hooks/finance/clientAppHelpers";
 import { parseAmount } from "../../hooks/finance/moneyHelpers";
@@ -37,7 +38,7 @@ export function EditHeldPaymentDialog({
   ...props
 }: Props & { movementId: string }) {
   const { data, error } = useHeldEntry(movementId);
-  if (data) return <HoldPaymentDialog {...props} entry={data} />;
+  if (data) return <PaymentEntryForm {...props} entry={data} />;
   return (
     <Dialog isOpen onClose={props.onClose}>
       <div dir="rtl">{error ? <ErrorLine error={error} /> : <Loading />}</div>
@@ -47,19 +48,32 @@ export function EditHeldPaymentDialog({
 
 /**
  * «إرسال للمراجعة»: what «تأكيد الاستلام» does with the money_in switch on.
- * With `entry`, corrects that returned entry and sends it again.
+ * The parent keeps `attempt` until `onSaved`.
  */
-export function HoldPaymentDialog({
+export function HoldPaymentDialog(
+  props: Props & { attempt: HoldAttempt; onSaved: () => void },
+) {
+  return <PaymentEntryForm {...props} />;
+}
+
+/** One form: a new hold, or with `entry` the correction of a returned one. */
+function PaymentEntryForm({
   payment,
   receipts,
   onClose,
   entry,
-}: Props & { entry?: MoneyMovement }) {
+  attempt,
+  onSaved,
+}: Props & {
+  entry?: MoneyMovement;
+  attempt?: HoldAttempt;
+  onSaved?: () => void;
+}) {
   const hold = useHoldPayment();
   const send = useSendMoney();
   const refreshPayments = useRefreshClientPayments();
-  // One key per opened form: pressing send again can't record it twice.
-  const [clientKey] = useState(() => crypto.randomUUID());
+  /** Set when the send was answered with something else than was sent. */
+  const [notSaved, setNotSaved] = useState<string | null>(null);
   // The version these fields were filled from.
   const [version] = useState(entry?.version ?? 0);
   const [amount, setAmount] = useState(String(entry?.amount ?? payment.amount));
@@ -102,7 +116,6 @@ export function HoldPaymentDialog({
   const submit = () => {
     if (n === null) return;
     const fields = {
-      clientKey,
       amount: n,
       date,
       partyName: partyName.trim(),
@@ -110,29 +123,40 @@ export function HoldPaymentDialog({
       description: description.trim() || null,
       files,
     };
-    if (!entry) {
-      hold.mutate(
-        { ...fields, paymentId: payment.id, method },
-        { onSuccess: onClose },
-      );
+    // A failure shows through the mutation's error.
+    const failed = (): void => undefined;
+    if (attempt) {
+      hold
+        .mutateAsync({ ...fields, attempt, paymentId: payment.id, method })
+        .then((saved) => {
+          onSaved?.();
+          if (saved.status === "declined") {
+            setNotSaved(
+              "المحاولة السابقة سبق رفضها ولم يُرسل شيء الآن. أغلق النافذة وأرسل من جديد.",
+            );
+          } else if (saved.differs) {
+            setNotSaved(
+              "حُفظت هذه الدفعة من المحاولة الأولى بالبيانات السابقة، لا بما أرسلته الآن. إن كانت خاطئة فاطلب من المراجع إرجاعها لتعدّلها.",
+            );
+          } else onClose();
+        }, failed);
       return;
     }
-    send.mutate(
-      {
+    if (!entry) return;
+    send
+      .mutateAsync({
         ...fields,
+        // Only a new entry reads the key; an edit goes by id and version.
+        clientKey: entry.id,
         kind: method,
         currency: entry.currency,
         // A client payment's project never changes.
         projectId: entry.project?.id ?? null,
         edit: { id: entry.id, version },
-      },
-      {
-        onSuccess: () => {
-          refreshPayments();
-          onClose();
-        },
-      },
-    );
+      })
+      .then(onClose, failed)
+      // Also after a failure: the entry may have changed all the same.
+      .finally(refreshPayments);
   };
 
   return (
@@ -235,11 +259,16 @@ export function HoldPaymentDialog({
         )}
 
         <ErrorLine error={hold.error ?? send.error} />
+        {notSaved && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            {notSaved}
+          </p>
+        )}
         <div className="flex gap-2">
           <Button
             variant="success"
             loading={busy}
-            disabled={!valid}
+            disabled={!valid || !!notSaved}
             onClick={submit}
           >
             إرسال للمراجعة

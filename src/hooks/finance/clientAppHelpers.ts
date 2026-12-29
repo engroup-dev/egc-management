@@ -44,3 +44,40 @@ export function libyaToday(now: Date = new Date()): string {
 export function isOnHold(movement: { status: MoneyStatus } | null | undefined): boolean {
   return movement?.status === "pending" || movement?.status === "returned";
 }
+
+const clean = (text: string | null) => text?.trim() || null;
+
+/**
+ * A hold resent with the same one-time key is answered with the first entry.
+ * True when that entry is not what was just sent.
+ */
+export function differsFromHeld(
+  saved: {
+    kind: "cash" | "bank";
+    amount: number;
+    date: string;
+    party_name: string | null;
+    transfer_number: string | null;
+    description: string | null;
+    files: string[];
+  },
+  sent: {
+    method: "cash" | "bank";
+    amount: number;
+    date: string;
+    partyName: string;
+    transferNumber: string | null;
+    description: string | null;
+  },
+  paths: string[],
+): boolean {
+  return (
+    saved.kind !== sent.method ||
+    Number(saved.amount) !== sent.amount ||
+    saved.date !== sent.date ||
+    clean(saved.party_name) !== clean(sent.partyName) ||
+    clean(saved.transfer_number) !== clean(sent.transferNumber) ||
+    clean(saved.description) !== clean(sent.description) ||
+    saved.files.join("\n") !== paths.join("\n")
+  );
+}

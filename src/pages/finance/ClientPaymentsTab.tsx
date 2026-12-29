@@ -11,7 +11,7 @@ import {
   ChevronRight,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Button from "../../components/ui/Button";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
@@ -30,6 +30,7 @@ import {
 import {
   METHOD_LABEL,
   defaultReceiptReason,
+  newHoldAttempt,
   openStatement,
   useCashReceipts,
   useIssueCashReceipt,
@@ -39,6 +40,7 @@ import {
   useReceiptUrls,
   useRejectPayment,
   type FinancePayment,
+  type HoldAttempt,
   type PaymentMethod,
   type PaymentStatus,
 } from "../../hooks/finance/useClientApp";
@@ -88,7 +90,14 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
   const cancel = useCancelPayment();
   const reject = useRejectPayment();
   const [tab, setTab] = useState<Tab>("review");
-  const [confirming, setConfirming] = useState<FinancePayment | null>(null);
+  // Which dialog is chosen on opening, so an open form is never swapped out:
+  // with `hold`, the send to review; without, the old receive.
+  const [confirming, setConfirming] = useState<{
+    payment: FinancePayment;
+    hold: HoldAttempt | null;
+  } | null>(null);
+  // Holds not yet saved, by payment id.
+  const attempts = useRef(new Map<string, HoldAttempt>());
   const [rejecting, setRejecting] = useState<FinancePayment | null>(null);
   const [cancelling, setCancelling] = useState<FinancePayment | null>(null);
   const [issuing, setIssuing] = useState<FinancePayment | null>(null);
@@ -98,6 +107,17 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
   // old receive by itself when the switch is on.
   const access = useMoneyAccess();
   const { userId } = useAuthUserId();
+  // No answer yet, offline included. After a failure the old screens stay.
+  const checking = access.isPending && !access.errorUpdatedAt;
+
+  const confirm = (payment: FinancePayment) => {
+    let hold: HoldAttempt | null = null;
+    if (access.data?.in_enabled) {
+      hold = attempts.current.get(payment.id) ?? newHoldAttempt();
+      attempts.current.set(payment.id, hold);
+    }
+    setConfirming({ payment, hold });
+  };
 
   const all = data ?? [];
   const groups = useMemo(() => {
@@ -152,8 +172,8 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
             <PaymentCard
               key={p.id}
               p={p}
-              onConfirm={() => setConfirming(p)}
-              confirmDisabled={access.isLoading && !access.errorUpdatedAt}
+              onConfirm={() => confirm(p)}
+              confirmDisabled={checking}
               onEdit={
                 p.movement?.status === "returned" &&
                 p.movement.created_by === userId
@@ -174,15 +194,17 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
       )}
 
       {confirming &&
-        (access.data?.in_enabled ? (
+        (confirming.hold ? (
           <HoldPaymentDialog
-            payment={confirming}
-            receipts={<Receipts paths={confirming.receipt_paths} />}
+            payment={confirming.payment}
+            attempt={confirming.hold}
+            receipts={<Receipts paths={confirming.payment.receipt_paths} />}
+            onSaved={() => attempts.current.delete(confirming.payment.id)}
             onClose={() => setConfirming(null)}
           />
         ) : (
           <ConfirmReceiveDialog
-            payment={confirming}
+            payment={confirming.payment}
             onClose={() => setConfirming(null)}
           />
         ))}
@@ -269,6 +291,8 @@ function PaymentCard({
 }) {
   const st = STATUS[p.status];
   const held = isOnHold(p.movement);
+  // While an entry is active, show what was typed into it.
+  const entry = p.movement?.status === "declined" ? null : p.movement;
   const canConfirm =
     !held &&
     (p.status === "submitted" ||
@@ -287,12 +311,13 @@ function PaymentCard({
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-lg font-bold tabular-nums text-gray-900">
-              {money(p.amount)} د.ل
+              {money(entry?.amount ?? p.amount)}{" "}
+              {entry?.currency === "USD" ? "$" : "د.ل"}
             </span>
             {/* On hold the payment is "submitted", receipt or not. */}
             {!held && <Pill tone={st.tone}>{st.label}</Pill>}
             {p.movement && <MoneyStatusPill status={p.movement.status} />}
-            <Pill tone="gray">{METHOD_LABEL[p.method]}</Pill>
+            <Pill tone="gray">{METHOD_LABEL[entry?.kind ?? p.method]}</Pill>
             {p.kind === "client" && <Pill tone="blue">دفعة من الزبون</Pill>}
           </div>
           <div className="text-sm text-gray-700">
