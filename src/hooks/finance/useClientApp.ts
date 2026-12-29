@@ -18,6 +18,13 @@ import { amountToArabicWords } from "../../utils/arabicNumberToWords";
 import { getUserData } from "../../lib/userStorage";
 import { bookProjectQueryOptions } from "../projects/useBookProjects";
 import { pairSignedUrls } from "./clientAppHelpers";
+import { shouldRemoveUploads } from "./moneyHelpers";
+import {
+  uploadMoneyFiles,
+  type MoneyFile,
+  type MoneyKind,
+  type MoneyMovement,
+} from "./useMoney";
 
 // =====================================================================
 // "تطبيق الزبائن" (finance) — rows per project with a client, sending
@@ -435,6 +442,11 @@ export interface FinancePayment {
   submitted_at: string | null;
   decided_at: string | null;
   decided_by_name: string | null;
+  /** The «المالية» entry on this payment, if any. An older server omits it. */
+  movement?: Pick<
+    MoneyMovement,
+    "id" | "status" | "version" | "reason" | "created_by"
+  > | null;
 }
 
 export function useClientPayments() {
@@ -514,6 +526,78 @@ export function useReceivePayment() {
       void qc.invalidateQueries({ queryKey: ["company"] });
     },
   });
+}
+
+export interface HoldPaymentInput {
+  paymentId: string;
+  /** Made when the form opens and sent again on every retry. */
+  clientKey: string;
+  amount: number;
+  method: MoneyKind;
+  date: string;
+  partyName: string;
+  transferNumber: string | null;
+  description: string | null;
+  files: MoneyFile[];
+}
+
+/**
+ * With the money_in switch on, receiving is recording an entry that waits for
+ * review (client_payment_hold): no income yet, and the client isn't told.
+ */
+export function useHoldPayment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ paymentId, files, ...v }: HoldPaymentInput) => {
+      const { paths, uploaded } = await uploadMoneyFiles(files);
+      try {
+        const res = await api.post<{ data: MoneyMovement }>(
+          `/client-app/payments/${paymentId}/hold`,
+          {
+            client_key: v.clientKey,
+            amount: v.amount,
+            method: v.method,
+            date: v.date,
+            party_name: v.partyName,
+            transfer_number: v.transferNumber,
+            description: v.description,
+            files: paths,
+          },
+        );
+        return res.data;
+      } catch (e) {
+        // Kept when the server may have saved the entry with them.
+        if (uploaded.length > 0 && shouldRemoveUploads(e)) {
+          await api
+            .delete("/storage/money-files", { body: { paths: uploaded } })
+            .catch((): void => undefined);
+        }
+        throw e;
+      }
+    },
+    // Also after a failure: the server may have saved it, or someone else did.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: [KEY] });
+      void qc.invalidateQueries({ queryKey: ["money"] });
+    },
+  });
+}
+
+/** The whole entry holding a payment, read afresh each time it is opened. */
+export function useHeldEntry(movementId: string) {
+  return useQuery({
+    queryKey: ["money", "held", movementId],
+    gcTime: 0,
+    queryFn: async () =>
+      (await api.get<{ data: MoneyMovement }>(`/money/movements/${movementId}`))
+        .data,
+  });
+}
+
+/** After an entry was changed by something that only refreshes ["money"]. */
+export function useRefreshClientPayments() {
+  const qc = useQueryClient();
+  return () => void qc.invalidateQueries({ queryKey: [KEY] });
 }
 
 export const useRejectPayment = () =>

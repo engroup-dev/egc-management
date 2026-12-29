@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import Button from "../../../ui/Button";
 import { useIncome } from "../../../../hooks/projects/useIncome";
 import PrintDepositButton from "../../../PrintDepositButton";
+import { ApiError } from "../../../../lib/apiClient";
 
 type Props = {
   projectId: string;
@@ -77,7 +78,10 @@ export function IncomeActionsDialog({ projectId, incomeId }: Props) {
       setOpen(false);
       window.location.reload();
     } else {
-      setLocalMsg("فشل حذف الدخل");
+      // A refusal says why; a server fault says nothing worth showing.
+      const err: unknown = res.error;
+      const fault = err instanceof ApiError && err.status >= 500;
+      setLocalMsg((!fault && res.error.message) || "فشل حذف الدخل");
     }
   };
 

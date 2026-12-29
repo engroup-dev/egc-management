@@ -1,5 +1,7 @@
 // Small pure helpers for the client app (unit-tested in clientAppHelpers.test.ts).
 
+import type { MoneyStatus } from "./useMoney";
+
 /** A receipt and its signed link, kept together. */
 export interface ReceiptFile {
   path: string;
@@ -33,4 +35,12 @@ export function libyaToday(now: Date = new Date()): string {
     month: "2-digit",
     day: "2-digit",
   }).format(now);
+}
+
+/**
+ * Is a «المالية» entry waiting for review on this payment? Then receive,
+ * reject and cancel are refused by the server.
+ */
+export function isOnHold(movement: { status: MoneyStatus } | null | undefined): boolean {
+  return movement?.status === "pending" || movement?.status === "returned";
 }

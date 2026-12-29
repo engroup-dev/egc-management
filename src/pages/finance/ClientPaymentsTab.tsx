@@ -4,6 +4,7 @@ import {
   FileText,
   Receipt,
   Image as ImageIcon,
+  Pencil,
   Wallet,
   XCircle,
   ChevronLeft,
@@ -41,7 +42,14 @@ import {
   type PaymentMethod,
   type PaymentStatus,
 } from "../../hooks/finance/useClientApp";
-import { libyaToday } from "../../hooks/finance/clientAppHelpers";
+import { isOnHold, libyaToday } from "../../hooks/finance/clientAppHelpers";
+import { useMoneyAccess } from "../../hooks/finance/useMoney";
+import { useAuthUserId } from "../../lib/authUser";
+import { MoneyStatusPill } from "../../components/finance/money/MoneyStatusPill";
+import {
+  EditHeldPaymentDialog,
+  HoldPaymentDialog,
+} from "./ClientPaymentHoldDialog";
 
 // =====================================================================
 // "الدفعات" in تطبيق الزبائن — finance reviews what clients paid:
@@ -49,6 +57,8 @@ import { libyaToday } from "../../hooks/finance/clientAppHelpers";
 //                 or «رفض» with a reason (the client uploads again)
 //   cash request → «تأكيد الاستلام» directly when the client pays at the office
 //   any open request → «إلغاء» if sent by mistake
+// With the money_in switch on, «تأكيد الاستلام» only sends the money to review
+// (ClientPaymentHoldDialog); the income is recorded when a reviewer accepts.
 // =====================================================================
 
 const STATUS: Record<
@@ -83,6 +93,11 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
   const [cancelling, setCancelling] = useState<FinancePayment | null>(null);
   const [issuing, setIssuing] = useState<FinancePayment | null>(null);
   const [openErr, setOpenErr] = useState<unknown>(null);
+  const [editing, setEditing] = useState<FinancePayment | null>(null);
+  // A failed check (or an older server) counts as off: the server refuses the
+  // old receive by itself when the switch is on.
+  const access = useMoneyAccess();
+  const { userId } = useAuthUserId();
 
   const all = data ?? [];
   const groups = useMemo(() => {
@@ -138,6 +153,13 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
               key={p.id}
               p={p}
               onConfirm={() => setConfirming(p)}
+              confirmDisabled={access.isLoading && !access.errorUpdatedAt}
+              onEdit={
+                p.movement?.status === "returned" &&
+                p.movement.created_by === userId
+                  ? () => setEditing(p)
+                  : undefined
+              }
               onReject={() => setRejecting(p)}
               onCancel={() => setCancelling(p)}
               receiptPath={receiptsQ.data?.get(p.id) ?? null}
@@ -151,10 +173,25 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
         </div>
       )}
 
-      {confirming && (
-        <ConfirmReceiveDialog
-          payment={confirming}
-          onClose={() => setConfirming(null)}
+      {confirming &&
+        (access.data?.in_enabled ? (
+          <HoldPaymentDialog
+            payment={confirming}
+            receipts={<Receipts paths={confirming.receipt_paths} />}
+            onClose={() => setConfirming(null)}
+          />
+        ) : (
+          <ConfirmReceiveDialog
+            payment={confirming}
+            onClose={() => setConfirming(null)}
+          />
+        ))}
+      {editing?.movement && (
+        <EditHeldPaymentDialog
+          payment={editing}
+          movementId={editing.movement.id}
+          receipts={<Receipts paths={editing.receipt_paths} />}
+          onClose={() => setEditing(null)}
         />
       )}
       {issuing && (
@@ -210,6 +247,8 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
 function PaymentCard({
   p,
   onConfirm,
+  confirmDisabled,
+  onEdit,
   onReject,
   onCancel,
   receiptPath,
@@ -218,6 +257,9 @@ function PaymentCard({
 }: {
   p: FinancePayment;
   onConfirm: () => void;
+  confirmDisabled: boolean;
+  /** Set on a returned entry, for the person who sent it. */
+  onEdit?: () => void;
   onReject: () => void;
   onCancel: () => void;
   /** Cash receipt PDF given to the client, if issued. */
@@ -226,11 +268,14 @@ function PaymentCard({
   onOpenReceipt: (path: string) => void;
 }) {
   const st = STATUS[p.status];
+  const held = isOnHold(p.movement);
   const canConfirm =
-    p.status === "submitted" ||
-    ((p.status === "sent" || p.status === "seen") && p.method === "cash");
-  const canReject = p.status === "submitted";
-  const canCancel = p.status !== "received" && p.status !== "cancelled";
+    !held &&
+    (p.status === "submitted" ||
+      ((p.status === "sent" || p.status === "seen") && p.method === "cash"));
+  const canReject = !held && p.status === "submitted";
+  const canCancel =
+    !held && p.status !== "received" && p.status !== "cancelled";
   // handed_by is only set when the money was received in cash.
   const cashReceived = p.status === "received" && !!p.handed_by && !!p.income_id;
 
@@ -244,7 +289,9 @@ function PaymentCard({
             <span className="text-lg font-bold tabular-nums text-gray-900">
               {money(p.amount)} د.ل
             </span>
-            <Pill tone={st.tone}>{st.label}</Pill>
+            {/* On hold the payment is "submitted", receipt or not. */}
+            {!held && <Pill tone={st.tone}>{st.label}</Pill>}
+            {p.movement && <MoneyStatusPill status={p.movement.status} />}
             <Pill tone="gray">{METHOD_LABEL[p.method]}</Pill>
             {p.kind === "client" && <Pill tone="blue">دفعة من الزبون</Pill>}
           </div>
@@ -274,6 +321,11 @@ function PaymentCard({
               ملاحظة الزبون: {p.client_note}
             </div>
           )}
+          {held && p.movement?.reason && (
+            <div className="text-sm text-red-600">
+              ملاحظة المراجع: {p.movement.reason}
+            </div>
+          )}
           {p.reject_reason && (
             <div className="text-sm text-red-600">
               سبب الرفض: {p.reject_reason}
@@ -297,8 +349,19 @@ function PaymentCard({
                 إصدار إيصال الاستلام
               </Button>
             ))}
+          {onEdit && (
+            <Button size="sm" variant="primary-light" onClick={onEdit}>
+              <Pencil className="ml-1 h-4 w-4" />
+              تعديل
+            </Button>
+          )}
           {canConfirm && (
-            <Button size="sm" variant="success" onClick={onConfirm}>
+            <Button
+              size="sm"
+              variant="success"
+              onClick={onConfirm}
+              disabled={confirmDisabled}
+            >
               <CheckCircle2 className="ml-1 h-4 w-4" />
               تأكيد الاستلام
             </Button>
