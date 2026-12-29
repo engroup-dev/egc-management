@@ -1,0 +1,87 @@
+// Pure helpers for recording money (unit-tested in moneyHelpers.test.ts).
+import { ApiError } from "../../lib/apiError";
+
+export const MAX_MONEY_FILES = 6;
+export const MAX_MONEY_FILE_BYTES = 10 * 1024 * 1024;
+/** Accepted receipt types, with the extension each is stored under. */
+export const MONEY_FILE_TYPES: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "application/pdf": "pdf",
+};
+
+/**
+ * A typed amount as a number: Arabic-Indic and Persian digits, `,` `،` `٬`
+ * between groups of three, `٫` or `.` before the decimals. Null when empty,
+ * not above zero, over two decimals, or a separator is out of place ("25,50"
+ * is refused rather than read as 2550).
+ */
+export function parseAmount(text: string): number | null {
+  const s = text
+    .trim()
+    .replace(/[٠-٩۰-۹]/g, (d) => String(d.charCodeAt(0) & 0xf))
+    .replace(/[،٬]/g, ",")
+    .replace(/٫/g, ".");
+  if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d{0,2})?$/.test(s)) return null;
+  const n = Number(s.replace(/,/g, ""));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * Whether a failed send certainly saved nothing, so its uploads can go. A lost
+ * reply, a server error, a timeout or a 409 may mean the entry is there.
+ */
+export function shouldRemoveUploads(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 408 &&
+    error.status !== 409
+  );
+}
+
+/**
+ * The database's 409: the one-time key already made an entry with other values,
+ * or (on an edit) the version moved on. A storage 409 carries no code.
+ */
+export function isUsedKey(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === "23505";
+}
+
+const clean = (text: string | null | undefined) => text?.trim() || null;
+
+/**
+ * A resend with the same one-time key is answered with the first entry, and
+ * the server compares only kind, currency, amount, project and date. True when
+ * the rest of what was just sent is not what that entry holds.
+ */
+export function differsFromSent(
+  saved: { party_name: string | null; transfer_number: string | null; description: string | null; files: string[] },
+  sent: { partyName: string; transferNumber: string | null; description: string | null },
+  paths: string[],
+): boolean {
+  return (
+    clean(saved.party_name) !== clean(sent.partyName) ||
+    clean(saved.transfer_number) !== clean(sent.transferNumber) ||
+    clean(saved.description) !== clean(sent.description) ||
+    saved.files.join("\n") !== paths.join("\n")
+  );
+}
+
+/** Adds picked files to the list; the ones that can't be sent are left out and named. */
+export function pickFiles<T>(
+  current: T[],
+  picked: File[],
+): { files: (T | { file: File })[]; problem: string | null } {
+  const files: (T | { file: File })[] = [...current];
+  let problem: string | null = null;
+  for (const file of picked) {
+    if (!MONEY_FILE_TYPES[file.type]) problem = `«${file.name}»: الملفات المقبولة JPEG وPNG وWebP وPDF فقط`;
+    else if (file.size > MAX_MONEY_FILE_BYTES) problem = `«${file.name}»: أكبر من 10 م.ب`;
+    else if (files.length >= MAX_MONEY_FILES) problem = "أقصى عدد للملفات 6";
+    else files.push({ file });
+  }
+  return { files, problem };
+}

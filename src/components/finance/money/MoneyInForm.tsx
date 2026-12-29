@@ -1,0 +1,310 @@
+import { useId, useRef, useState } from "react";
+import Button from "../../ui/Button";
+import ConfirmDialog from "../../ui/ConfirmDialog";
+import { SearchableSelectField } from "../../ui/inputs/SearchableSelectField";
+import { Card, CardHeader, ErrorLine, Field, inputCls } from "../../performance/PerfUi";
+import {
+  checkDuplicates,
+  useMoneyProjects,
+  useSendMoney,
+  type MoneyCurrency,
+  type MoneyEdit,
+  type MoneyFile,
+  type MoneyInput,
+  type MoneyKind,
+  type MoneyMovement,
+} from "../../../hooks/finance/useMoney";
+import { isUsedKey, parseAmount } from "../../../hooks/finance/moneyHelpers";
+import { libyaToday } from "../../../hooks/finance/clientAppHelpers";
+import { saveErrorText } from "../../../utils/failedSave";
+import { MoneyFilesField } from "./MoneyFilesField";
+
+/** «غير معروف» is a choice; "" is nothing chosen yet. */
+const UNKNOWN = "unknown";
+
+type Sending = MoneyInput & { edit?: MoneyEdit };
+
+/**
+ * A new entry, or with `movement` the sender's correction of it. A new entry
+ * keeps one key from the moment the form opens until it is saved, so sending
+ * again after a lost reply can't record the money twice.
+ */
+export function MoneyInForm({
+  kind,
+  movement,
+  onSaved,
+  onConflict,
+  onCancel,
+}: {
+  kind: MoneyKind;
+  movement?: MoneyMovement;
+  /** An edit was saved. */
+  onSaved?: () => void;
+  /** The entry changed since the edit was opened; the list is refreshing. */
+  onConflict?: (message: string) => void;
+  onCancel?: () => void;
+}) {
+  const projects = useMoneyProjects();
+  const send = useSendMoney();
+  // Unique: during an edit a second, hidden form is on the page.
+  const id = useId();
+
+  const [clientKey, setClientKey] = useState(() => crypto.randomUUID());
+  const [amountText, setAmountText] = useState(movement ? String(movement.amount) : "");
+  const [currency, setCurrency] = useState<MoneyCurrency>(movement?.currency ?? "LYD");
+  const [project, setProject] = useState(movement ? (movement.project?.id ?? UNKNOWN) : "");
+  const [partyName, setPartyName] = useState(movement?.party_name ?? "");
+  const [transferNumber, setTransferNumber] = useState(movement?.transfer_number ?? "");
+  const [date, setDate] = useState(movement?.date ?? libyaToday());
+  const [description, setDescription] = useState(movement?.description ?? "");
+  const [files, setFiles] = useState<MoneyFile[]>(() => (movement?.files ?? []).map((path) => ({ path })));
+
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ text: string; warn: boolean } | null>(null);
+  const [duplicate, setDuplicate] = useState<{ input: Sending; title: string } | null>(null);
+  const [usedKey, setUsedKey] = useState<string | null>(null);
+
+  const amount = parseAmount(amountText);
+  const unknown = project === UNKNOWN;
+
+  const options = [
+    { value: UNKNOWN, label: "غير معروف" },
+    ...(projects.data ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.code})` })),
+  ];
+  // A project that closed since the entry was recorded may stay on it.
+  const own = movement?.project;
+  if (own && !options.some((o) => o.value === own.id)) {
+    options.push({ value: own.id, label: `${own.name} (${own.code})` });
+  }
+  const clientName =
+    projects.data?.find((p) => p.id === project)?.client_name ??
+    (own?.id === project ? movement?.client_name : null);
+
+  const problem = (): string | null => {
+    if (amount === null) return "اكتب مبلغاً أكبر من صفر، بخانتين عشريتين على الأكثر";
+    if (!project) return "اختر المشروع أو «غير معروف»";
+    if (!partyName.trim()) return kind === "cash" ? "اكتب اسم من سلّم المبلغ" : "اكتب اسم المحوّل";
+    if (!date) return "اكتب التاريخ";
+    if (date > libyaToday()) return "التاريخ لا يمكن أن يكون في المستقبل";
+    if (unknown && !description.trim()) return "اكتب ملاحظة عن مصدر المبلغ";
+    if (kind === "bank" && files.length === 0) return "إيصال التحويل مطلوب";
+    return null;
+  };
+
+  const reset = () => {
+    setClientKey(crypto.randomUUID());
+    setAmountText("");
+    setCurrency("LYD");
+    setProject("");
+    setPartyName("");
+    setTransferNumber("");
+    setDate(libyaToday());
+    setDescription("");
+    setFiles([]);
+  };
+
+  /** One send at a time, its failure shown on the form. */
+  const once = async (work: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError(null);
+    setSaved(null);
+    try {
+      await work();
+    } catch (e) {
+      const message = saveErrorText(e as Error);
+      if (!isUsedKey(e)) setError(message);
+      else if (movement) onConflict?.(message);
+      else setUsedKey(message);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+
+  const deliver = async (input: Sending) => {
+    const result = await send.mutateAsync(input);
+    if (input.edit) {
+      onSaved?.();
+      return;
+    }
+    setSaved(
+      result.differs
+        ? {
+            text: "حُفظت هذه الحركة من المحاولة الأولى بالبيانات السابقة. لتغييرها اضغط «تعديل» عليها في القائمة.",
+            warn: true,
+          }
+        : { text: "أُرسلت الحركة للمراجعة", warn: false },
+    );
+    reset();
+  };
+
+  const submit = (key: string) =>
+    once(async () => {
+      const wrong = problem();
+      if (wrong || amount === null) {
+        setError(wrong);
+        return;
+      }
+      const input: Sending = {
+        clientKey: key,
+        kind,
+        currency: kind === "bank" ? "LYD" : currency,
+        amount,
+        projectId: unknown ? null : project,
+        date,
+        partyName: partyName.trim(),
+        transferNumber: kind === "bank" ? transferNumber.trim() || null : null,
+        description: description.trim() || null,
+        files,
+        edit: movement && { id: movement.id, version: movement.version },
+      };
+      // After a lost reply the entry would match itself; the key covers it.
+      if (!send.mayBeSaved(input)) {
+        const found = await checkDuplicates(input);
+        const title = [
+          found.same_amount && "توجد حركة بنفس المبلغ والتاريخ",
+          found.same_transfer && "رقم الحوالة مسجّل من قبل",
+        ]
+          .filter(Boolean)
+          .join("، و");
+        if (title) {
+          setDuplicate({ input, title });
+          return;
+        }
+      }
+      await deliver(input);
+    });
+
+  return (
+    <Card className="max-w-xl">
+      <CardHeader title={movement ? "تعديل الحركة" : "حركة جديدة"} />
+      <fieldset disabled={busy} className="space-y-3 p-4">
+        <Field
+          label="المبلغ"
+          hint={amountText && amount === null ? "مبلغ غير صالح" : undefined}
+        >
+          <input
+            className={inputCls}
+            inputMode="decimal"
+            value={amountText}
+            onChange={(e) => setAmountText(e.target.value)}
+          />
+        </Field>
+
+        <div className="space-y-1">
+          <span className="block text-sm font-medium text-gray-700">العملة</span>
+          {kind === "bank" ? (
+            <p className="text-sm text-gray-900">د.ل</p>
+          ) : (
+            <div className="flex gap-4">
+              {(["LYD", "USD"] as const).map((c) => (
+                <label key={c} className="flex items-center gap-1 text-sm">
+                  <input type="radio" name={`${id}-currency`} checked={currency === c} onChange={() => setCurrency(c)} />
+                  {c === "LYD" ? "د.ل" : "$"}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-1">
+          <SearchableSelectField
+            id={`${id}-project`}
+            label="المشروع"
+            placeholder="اختر المشروع"
+            options={options}
+            value={project}
+            onChange={setProject}
+          />
+          {clientName && <p className="text-xs text-gray-600">الزبون: {clientName}</p>}
+          {projects.error && <ErrorLine error={new Error("تعذّر تحميل المشاريع")} />}
+        </div>
+
+        <Field label={kind === "cash" ? "سلّمها" : "اسم المحوّل"}>
+          <input className={inputCls} maxLength={200} value={partyName} onChange={(e) => setPartyName(e.target.value)} />
+        </Field>
+
+        {kind === "bank" && (
+          <Field label="رقم الحوالة (اختياري)">
+            <input
+              className={inputCls}
+              maxLength={100}
+              value={transferNumber}
+              onChange={(e) => setTransferNumber(e.target.value)}
+            />
+          </Field>
+        )}
+
+        <Field label="التاريخ">
+          <input type="date" className={inputCls} max={libyaToday()} value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+
+        {/* The bank form has no «البيان», but an unknown project needs one. */}
+        {(kind === "cash" || unknown || description || movement?.description) && (
+          <Field label="البيان" hint={unknown ? "مطلوب: ملاحظة عن مصدر المبلغ" : undefined}>
+            <textarea
+              className={inputCls}
+              rows={2}
+              maxLength={1000}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </Field>
+        )}
+
+        <MoneyFilesField value={files} onChange={setFiles} required={kind === "bank"} disabled={busy} />
+
+        {error && <ErrorLine error={new Error(error)} />}
+        {saved && (
+          <p
+            className={`rounded-lg px-3 py-2 text-sm ${saved.warn ? "bg-amber-50 text-amber-800" : "bg-green-50 text-green-800"}`}
+          >
+            {saved.text}
+          </p>
+        )}
+
+        <div className="flex gap-2">
+          <Button type="button" loading={busy} onClick={() => void submit(clientKey)}>
+            إرسال للمراجعة
+          </Button>
+          {onCancel && (
+            <Button type="button" variant="muted" onClick={onCancel}>
+              إلغاء
+            </Button>
+          )}
+        </div>
+      </fieldset>
+
+      <ConfirmDialog
+        open={!!duplicate}
+        title={duplicate?.title}
+        message="تأكد أنها ليست مسجّلة من قبل قبل الإرسال."
+        confirmLabel="إرسال على أي حال"
+        onCancel={() => setDuplicate(null)}
+        onConfirm={() => {
+          const input = duplicate?.input;
+          setDuplicate(null);
+          if (input) void once(() => deliver(input));
+        }}
+      />
+      <ConfirmDialog
+        open={usedKey !== null}
+        title="الحركة مسجّلة من قبل"
+        message={`${usedKey}. إرسال هذه القيم كحركة جديدة يضيف حركة ثانية.`}
+        confirmLabel="إرسال كحركة جديدة"
+        cancelLabel="رجوع"
+        onCancel={() => setUsedKey(null)}
+        onConfirm={() => {
+          setUsedKey(null);
+          const key = crypto.randomUUID();
+          setClientKey(key);
+          void submit(key);
+        }}
+      />
+    </Card>
+  );
+}
