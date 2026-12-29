@@ -27,13 +27,16 @@ export const formatWhen = (iso: string | null) => {
 };
 
 export type MoneyActionName = "accept" | "return" | "decline" | "undo";
+/** An action, or the reviewer's correction. */
+export type MoneySent = MoneyActionName | "edit";
 
 export type MoneyEvent = {
   action: string;
   actor_id: string | null;
 };
 
-const OUTCOME: Record<MoneyActionName, string> = {
+const OUTCOME: Record<MoneySent, string> = {
+  edit: "review_edited",
   accept: "accepted",
   return: "returned",
   decline: "declined",
@@ -45,7 +48,7 @@ const OUTCOME: Record<MoneyActionName, string> = {
  * sent by this person on that version, was applied.
  */
 export function outcomeWasApplied(
-  sent: { action: MoneyActionName; version: number },
+  sent: { action: MoneySent; version: number },
   now: { version: number; events: MoneyEvent[] },
   userId: string,
 ): boolean {

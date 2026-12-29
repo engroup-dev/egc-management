@@ -11,6 +11,7 @@ import {
   acceptMany,
   outcomeWasApplied,
   type MoneyActionName,
+  type MoneySent,
 } from "./moneyReviewHelpers";
 import type {
   MoneyCurrency,
@@ -130,25 +131,38 @@ export function useMoneyMovement(id: string | null) {
 }
 
 /**
- * Sends one action. When the reply is lost (no answer, or a server error),
- * the entry is read again before anything is called a failure.
+ * Sends a change to an entry. When the reply is lost (no answer, or a server
+ * error), the entry is read again before anything is called a failure.
  */
-async function runMoneyAction(v: MoneyAction, userId: string): Promise<void> {
+async function sendChecked(
+  send: () => Promise<unknown>,
+  sent: { action: MoneySent; id: string; version: number },
+  userId: string,
+): Promise<void> {
   try {
-    await api.post(`/money/movements/${v.id}/${v.action}`, {
-      version: v.version,
-      reason: v.reason,
-    });
+    await send();
   } catch (error) {
     if (error instanceof ApiError && error.status < 500) throw error;
     let now: MoneyMovementDetail;
     try {
-      now = await get<MoneyMovementDetail>(`/money/movements/${v.id}`);
+      now = await get<MoneyMovementDetail>(`/money/movements/${sent.id}`);
     } catch {
       throw new Error("لم يصل رد الخادم، أعد تحميل الحركة لمعرفة إن تم الإجراء");
     }
-    if (!outcomeWasApplied(v, now, userId)) throw error;
+    if (!outcomeWasApplied(sent, now, userId)) throw error;
   }
+}
+
+function runMoneyAction(v: MoneyAction, userId: string) {
+  return sendChecked(
+    () =>
+      api.post(`/money/movements/${v.id}/${v.action}`, {
+        version: v.version,
+        reason: v.reason,
+      }),
+    v,
+    userId,
+  );
 }
 
 /** The money pages, and the books an acceptance or its undo moves. */
@@ -185,6 +199,7 @@ export function useMoneyBulkAccept() {
 
 export function useMoneyReviewEdit() {
   const qc = useQueryClient();
+  const { user } = useAuth();
   return useMutation({
     mutationFn: ({
       id,
@@ -195,7 +210,12 @@ export function useMoneyReviewEdit() {
       project_id: string | null;
       date: string;
       description: string | null;
-    }) => api.put(`/money/movements/${id}`, body),
+    }) =>
+      sendChecked(
+        () => api.put(`/money/movements/${id}`, body),
+        { action: "edit", id, version: body.version },
+        user?.id ?? "",
+      ),
     onSettled: () => refreshMoney(qc),
   });
 }

@@ -471,158 +471,161 @@ function Detail({ id }: { id: string }) {
   };
 
   return (
-    <div className="space-y-4 rounded-xl border border-gray-200 bg-white p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-2xl font-bold tabular-nums text-gray-900">
-            {money(m.amount, m.currency)}
-          </span>
-          <MoneyStatusPill status={m.status} />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="primary-outline"
-            disabled={hasFiles && urls.isLoading}
-            onClick={() =>
-              printMovement(
-                m,
-                (urls.data ?? [])
-                  .filter((f) => !isPdf(f.path))
-                  .map((f) => f.url),
-              )
-            }
-          >
-            <Printer className="ml-1 h-4 w-4" />
-            طباعة
-          </Button>
-          {m.income_id && <PrintDepositButton incomeId={m.income_id} />}
-          {!own && m.status === "pending" && (
-            <>
+    <>
+      <div className="space-y-4 rounded-xl border border-gray-200 bg-white p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-2xl font-bold tabular-nums text-gray-900">
+              {money(m.amount, m.currency)}
+            </span>
+            <MoneyStatusPill status={m.status} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="primary-outline"
+              disabled={hasFiles && urls.isLoading}
+              onClick={() =>
+                printMovement(
+                  m,
+                  (urls.data ?? [])
+                    .filter((f) => !isPdf(f.path))
+                    .map((f) => f.url),
+                )
+              }
+            >
+              <Printer className="ml-1 h-4 w-4" />
+              طباعة
+            </Button>
+            {m.income_id && <PrintDepositButton incomeId={m.income_id} />}
+            {!own && m.status === "pending" && (
+              <>
+                <Button
+                  size="sm"
+                  variant="success"
+                  loading={action.isPending && action.variables?.action === "accept"}
+                  disabled={locked || !m.project}
+                  onClick={() => {
+                    edit.reset();
+                    action.mutate({ action: "accept", id, version: m.version });
+                  }}
+                >
+                  <Check className="ml-1 h-4 w-4" />
+                  قبول
+                </Button>
+                <Button
+                  size="sm"
+                  variant="warning"
+                  disabled={locked}
+                  onClick={() => ask("return")}
+                >
+                  <Undo2 className="ml-1 h-4 w-4" />
+                  إرجاع للتصحيح
+                </Button>
+              </>
+            )}
+            {!own && (m.status === "pending" || m.status === "returned") && (
               <Button
                 size="sm"
-                variant="success"
-                loading={action.isPending && action.variables?.action === "accept"}
-                disabled={locked || !m.project}
-                onClick={() => {
-                  edit.reset();
-                  action.mutate({ action: "accept", id, version: m.version });
-                }}
-              >
-                <Check className="ml-1 h-4 w-4" />
-                قبول
-              </Button>
-              <Button
-                size="sm"
-                variant="warning"
+                variant="error"
                 disabled={locked}
-                onClick={() => ask("return")}
+                onClick={() => ask("decline")}
               >
-                <Undo2 className="ml-1 h-4 w-4" />
-                إرجاع للتصحيح
+                <X className="ml-1 h-4 w-4" />
+                رفض
               </Button>
-            </>
-          )}
-          {!own && (m.status === "pending" || m.status === "returned") && (
-            <Button
-              size="sm"
-              variant="error"
-              disabled={locked}
-              onClick={() => ask("decline")}
-            >
-              <X className="ml-1 h-4 w-4" />
-              رفض
-            </Button>
-          )}
-          {!own && m.status === "accepted" && (
-            <Button
-              size="sm"
-              variant="error"
-              disabled={busy}
-              onClick={() => ask("undo")}
-            >
-              إلغاء القبول
-            </Button>
+            )}
+            {!own && m.status === "accepted" && (
+              <Button
+                size="sm"
+                variant="error"
+                disabled={busy}
+                onClick={() => ask("undo")}
+              >
+                إلغاء القبول
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {own && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            سجّلت هذه الحركة بنفسك، يراجعها شخص آخر
+          </p>
+        )}
+        {editable && !m.project && (
+          <p className="text-sm text-amber-700">حدد المشروع واحفظه قبل القبول.</p>
+        )}
+        <ErrorLine error={action.error ?? edit.error ?? entry.error} />
+
+        <div className="grid gap-2 rounded-lg bg-gray-50 p-3 text-sm sm:grid-cols-2">
+          <Info label="النوع" value={KIND_LABEL[m.kind]} />
+          <Info label="العملة" value={CURRENCY_LABEL[m.currency]} />
+          <Info
+            label="المشروع"
+            value={
+              m.project
+                ? `${m.project.name} (${m.project.code})`
+                : UNKNOWN_PROJECT
+            }
+          />
+          <Info label="الزبون" value={m.client_name} />
+          <Info
+            label={m.kind === "cash" ? "سلّمها" : "اسم المحوّل"}
+            value={m.party_name}
+          />
+          <Info label="رقم الحوالة" value={m.transfer_number} />
+          <Info label="التاريخ" value={m.date} />
+          <Info label="البيان" value={m.description} />
+          <Info label="سجّلها" value={m.created_by_name} />
+          <Info label="وقت التسجيل" value={formatWhen(m.created_at)} />
+          <Info label="آخر إرسال" value={formatWhen(m.submitted_at)} />
+          <Info label="راجعها" value={m.reviewed_by_name} />
+          <Info label="وقت المراجعة" value={formatWhen(m.reviewed_at)} />
+          <Info
+            label="المصدر"
+            value={m.client_payment_id ? "دفعة من تطبيق الزبائن" : null}
+          />
+          {m.reason && (
+            <div className="text-red-700 sm:col-span-2">السبب: {m.reason}</div>
           )}
         </div>
-      </div>
 
-      {own && (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-          سجّلت هذه الحركة بنفسك، يراجعها شخص آخر
-        </p>
-      )}
-      {editable && !m.project && (
-        <p className="text-sm text-amber-700">حدد المشروع واحفظه قبل القبول.</p>
-      )}
-      <ErrorLine error={action.error ?? edit.error ?? entry.error} />
-
-      <div className="grid gap-2 rounded-lg bg-gray-50 p-3 text-sm sm:grid-cols-2">
-        <Info label="النوع" value={KIND_LABEL[m.kind]} />
-        <Info label="العملة" value={CURRENCY_LABEL[m.currency]} />
-        <Info
-          label="المشروع"
-          value={
-            m.project
-              ? `${m.project.name} (${m.project.code})`
-              : UNKNOWN_PROJECT
-          }
-        />
-        <Info label="الزبون" value={m.client_name} />
-        <Info
-          label={m.kind === "cash" ? "سلّمها" : "اسم المحوّل"}
-          value={m.party_name}
-        />
-        <Info label="رقم الحوالة" value={m.transfer_number} />
-        <Info label="التاريخ" value={m.date} />
-        <Info label="البيان" value={m.description} />
-        <Info label="سجّلها" value={m.created_by_name} />
-        <Info label="وقت التسجيل" value={formatWhen(m.created_at)} />
-        <Info label="آخر إرسال" value={formatWhen(m.submitted_at)} />
-        <Info label="راجعها" value={m.reviewed_by_name} />
-        <Info label="وقت المراجعة" value={formatWhen(m.reviewed_at)} />
-        <Info
-          label="المصدر"
-          value={m.client_payment_id ? "دفعة من تطبيق الزبائن" : null}
-        />
-        {m.reason && (
-          <div className="text-red-700 sm:col-span-2">السبب: {m.reason}</div>
-        )}
-      </div>
-
-      {editable && (
-        <ReviewEdit
-          m={m}
-          form={form}
-          dirty={dirty}
-          saving={edit.isPending}
-          disabled={busy}
-          onChange={(patch) => setDraft({ ...form, ...patch })}
-          onRevert={() => setDraft(null)}
-          onSave={() => {
-            action.reset();
-            edit.mutate(
-              {
-                id,
-                version: form.base.version,
-                project_id: form.project_id || null,
-                date: form.date,
-                description: form.description.trim() || null,
-              },
-              {
-                onSuccess: () => setDraft(null),
-                onError: (e) => {
-                  if (isConflict(e)) setDraft(null);
+        {editable && (
+          <ReviewEdit
+            m={m}
+            form={form}
+            dirty={dirty}
+            saving={edit.isPending}
+            disabled={busy}
+            onChange={(patch) => setDraft({ ...form, ...patch })}
+            onRevert={() => setDraft(null)}
+            onSave={() => {
+              action.reset();
+              edit.mutate(
+                {
+                  id,
+                  version: form.base.version,
+                  project_id: form.project_id || null,
+                  date: form.date,
+                  description: form.description.trim() || null,
                 },
-              },
-            );
-          }}
-        />
-      )}
+                {
+                  onSuccess: () => setDraft(null),
+                  onError: (e) => {
+                    if (isConflict(e)) setDraft(null);
+                  },
+                },
+              );
+            }}
+          />
+        )}
 
-      <MoneyReceipts movement={m} />
-      <History m={m} />
+        <MoneyReceipts movement={m} />
+        <History m={m} />
+      </div>
 
+      {/* outside the panel: sticky would trap the dialog's z-index inside it */}
       {asking && (
         <ReasonDialog
           open
@@ -646,7 +649,7 @@ function Detail({ id }: { id: string }) {
           }
         />
       )}
-    </div>
+    </>
   );
 }
 

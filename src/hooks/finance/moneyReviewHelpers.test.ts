@@ -107,6 +107,14 @@ test("a lost reply counts as done only if the entry moved as asked, by me", () =
   assert.equal(outcomeWasApplied(sent, after("accepted", "other"), "me"), false);
   assert.equal(outcomeWasApplied(sent, after("pending", "me", 1), "me"), false);
   assert.equal(outcomeWasApplied(sent, after("accepted", "me", 3), "me"), false);
+  const edited = {
+    version: 2,
+    events: [{ action: "review_edited", actor_id: "me" }],
+  };
+  assert.equal(
+    outcomeWasApplied({ action: "edit", version: 1 }, edited, "me"),
+    true,
+  );
 });
 
 test("print escapes everything people typed", () => {
