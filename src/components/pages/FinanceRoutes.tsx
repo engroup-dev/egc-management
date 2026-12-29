@@ -1,4 +1,4 @@
-import { Routes, Route } from "react-router-dom";
+import { Navigate, Routes, Route } from "react-router-dom";
 import RequirePermission from "../auth/RequirePermission";
 import FinanceLayout from "../sidebar/FinanceLayout";
 import FinancePage from "../../pages/finance/FinancePage";
@@ -41,6 +41,8 @@ const FinanceRoutes = () => {
           element={<RequirePermission permission={FINANCE_SECTION_PERMISSIONS} />}
         >
           <Route index element={<FinancePage />} />
+          {/* The breadcrumb of the two money-in pages links here. */}
+          <Route path="money-in" element={<Navigate to="/finance" replace />} />
         </Route>
 
         {/* Money in. The keys keep one form's state out of the other. */}
