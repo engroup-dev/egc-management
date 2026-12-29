@@ -238,7 +238,7 @@ export function MoneyInForm({
       <fieldset disabled={busy} className="space-y-3 p-4">
         {canChangeKind(movement, access.data) && (
           <div className="space-y-1">
-            <span className="block text-sm font-medium text-gray-700">نوع الإيداع</span>
+            <span className="block text-sm font-medium text-gray-700">النوع</span>
             <div className="flex gap-4">
               {(["cash", "bank"] as const).map((k) => (
                 <label key={k} className="flex items-center gap-1 text-sm">

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MoneyInForm } from "../../../components/finance/money/MoneyInForm";
 import { MyMoneyEntries } from "../../../components/finance/money/MyMoneyEntries";
 import ConfirmDialog from "../../../components/ui/ConfirmDialog";
@@ -23,11 +23,16 @@ const Entry = ({ kind }: { kind: MoneyKind }) => {
   const [edit, setEdit] = useState({ busy: false, dirty: false });
   const [next, setNext] = useState<MoneyMovement | null>(null);
 
+  // The «تعديل» pressed is down in the list: bring the correction form into view.
+  const correction = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    correction.current?.scrollIntoView({ block: "start" });
+  }, [editing]);
+
   const show = (m: MoneyMovement | null) => {
     open.current = m && keyOf(m);
     setEditing(m);
     setEdit({ busy: false, dirty: false });
-    if (m) document.querySelector("main")?.scrollTo({ top: 0 });
   };
   // A late answer for a form since closed or replaced changes nothing here.
   const done = (key: string, text: string, failed = false) => {
@@ -67,30 +72,32 @@ const Entry = ({ kind }: { kind: MoneyKind }) => {
       </div>
 
       {editing && (
-        <MoneyInForm
-          key={keyOf(editing)}
-          kind={kind}
-          movement={editing}
-          onState={setEdit}
-          onSaved={(saved) =>
-            done(
-              keyOf(editing),
-              saved === kind
-                ? "حُفظ التعديل وأُرسل للمراجعة"
-                : `حُفظ التعديل وأُرسل للمراجعة، تجدها في صفحة «${TITLE[saved]}»`,
-            )
-          }
-          onConflict={(message, unanswered) =>
-            done(
-              keyOf(editing),
-              unanswered
-                ? `${message}. ربما حُفظ إرسال سابق، راجع الحركة في القائمة${access.data?.cash && access.data.bank ? "، أو في صفحة النوع الآخر إن غيّرته" : ""}.`
-                : `${message}. لم تُحفظ تعديلاتك الأخيرة، راجع الحركة في القائمة.`,
-              true,
-            )
-          }
-          onCancel={() => show(null)}
-        />
+        <div ref={correction} className="scroll-mt-20">
+          <MoneyInForm
+            key={keyOf(editing)}
+            kind={kind}
+            movement={editing}
+            onState={setEdit}
+            onSaved={(saved) =>
+              done(
+                keyOf(editing),
+                saved === kind
+                  ? "حُفظ التعديل وأُرسل للمراجعة"
+                  : `حُفظ التعديل وأُرسل للمراجعة، تجدها في صفحة «${TITLE[saved]}»`,
+              )
+            }
+            onConflict={(message, unanswered) =>
+              done(
+                keyOf(editing),
+                unanswered
+                  ? `${message}. ربما حُفظ إرسال سابق، راجع الحركة في القائمة${access.data?.cash && access.data.bank ? "، أو في صفحة النوع الآخر إن غيّرته" : ""}.`
+                  : `${message}. لم تُحفظ تعديلاتك الأخيرة، راجع الحركة في القائمة.`,
+                true,
+              )
+            }
+            onCancel={() => show(null)}
+          />
+        </div>
       )}
 
       <MyMoneyEntries kind={kind} onEdit={startEdit} editDisabled={!!editing && edit.busy} />
