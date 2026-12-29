@@ -165,7 +165,12 @@ async function sendChecked(
 export function findDuplicates(entries: MoneyMovement[]) {
   return findWarnings(entries, async (m) =>
     duplicateTitle(
-      await checkDuplicates({ ...m, transferNumber: m.transfer_number, edit: { id: m.id } }),
+      await checkDuplicates({
+        ...m,
+        projectId: m.project?.id ?? null,
+        transferNumber: m.transfer_number,
+        edit: { id: m.id },
+      }),
     ),
   );
 }

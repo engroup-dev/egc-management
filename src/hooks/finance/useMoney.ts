@@ -140,7 +140,7 @@ export function useMyMoney(kind: MoneyKind): UseQueryResult<MoneyMovement[]> {
 
 /** Whether a live entry looks like this one, other than `edit`, the entry itself. */
 export async function checkDuplicates(
-  input: Pick<MoneyInput, "kind" | "currency" | "amount" | "date" | "transferNumber"> & { edit?: { id: string } },
+  input: Pick<MoneyInput, "kind" | "currency" | "amount" | "projectId" | "date" | "transferNumber"> & { edit?: { id: string } },
 ): Promise<{ same_amount: boolean; same_transfer: boolean }> {
   const { data } = await api.get<{ data: { same_amount: boolean; same_transfer: boolean } }>(
     "/money/duplicates",
@@ -149,6 +149,9 @@ export async function checkDuplicates(
         kind: input.kind,
         currency: input.currency,
         amount: input.amount,
+        // Left out when unknown. Whoever holds only the client payments'
+        // permissions is refused without it.
+        project_id: input.projectId,
         date: input.date,
         transfer_number: input.transferNumber,
         except: input.edit?.id,

@@ -66,7 +66,7 @@ export function HoldPaymentDialog(
   return <PaymentEntryForm {...props} />;
 }
 
-type Sending = Omit<MoneyInput, "clientKey" | "projectId"> & {
+type Sending = Omit<MoneyInput, "clientKey"> & {
   edit?: MoneyEdit;
 };
 
@@ -78,8 +78,6 @@ const editOf = (
   ...input,
   // Only a new entry reads the key; an edit goes by id and version.
   clientKey: entry.id,
-  // A client payment's project never changes.
-  projectId: entry.project?.id ?? null,
 });
 
 /** One form: a new hold, or with `entry` the correction of a returned one. */
@@ -175,6 +173,8 @@ function PaymentEntryForm({
         description: description.trim() || null,
         files,
         kind: method,
+        // A client payment's project never changes.
+        projectId: entry?.project?.id ?? payment.project_id,
         currency: entry?.currency ?? (payment.currency as MoneyCurrency),
         edit: entry && { id: entry.id, version },
       };
