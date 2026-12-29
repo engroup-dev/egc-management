@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { testBuildProblems } from "./testBuildEnv";
+import { isTestBuildSwitch, testBuildProblems } from "./testBuildEnv";
 
 const good = {
   VITE_SUPABASE_URL: "https://test.supabase.invalid",
@@ -61,4 +61,13 @@ test("the real printing service is allowed when set explicitly", () => {
     testBuildProblems({ ...good, VITE_MANAGEMENT_API_URL: "https://pdf-service.engroup.ly" }),
     [],
   );
+});
+
+test("the switch is on for 1 only, and a mistyped value stops the build", () => {
+  assert.equal(isTestBuildSwitch("1"), true);
+  assert.equal(isTestBuildSwitch("1 "), true);
+  assert.equal(isTestBuildSwitch(undefined), false);
+  assert.equal(isTestBuildSwitch(""), false);
+  assert.equal(isTestBuildSwitch("0"), false);
+  assert.throws(() => isTestBuildSwitch("true"), /VITE_TEST_BUILD/);
 });

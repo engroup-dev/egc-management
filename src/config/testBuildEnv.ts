@@ -56,3 +56,14 @@ export function testBuildProblems(
 
   return problems;
 }
+
+/**
+ * The switch. A mistyped value must not quietly give a normal (production)
+ * build: cmd's `set VITE_TEST_BUILD=1 && ...` leaves a trailing space.
+ */
+export function isTestBuildSwitch(value: string | undefined): boolean {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "1") return true;
+  if (trimmed === "" || trimmed === "0") return false;
+  throw new Error(`VITE_TEST_BUILD="${value}" is not understood: use 1 for a test build, or leave it unset`);
+}

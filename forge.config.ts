@@ -9,6 +9,7 @@ import { PublisherGithub } from "@electron-forge/publisher-github";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
 import { MakerDMG } from "@electron-forge/maker-dmg";
 import path from "node:path";
+import { isTestBuildSwitch } from "./src/config/testBuildEnv";
 
 if (!process.env.CHOKIDAR_USEPOLLING) {
   process.env.CHOKIDAR_USEPOLLING = "true";
@@ -20,7 +21,7 @@ const isLinux = process.platform === "linux";
 
 // A test build (see .env.test.example) has its own identity everywhere the
 // installers would otherwise take the real app's, and publishes nowhere.
-const isTestBuild = process.env.VITE_TEST_BUILD === "1";
+const isTestBuild = isTestBuildSwitch(process.env.VITE_TEST_BUILD);
 const testLinuxOptions = {
   options: { name: "egc-test", productName: "EGC Test", bin: "egc-test" },
 };

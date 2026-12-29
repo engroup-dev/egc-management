@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import type { UserConfig } from "vite";
-import { testBuildProblems } from "./src/config/testBuildEnv";
+import { isTestBuildSwitch, testBuildProblems } from "./src/config/testBuildEnv";
 
 /**
  * Shared by the main and renderer Vite configs. The switch comes from the shell
@@ -11,7 +11,7 @@ import { testBuildProblems } from "./src/config/testBuildEnv";
  * anything left unset): only the shell and `.env.test`.
  */
 export function testBuildConfig(): UserConfig {
-  const isTestBuild = process.env.VITE_TEST_BUILD === "1";
+  const isTestBuild = isTestBuildSwitch(process.env.VITE_TEST_BUILD);
   const define = { __TEST_BUILD__: JSON.stringify(isTestBuild) };
   if (!isTestBuild) return { define };
 
