@@ -1,7 +1,8 @@
 /**
  * The address rule of a test build (VITE_TEST_BUILD=1): every server address
- * is set explicitly and none of them is production. Plain function, run by the
- * Vite configs before anything is built.
+ * is set explicitly and none of them is production. Plain functions, run by the
+ * Vite configs before anything is built and by the test build's main process
+ * on every request.
  */
 
 /** Addresses that fall back to production (or throw) when unset. */
@@ -16,21 +17,28 @@ const ADDRESSES = [
 /** Unset means off, so these are only checked when given. */
 const OPTIONAL_ADDRESSES = ["VITE_REVERB_URL"];
 
-// pdf-service.engroup.ly is deliberately not here: printing may be pointed at
-// the real one once the owner allows it, by setting it explicitly.
+// The real pdf-service is one of them: it stores every request, so the test
+// system runs its own copy.
 const PRODUCTION_HOSTS = [
   "api.engroup.ly",
   "files.engroup.ly",
+  "pdf-service.engroup.ly",
   "bhcprgzqhvnymthgtvtw.supabase.co",
   "102.203.200.52",
 ];
 
 function hostOf(address: string): string | null {
   try {
-    return new URL(address).hostname.replace(/\.$/, "") || null;
+    return new URL(address).hostname.toLowerCase().replace(/\.+$/, "") || null;
   } catch {
     return null;
   }
+}
+
+/** Whether an address (http, ws, ...) is on a production server. */
+export function isProductionAddress(address: string): boolean {
+  const host = hostOf(address);
+  return host !== null && PRODUCTION_HOSTS.includes(host);
 }
 
 /** What is wrong with a test build's environment; empty when it may be built. */
@@ -50,7 +58,7 @@ export function testBuildProblems(
 
     const host = hostOf(value);
     if (!host) problems.push(`${name} is not a full address (https://...)`);
-    else if (PRODUCTION_HOSTS.includes(host))
+    else if (isProductionAddress(value))
       problems.push(`${name} points at production (${host})`);
   }
 

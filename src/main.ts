@@ -1,8 +1,9 @@
-import { app, BrowserWindow, ipcMain, Notification, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Notification, session, shell } from "electron";
 import path from "node:path";
 import os from "node:os";
 import started from "electron-squirrel-startup";
 import { updateElectronApp } from "update-electron-app";
+import { isProductionAddress } from "./config/testBuildEnv";
 
 // The test build installs beside the real app: its own name and data folder
 // (otherwise both share the signed-in session and cache), set before ready.
@@ -17,9 +18,10 @@ if (app.isPackaged && !__TEST_BUILD__) {
 }
 
 ipcMain.handle("get-app-version", () => app.getVersion());
-ipcMain.handle("open-external", (_event, url: string) =>
-  shell.openExternal(url),
-);
+ipcMain.handle("open-external", (_event, url: string) => {
+  if (__TEST_BUILD__ && isProductionAddress(url)) return;
+  return shell.openExternal(url);
+});
 ipcMain.handle("get-system-info", () => ({
   platform: process.platform,
   osVersion: os.release(),
@@ -108,7 +110,17 @@ const createWindow = () => {
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
-app.on("ready", createWindow);
+app.on("ready", () => {
+  // Rows copied from production hold full production links (pictures,
+  // documents). A test build cancels every request to those servers,
+  // websockets and pop-up windows included.
+  if (__TEST_BUILD__) {
+    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+      callback({ cancel: isProductionAddress(details.url) });
+    });
+  }
+  createWindow();
+});
 
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits

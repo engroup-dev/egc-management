@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTestBuildSwitch, testBuildProblems } from "./testBuildEnv";
+import { isProductionAddress, isTestBuildSwitch, testBuildProblems } from "./testBuildEnv";
 
 const good = {
   VITE_SUPABASE_URL: "https://test.supabase.invalid",
@@ -56,11 +56,33 @@ test("an address without a scheme is refused", () => {
   ]);
 });
 
-test("the real printing service is allowed when set explicitly", () => {
+test("the real printing service is refused", () => {
   assert.deepEqual(
     testBuildProblems({ ...good, VITE_MANAGEMENT_API_URL: "https://pdf-service.engroup.ly" }),
-    [],
+    ["VITE_MANAGEMENT_API_URL points at production (pdf-service.engroup.ly)"],
   );
+});
+
+test("a production link is recognised however its host is written", () => {
+  for (const address of [
+    "https://bhcprgzqhvnymthgtvtw.supabase.co/storage/v1/object/public/a/b.jpg",
+    "https://someone@api.engroup.ly/x",
+    "https://FILES.ENGROUP.LY./x",
+    "https://pdf-service.engroup.ly:443/x",
+    "wss://api.engroup.ly/app/key",
+    "ws://102.203.200.52/",
+  ])
+    assert.equal(isProductionAddress(address), true, address);
+
+  for (const address of [
+    "https://api-staging.engroup.ly",
+    "https://api.engroup.ly@example.invalid/",
+    "https://example.invalid/?u=https://api.engroup.ly",
+    "file:///opt/app/index.html",
+    "http://localhost:5173/",
+    "not an address",
+  ])
+    assert.equal(isProductionAddress(address), false, address);
 });
 
 test("the switch is on for 1 only, and a mistyped value stops the build", () => {
