@@ -1,5 +1,8 @@
 /// <reference types="vite/client" />
 
+/** True in a test build (VITE_TEST_BUILD=1), set by vite.test-build.ts. */
+declare const __TEST_BUILD__: boolean;
+
 declare global {
   interface ImportMetaEnv {
     readonly VITE_SUPABASE_URL?: string;

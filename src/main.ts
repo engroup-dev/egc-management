@@ -4,7 +4,15 @@ import os from "node:os";
 import started from "electron-squirrel-startup";
 import { updateElectronApp } from "update-electron-app";
 
-if (app.isPackaged) {
+// The test build installs beside the real app: its own name and data folder
+// (otherwise both share the signed-in session and cache), set before ready.
+if (__TEST_BUILD__) {
+  app.setName("EGC Test");
+  app.setPath("userData", path.join(app.getPath("appData"), "EGC Test"));
+}
+
+// Never in a test build: it would replace itself with the production app.
+if (app.isPackaged && !__TEST_BUILD__) {
   updateElectronApp();
 }
 
@@ -28,7 +36,11 @@ let mainWindow: BrowserWindow | null = null;
 // Windows only shows notifications for an app with an AppUserModelID; this
 // is the one the Squirrel installer registers for this app.
 if (process.platform === "win32" && app.isPackaged) {
-  app.setAppUserModelId("com.squirrel.egc-management.egc-management");
+  app.setAppUserModelId(
+    __TEST_BUILD__
+      ? "com.squirrel.egc_test.egc-test"
+      : "com.squirrel.egc-management.egc-management",
+  );
 }
 
 ipcMain.handle("window-is-focused", () => mainWindow?.isFocused() ?? false);

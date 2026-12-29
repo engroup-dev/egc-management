@@ -1,0 +1,64 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { testBuildProblems } from "./testBuildEnv";
+
+const good = {
+  VITE_SUPABASE_URL: "https://test.supabase.invalid",
+  VITE_SUPABASE_ANON_KEY: "anon",
+  VITE_API_URL: "https://api-staging.engroup.ly",
+  VITE_FILES_API_URL: "https://files.invalid",
+  VITE_MANAGEMENT_API_URL: "https://pdf.invalid",
+  VITE_LOGS_API_URL: "https://logs.invalid",
+};
+
+test("a full set of test addresses passes", () => {
+  assert.deepEqual(testBuildProblems(good), []);
+});
+
+test("every unset variable is named", () => {
+  assert.deepEqual(
+    testBuildProblems({}),
+    [
+      "VITE_SUPABASE_URL",
+      "VITE_API_URL",
+      "VITE_FILES_API_URL",
+      "VITE_MANAGEMENT_API_URL",
+      "VITE_LOGS_API_URL",
+      "VITE_SUPABASE_ANON_KEY",
+    ].map((name) => `${name} is not set`),
+  );
+});
+
+test("blank counts as unset", () => {
+  assert.deepEqual(testBuildProblems({ ...good, VITE_API_URL: "  " }), [
+    "VITE_API_URL is not set",
+  ]);
+});
+
+test("production addresses are refused", () => {
+  for (const [name, value] of [
+    ["VITE_API_URL", "https://api.engroup.ly"],
+    ["VITE_API_URL", "https://API.engroup.ly./"],
+    ["VITE_FILES_API_URL", "https://files.engroup.ly"],
+    ["VITE_SUPABASE_URL", "https://bhcprgzqhvnymthgtvtw.supabase.co"],
+    ["VITE_LOGS_API_URL", "http://102.203.200.52"],
+    ["VITE_REVERB_URL", "wss://api.engroup.ly"],
+  ]) {
+    const problems = testBuildProblems({ ...good, [name]: value });
+    assert.equal(problems.length, 1, `${name}=${value}`);
+    assert.match(problems[0], new RegExp(`^${name} points at production`));
+  }
+});
+
+test("an address without a scheme is refused", () => {
+  assert.deepEqual(testBuildProblems({ ...good, VITE_API_URL: "api.engroup.ly" }), [
+    "VITE_API_URL is not a full address (https://...)",
+  ]);
+});
+
+test("the real printing service is allowed when set explicitly", () => {
+  assert.deepEqual(
+    testBuildProblems({ ...good, VITE_MANAGEMENT_API_URL: "https://pdf-service.engroup.ly" }),
+    [],
+  );
+});
