@@ -17,7 +17,7 @@ import {
   type HoldAttempt,
 } from "../../hooks/finance/useClientApp";
 import { libyaToday } from "../../hooks/finance/clientAppHelpers";
-import { parseAmount } from "../../hooks/finance/moneyHelpers";
+import { isUsedKey, parseAmount } from "../../hooks/finance/moneyHelpers";
 import {
   useSendMoney,
   type MoneyFile,
@@ -136,7 +136,10 @@ function PaymentEntryForm({
             );
           } else if (saved.differs) {
             setNotSaved(
-              "حُفظت هذه الدفعة من المحاولة الأولى بالبيانات السابقة، لا بما أرسلته الآن. إن كانت خاطئة فاطلب من المراجع إرجاعها لتعدّلها.",
+              "حُفظت هذه الدفعة من المحاولة الأولى بالبيانات السابقة، لا بما أرسلته الآن. " +
+                (saved.status === "accepted"
+                  ? "وقد قُبلت، فإن كانت خاطئة فاطلب من المراجع إلغاء قبولها."
+                  : "إن كانت خاطئة فاطلب من المراجع إرجاعها لتعدّلها."),
             );
           } else onClose();
         }, failed);
@@ -259,6 +262,26 @@ function PaymentEntryForm({
         )}
 
         <ErrorLine error={hold.error ?? send.error} />
+        {attempt && isUsedKey(hold.error) && (
+          <div className="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <p>
+              هذه المحاولة مسجّلة من قبل ببيانات أخرى. إن كانت السابقة قد رُفضت
+              فأرسل هذه كحركة جديدة.
+            </p>
+            <Button
+              size="sm"
+              variant="warning"
+              disabled={!valid || busy}
+              onClick={() => {
+                // The attempt outlives the dialog, so the new key does too.
+                attempt.clientKey = crypto.randomUUID();
+                submit();
+              }}
+            >
+              إرسال كحركة جديدة
+            </Button>
+          </div>
+        )}
         {notSaved && (
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
             {notSaved}

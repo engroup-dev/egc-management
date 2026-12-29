@@ -7,11 +7,15 @@ import { useCan } from "../../hooks/permissions/useCan";
 const FinancePage = () => {
   const { can: hasFinanceSection } = useCan("view_finance_section");
   const { can: canViewPayments } = useCan("view_payments");
+  const showPending = hasFinanceSection && canViewPayments;
   const { count: pendingContractorPaymentsCount } =
-    usePendingContractorPaymentsCount(canViewPayments);
-  const { count: pendingOrdersCount } = usePendingOrdersCount(canViewPayments);
+    usePendingContractorPaymentsCount(showPending);
+  const { count: pendingOrdersCount } = usePendingOrdersCount(showPending);
 
-  const trackingBadgeCount = pendingContractorPaymentsCount + pendingOrdersCount;
+  // A disabled query still hands back what it has cached.
+  const trackingBadgeCount = showPending
+    ? pendingContractorPaymentsCount + pendingOrdersCount
+    : 0;
 
   const menuItems = financeItemsFor(hasFinanceSection).filter(
     (item) => item.showInMenuGrid !== false,
