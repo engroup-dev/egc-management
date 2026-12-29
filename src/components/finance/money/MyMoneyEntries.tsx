@@ -11,9 +11,12 @@ import { MoneyStatusPill } from "./MoneyStatusPill";
 export function MyMoneyEntries({
   kind,
   onEdit,
+  editDisabled,
 }: {
   kind: MoneyKind;
   onEdit: (movement: MoneyMovement) => void;
+  /** While an edit is sending. */
+  editDisabled?: boolean;
 }) {
   const { data, isLoading, error } = useMyMoney(kind);
 
@@ -24,7 +27,7 @@ export function MyMoneyEntries({
       {isLoading ? (
         <Loading />
       ) : data?.length ? (
-        data.map((m) => <Entry key={m.id} movement={m} onEdit={() => onEdit(m)} />)
+        data.map((m) => <Entry key={m.id} movement={m} onEdit={() => onEdit(m)} editDisabled={editDisabled} />)
       ) : (
         data && <Empty icon={Wallet} title="لا توجد حركات بعد" />
       )}
@@ -32,7 +35,15 @@ export function MyMoneyEntries({
   );
 }
 
-function Entry({ movement: m, onEdit }: { movement: MoneyMovement; onEdit: () => void }) {
+function Entry({
+  movement: m,
+  onEdit,
+  editDisabled,
+}: {
+  movement: MoneyMovement;
+  onEdit: () => void;
+  editDisabled?: boolean;
+}) {
   // Links are signed only when asked for: the list can hold 100 entries.
   const [showFiles, setShowFiles] = useState(false);
   const files = m.files.length + m.client_receipts.length;
@@ -70,7 +81,7 @@ function Entry({ movement: m, onEdit }: { movement: MoneyMovement; onEdit: () =>
           </Button>
         )}
         {(m.status === "pending" || m.status === "returned") && (
-          <Button type="button" variant="primary-outline" size="xs" onClick={onEdit}>
+          <Button type="button" variant="primary-outline" size="xs" disabled={editDisabled} onClick={onEdit}>
             تعديل
           </Button>
         )}

@@ -18,7 +18,7 @@ import { amountToArabicWords } from "../../utils/arabicNumberToWords";
 import { getUserData } from "../../lib/userStorage";
 import { bookProjectQueryOptions } from "../projects/useBookProjects";
 import { differsFromHeld, pairSignedUrls } from "./clientAppHelpers";
-import { shouldRemoveUploads } from "./moneyHelpers";
+import { newSendMemory, rememberFailure, type SendMemory } from "./moneyHelpers";
 import {
   uploadMoneyFiles,
   type MoneyFile,
@@ -535,16 +535,14 @@ export function useReceivePayment() {
  * One hold, from the first press of send until it is saved: the dialog may be
  * closed and opened again in between.
  */
-export interface HoldAttempt {
+export interface HoldAttempt extends SendMemory {
   /** The server makes one entry however often this is sent. */
   clientKey: string;
-  /** Files already uploaded, so a retry sends the same ones. */
-  stored: Map<File, string>;
 }
 
 export const newHoldAttempt = (): HoldAttempt => ({
   clientKey: crypto.randomUUID(),
-  stored: new Map(),
+  ...newSendMemory(),
 });
 
 export interface HoldPaymentInput {
@@ -568,6 +566,7 @@ export function useHoldPayment() {
   return useMutation({
     mutationFn: async (v: HoldPaymentInput) => {
       const { stored, clientKey } = v.attempt;
+      let sending = false;
       try {
         const paths: string[] = [];
         for (const item of v.files) {
@@ -582,6 +581,7 @@ export function useHoldPayment() {
           }
           paths.push(path);
         }
+        sending = true;
         const { data } = await api.post<{ data: MoneyMovement }>(
           `/client-app/payments/${v.paymentId}/hold`,
           {
@@ -599,11 +599,10 @@ export function useHoldPayment() {
         return { ...data, differs: differsFromHeld(data, v, paths) };
       } catch (e) {
         // Kept when the server may have saved the entry with them.
-        if (shouldRemoveUploads(e) && stored.size > 0) {
-          const mine = [...stored.values()];
-          stored.clear();
+        const unused = rememberFailure(v.attempt, clientKey, e, sending);
+        if (unused.length > 0) {
           await api
-            .delete("/storage/money-files", { body: { paths: mine } })
+            .delete("/storage/money-files", { body: { paths: unused } })
             .catch((): void => undefined);
         }
         throw e;

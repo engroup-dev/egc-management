@@ -50,6 +50,42 @@ export function isUsedKey(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === "23505";
 }
 
+/** What a form keeps between sends of one entry. */
+export interface SendMemory {
+  /** Files already uploaded, so pressing send again doesn't upload them again. */
+  stored: Map<File, string>;
+  /** `sendCore` of each send that left and got no reply. */
+  unanswered: Set<string>;
+}
+
+export const newSendMemory = (): SendMemory => ({ stored: new Map(), unanswered: new Set() });
+
+/** What the server's resend check compares, plus the one-time key. */
+export function sendCore(v: {
+  clientKey: string;
+  kind: string;
+  currency: string;
+  amount: number;
+  projectId: string | null;
+  date: string;
+}): string {
+  return JSON.stringify([v.clientKey, v.kind, v.currency, v.amount, v.projectId, v.date]);
+}
+
+/**
+ * Records a failed send and returns the uploads to delete. `sent` is false
+ * when an upload failed, so the entry never left. Once any send may have been
+ * saved, nothing is deleted or forgotten, whatever refuses the next one.
+ */
+export function rememberFailure(memory: SendMemory, core: string, error: unknown, sent: boolean): string[] {
+  const noReply = !(error instanceof ApiError) || error.status >= 500 || error.status === 408;
+  if (sent && noReply) memory.unanswered.add(core);
+  if (memory.unanswered.size > 0 || !shouldRemoveUploads(error)) return [];
+  const paths = [...memory.stored.values()];
+  memory.stored.clear();
+  return paths;
+}
+
 const clean = (text: string | null | undefined) => text?.trim() || null;
 
 /**

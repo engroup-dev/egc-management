@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { MoneyInForm } from "../../../components/finance/money/MoneyInForm";
 import { MyMoneyEntries } from "../../../components/finance/money/MyMoneyEntries";
+import ConfirmDialog from "../../../components/ui/ConfirmDialog";
 import { Card, ErrorLine, Loading, PageShell } from "../../../components/performance/PerfUi";
 import { useMoneyAccess, type MoneyKind, type MoneyMovement } from "../../../hooks/finance/useMoney";
 import { saveErrorText } from "../../../utils/failedSave";
@@ -10,14 +11,35 @@ const TITLE: Record<MoneyKind, string> = {
   bank: "إيداع مصرفي",
 };
 
+const keyOf = (m: MoneyMovement) => `${m.id}-${m.version}`;
+
 const Entry = ({ kind }: { kind: MoneyKind }) => {
   const access = useMoneyAccess();
   const [editing, setEditing] = useState<MoneyMovement | null>(null);
   const [notice, setNotice] = useState<{ text: string; failed: boolean } | null>(null);
 
-  const done = (text: string, failed = false) => {
-    setEditing(null);
+  /** The open edit, as sends that finish later know it. */
+  const open = useRef<string | null>(null);
+  const [edit, setEdit] = useState({ busy: false, dirty: false });
+  const [next, setNext] = useState<MoneyMovement | null>(null);
+
+  const show = (m: MoneyMovement | null) => {
+    open.current = m && keyOf(m);
+    setEditing(m);
+    setEdit({ busy: false, dirty: false });
+    if (m) document.querySelector("main")?.scrollTo({ top: 0 });
+  };
+  // A late answer for a form since closed or replaced changes nothing here.
+  const done = (key: string, text: string, failed = false) => {
+    if (open.current !== key) return;
+    show(null);
     setNotice({ text, failed });
+  };
+  const startEdit = (m: MoneyMovement) => {
+    if (open.current === keyOf(m)) return;
+    setNotice(null);
+    if (editing && edit.dirty) setNext(m);
+    else show(m);
   };
 
   return (
@@ -46,21 +68,36 @@ const Entry = ({ kind }: { kind: MoneyKind }) => {
 
       {editing && (
         <MoneyInForm
-          key={`${editing.id}-${editing.version}`}
+          key={keyOf(editing)}
           kind={kind}
           movement={editing}
-          onSaved={() => done("حُفظ التعديل وأُرسل للمراجعة")}
-          onConflict={(message) => done(`${message}. لم تُحفظ تعديلاتك الأخيرة، راجع الحركة في القائمة.`, true)}
-          onCancel={() => setEditing(null)}
+          onState={setEdit}
+          onSaved={() => done(keyOf(editing), "حُفظ التعديل وأُرسل للمراجعة")}
+          onConflict={(message, unanswered) =>
+            done(
+              keyOf(editing),
+              unanswered
+                ? `${message}. ربما حُفظ إرسال سابق، راجع الحركة في القائمة.`
+                : `${message}. لم تُحفظ تعديلاتك الأخيرة، راجع الحركة في القائمة.`,
+              true,
+            )
+          }
+          onCancel={() => show(null)}
         />
       )}
 
-      <MyMoneyEntries
-        kind={kind}
-        onEdit={(m) => {
-          setNotice(null);
-          setEditing(m);
-          document.querySelector("main")?.scrollTo({ top: 0 });
+      <MyMoneyEntries kind={kind} onEdit={startEdit} editDisabled={!!editing && edit.busy} />
+
+      <ConfirmDialog
+        open={!!next}
+        title="تعديلاتك لم تُحفظ"
+        message="فتح حركة أخرى يتجاهل ما عدّلته في الحركة المفتوحة."
+        confirmLabel="تجاهل وفتح"
+        cancelLabel="رجوع"
+        onCancel={() => setNext(null)}
+        onConfirm={() => {
+          show(next);
+          setNext(null);
         }}
       />
     </PageShell>

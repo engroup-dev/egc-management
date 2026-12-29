@@ -4,8 +4,10 @@ import { ApiError } from "../../lib/apiError";
 import {
   differsFromSent,
   isUsedKey,
+  newSendMemory,
   parseAmount,
   pickFiles,
+  rememberFailure,
   shouldRemoveUploads,
 } from "./moneyHelpers";
 
@@ -54,4 +56,36 @@ test("takes only the accepted types, up to 10 MB, six at most", () => {
   const picked = pickFiles(five, [file("image/png"), file("image/png")]);
   assert.equal(picked.files.length, 6);
   assert.ok(picked.problem);
+});
+
+test("a lost reply keeps the uploads, whatever refuses the retry", () => {
+  const memory = newSendMemory();
+  const file = {} as File;
+  memory.stored.set(file, "u/1.pdf");
+  assert.deepEqual(rememberFailure(memory, "a", new Error("تعذر الاتصال بالخادم"), true), []);
+  assert.deepEqual(rememberFailure(memory, "a", new ApiError("Too Many Attempts.", 429), true), []);
+  assert.equal(memory.stored.get(file), "u/1.pdf");
+  assert.equal(memory.unanswered.has("a"), true);
+  assert.equal(memory.unanswered.has("b"), false);
+});
+
+test("a definite refusal gives back the uploads to remove", () => {
+  const memory = newSendMemory();
+  memory.stored.set({} as File, "u/1.pdf");
+  assert.deepEqual(rememberFailure(memory, "a", new ApiError("x", 422), true), ["u/1.pdf"]);
+  assert.equal(memory.stored.size, 0);
+  assert.equal(memory.unanswered.size, 0);
+});
+
+test("only a send that left and got no reply may be saved", () => {
+  const memory = newSendMemory();
+  memory.stored.set({} as File, "u/1.pdf");
+  // The upload itself failed: the entry was never sent.
+  rememberFailure(memory, "a", new Error("x"), false);
+  // An answer, even «already used», is not a lost reply.
+  rememberFailure(memory, "a", new ApiError("x", 409, undefined, "23505"), true);
+  assert.equal(memory.unanswered.size, 0);
+  assert.equal(memory.stored.size, 1);
+  for (const status of [408, 500, 502]) rememberFailure(memory, `s${status}`, new ApiError("x", status), true);
+  assert.equal(memory.unanswered.size, 3);
 });

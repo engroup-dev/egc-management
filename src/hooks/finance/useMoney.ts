@@ -3,7 +3,14 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tan
 import { api } from "../../lib/apiClient";
 import { getAuthUserId } from "../../lib/authUser";
 import { pairSignedUrls } from "./clientAppHelpers";
-import { differsFromSent, MONEY_FILE_TYPES, shouldRemoveUploads } from "./moneyHelpers";
+import {
+  differsFromSent,
+  MONEY_FILE_TYPES,
+  newSendMemory,
+  rememberFailure,
+  sendCore,
+  shouldRemoveUploads,
+} from "./moneyHelpers";
 import type { Tone } from "../../components/performance/PerfUi";
 
 // =====================================================================
@@ -193,12 +200,7 @@ export async function uploadMoneyFiles(
  */
 export function useSendMoney() {
   const qc = useQueryClient();
-  const stored = useRef(new Map<File, string>());
-  /** The send whose reply never came, if any. */
-  const unsure = useRef<string | null>(null);
-  // What the server's resend check compares, plus the key.
-  const core = (v: MoneyInput) =>
-    JSON.stringify([v.clientKey, v.kind, v.currency, v.amount, v.projectId, v.date]);
+  const memory = useRef(newSendMemory());
 
   const mutation = useMutation({
     // Offline, fail at once and say so; "online" would hold the send, silent.
@@ -212,10 +214,10 @@ export function useSendMoney() {
             paths.push(item.path);
             continue;
           }
-          let path = stored.current.get(item.file);
+          let path = memory.current.stored.get(item.file);
           if (!path) {
             path = (await uploadMoneyFiles([item])).paths[0];
-            stored.current.set(item.file, path);
+            memory.current.stored.set(item.file, path);
           }
           paths.push(path);
         }
@@ -244,27 +246,17 @@ export function useSendMoney() {
         // `differs`: a resend answered with the first, older entry.
         return { ...data, differs: differsFromSent(data, input, paths) };
       } catch (error) {
-        if (shouldRemoveUploads(error)) {
-          // Only what this form uploaded: never a file the entry already had.
-          const mine: string[] = [];
-          for (const item of input.files) {
-            if ("path" in item) continue;
-            const path = stored.current.get(item.file);
-            if (path) mine.push(path);
-            stored.current.delete(item.file);
-          }
-          await removeMoneyFiles(mine);
-        } else if (sending) {
-          unsure.current = core(input);
-        }
+        // Only what this form uploaded is in `stored`: never a file the entry already had.
+        await removeMoneyFiles(rememberFailure(memory.current, sendCore(input), error, sending));
         throw error;
       }
     },
-    onSuccess: () => {
-      unsure.current = null;
-      stored.current.clear();
+    onSuccess: (data) => {
+      // An older entry answered: the key is taken and the form keeps its files.
+      if (data.differs) return;
+      memory.current.stored.clear();
+      memory.current.unanswered.clear();
     },
-    // Also after a failure: the entry may be there all the same.
     // Not awaited: offline, the refetches would hold back the error.
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["money"] });
@@ -274,7 +266,9 @@ export function useSendMoney() {
   return {
     ...mutation,
     /** True when these values may already be saved, so they would match themselves. */
-    mayBeSaved: (input: MoneyInput) => unsure.current === core(input),
+    mayBeSaved: (input: MoneyInput) => memory.current.unanswered.has(sendCore(input)),
+    /** True while any send's reply never came. */
+    hasUnanswered: () => memory.current.unanswered.size > 0,
   };
 }
 

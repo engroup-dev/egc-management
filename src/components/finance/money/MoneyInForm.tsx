@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Button from "../../ui/Button";
 import ConfirmDialog from "../../ui/ConfirmDialog";
 import { SearchableSelectField } from "../../ui/inputs/SearchableSelectField";
@@ -18,6 +18,7 @@ import { isUsedKey, parseAmount } from "../../../hooks/finance/moneyHelpers";
 import { libyaToday } from "../../../hooks/finance/clientAppHelpers";
 import { saveErrorText } from "../../../utils/failedSave";
 import { MoneyFilesField } from "./MoneyFilesField";
+import { MoneyReceipts } from "./MoneyReceipts";
 
 /** «غير معروف» is a choice; "" is nothing chosen yet. */
 const UNKNOWN = "unknown";
@@ -35,14 +36,17 @@ export function MoneyInForm({
   onSaved,
   onConflict,
   onCancel,
+  onState,
 }: {
   kind: MoneyKind;
   movement?: MoneyMovement;
   /** An edit was saved. */
   onSaved?: () => void;
   /** The entry changed since the edit was opened; the list is refreshing. */
-  onConflict?: (message: string) => void;
+  onConflict?: (message: string, unanswered: boolean) => void;
   onCancel?: () => void;
+  /** What replacing an edit would lose; pass a stable function. */
+  onState?: (state: { busy: boolean; dirty: boolean }) => void;
 }) {
   const projects = useMoneyProjects();
   const send = useSendMoney();
@@ -62,9 +66,30 @@ export function MoneyInForm({
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<{ text: string; warn: boolean } | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<{ input: Sending; title: string } | null>(null);
   const [usedKey, setUsedKey] = useState<string | null>(null);
+  /** A resend answered with the first entry, not with what is typed here. */
+  const [older, setOlder] = useState(false);
+  const [unanswered, setUnanswered] = useState(false);
+
+  // A client's payment: its project and currency stay, and the receipt the
+  // client sent is enough for a bank entry.
+  const linked = !!movement?.client_payment_id;
+  const receiptNeeded = kind === "bank" && !movement?.client_receipts.length;
+
+  const dirty =
+    !!movement &&
+    (unanswered ||
+      amountText !== String(movement.amount) ||
+      currency !== movement.currency ||
+      project !== (movement.project?.id ?? UNKNOWN) ||
+      partyName !== (movement.party_name ?? "") ||
+      transferNumber !== (movement.transfer_number ?? "") ||
+      date !== movement.date ||
+      description !== (movement.description ?? "") ||
+      files.map((x) => ("path" in x ? x.path : x.file.name)).join("\n") !== movement.files.join("\n"));
+  useEffect(() => onState?.({ busy, dirty }), [onState, busy, dirty]);
 
   const amount = parseAmount(amountText);
   const unknown = project === UNKNOWN;
@@ -89,7 +114,7 @@ export function MoneyInForm({
     if (!date) return "اكتب التاريخ";
     if (date > libyaToday()) return "التاريخ لا يمكن أن يكون في المستقبل";
     if (unknown && !description.trim()) return "اكتب ملاحظة عن مصدر المبلغ";
-    if (kind === "bank" && files.length === 0) return "إيصال التحويل مطلوب";
+    if (receiptNeeded && files.length === 0) return "إيصال التحويل مطلوب";
     return null;
   };
 
@@ -112,14 +137,17 @@ export function MoneyInForm({
     setBusy(true);
     setError(null);
     setSaved(null);
+    // Read before the send: its own lost reply isn't an earlier one.
+    const lostBefore = send.hasUnanswered();
     try {
       await work();
     } catch (e) {
       const message = saveErrorText(e as Error);
       if (!isUsedKey(e)) setError(message);
-      else if (movement) onConflict?.(message);
+      else if (movement) onConflict?.(message, lostBefore);
       else setUsedKey(message);
     } finally {
+      setUnanswered(send.hasUnanswered());
       inFlight.current = false;
       setBusy(false);
     }
@@ -131,15 +159,19 @@ export function MoneyInForm({
       onSaved?.();
       return;
     }
-    setSaved(
-      result.differs
-        ? {
-            text: "حُفظت هذه الحركة من المحاولة الأولى بالبيانات السابقة. لتغييرها اضغط «تعديل» عليها في القائمة.",
-            warn: true,
-          }
-        : { text: "أُرسلت الحركة للمراجعة", warn: false },
-    );
+    // Keep what was typed: it may be another handover, not a correction.
+    if (result.differs) {
+      setOlder(true);
+      return;
+    }
+    setSaved("أُرسلت الحركة للمراجعة");
     reset();
+  };
+
+  const sendAsNew = () => {
+    const key = crypto.randomUUID();
+    setClientKey(key);
+    void submit(key);
   };
 
   const submit = (key: string) =>
@@ -197,8 +229,8 @@ export function MoneyInForm({
 
         <div className="space-y-1">
           <span className="block text-sm font-medium text-gray-700">العملة</span>
-          {kind === "bank" ? (
-            <p className="text-sm text-gray-900">د.ل</p>
+          {kind === "bank" || linked ? (
+            <p className="text-sm text-gray-900">{currency === "USD" ? "$" : "د.ل"}</p>
           ) : (
             <div className="flex gap-4">
               {(["LYD", "USD"] as const).map((c) => (
@@ -212,15 +244,22 @@ export function MoneyInForm({
         </div>
 
         <div className="space-y-1">
-          <SearchableSelectField
-            id={`${id}-project`}
-            label="المشروع"
-            placeholder="اختر المشروع"
-            options={options}
-            loading={projects.isLoading}
-            value={project}
-            onChange={setProject}
-          />
+          {linked ? (
+            <>
+              <span className="block text-sm font-medium text-gray-700">المشروع</span>
+              <p className="text-sm text-gray-900">{own ? `${own.name} (${own.code})` : "غير معروف"}</p>
+            </>
+          ) : (
+            <SearchableSelectField
+              id={`${id}-project`}
+              label="المشروع"
+              placeholder="اختر المشروع"
+              options={options}
+              loading={projects.isLoading}
+              value={project}
+              onChange={setProject}
+            />
+          )}
           {clientName && <p className="text-xs text-gray-600">الزبون: {clientName}</p>}
           {projects.error && <ErrorLine error={new Error("تعذّر تحميل المشاريع")} />}
         </div>
@@ -258,16 +297,16 @@ export function MoneyInForm({
         )}
 
         {/* Keyed: a sent entry takes its file warning with it. */}
-        <MoneyFilesField key={clientKey} value={files} onChange={setFiles} required={kind === "bank"} disabled={busy} />
+        <MoneyFilesField key={clientKey} value={files} onChange={setFiles} required={receiptNeeded} disabled={busy} />
+        {!!movement?.client_receipts.length && (
+          <div className="space-y-1">
+            <span className="block text-sm font-medium text-gray-700">إيصال الزبون</span>
+            <MoneyReceipts movement={{ ...movement, files: [] }} />
+          </div>
+        )}
 
         {error && <ErrorLine error={new Error(error)} />}
-        {saved && (
-          <p
-            className={`rounded-lg px-3 py-2 text-sm ${saved.warn ? "bg-amber-50 text-amber-800" : "bg-green-50 text-green-800"}`}
-          >
-            {saved.text}
-          </p>
-        )}
+        {saved && <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">{saved}</p>}
 
         <div className="flex gap-2">
           <Button type="button" loading={busy} onClick={() => void submit(clientKey)}>
@@ -302,9 +341,19 @@ export function MoneyInForm({
         onCancel={() => setUsedKey(null)}
         onConfirm={() => {
           setUsedKey(null);
-          const key = crypto.randomUUID();
-          setClientKey(key);
-          void submit(key);
+          sendAsNew();
+        }}
+      />
+      <ConfirmDialog
+        open={older}
+        title="حُفظت المحاولة الأولى ببياناتها السابقة"
+        message="لم يُحفظ ما كتبته الآن. إن كانت هذه حركة أخرى (تسليم منفصل) فأرسلها كحركة منفصلة. وإن كانت تصحيحاً للأولى فاضغط «رجوع» ثم «تعديل» عليها في القائمة."
+        confirmLabel="إرسال كحركة منفصلة"
+        cancelLabel="رجوع"
+        onCancel={() => setOlder(false)}
+        onConfirm={() => {
+          setOlder(false);
+          sendAsNew();
         }}
       />
     </Card>
