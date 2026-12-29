@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../../lib/apiError";
 import {
+  amountForKind,
   canChangeKind,
   differsFromSent,
   duplicateTitle,
@@ -148,4 +149,22 @@ test("cash and bank can be switched only on one's own correction, with both perm
   assert.equal(canChangeKind(own, undefined), false);
   assert.equal(canChangeKind(undefined, both), false);
   assert.equal(canChangeKind({ client_payment_id: "c" }, both), false);
+});
+
+test("a dollar amount never becomes dinars when cash is switched to bank", () => {
+  const cash = { amountText: "500", currency: "USD", dollars: null } as const;
+  const bank = amountForKind(cash, "bank");
+  assert.deepEqual(bank, { amountText: "", currency: "LYD", dollars: "500" });
+  assert.deepEqual(amountForKind(bank, "cash"), cash);
+  assert.deepEqual(amountForKind({ ...bank, amountText: "2500" }, "cash"), {
+    amountText: "2500",
+    currency: "LYD",
+    dollars: null,
+  });
+});
+
+test("a dinar amount stays through a switch of kind", () => {
+  const v = { amountText: "500", currency: "LYD", dollars: null } as const;
+  assert.deepEqual(amountForKind(v, "bank"), v);
+  assert.deepEqual(amountForKind(v, "cash"), v);
 });

@@ -16,7 +16,7 @@ import {
   type MoneyMovement,
   type MoneyStatus,
 } from "../../../hooks/finance/useMoney";
-import { canChangeKind, duplicateTitle, isUsedKey, parseAmount, sendOutcome } from "../../../hooks/finance/moneyHelpers";
+import { amountForKind, canChangeKind, duplicateTitle, isUsedKey, parseAmount, sendOutcome } from "../../../hooks/finance/moneyHelpers";
 import { KIND_LABEL } from "../../../hooks/finance/moneyReviewHelpers";
 import { libyaToday } from "../../../hooks/finance/clientAppHelpers";
 import { saveErrorText } from "../../../utils/failedSave";
@@ -31,8 +31,8 @@ const UNKNOWN = "unknown";
 const ANSWER = {
   sent: "أُرسلت الحركة للمراجعة",
   returned:
-    "سبق إرسال هذه الحركة وأرجعها المراجع، ولم يُرسل شيء جديد. تحتاج إلى تصحيح: اضغط «تعديل» عليها في القائمة.",
-  accepted: "سبق قبول هذه الحركة، ولم يُرسل شيء جديد.",
+    "الحركة مُرجعة للتصحيح. وصلت من قبل وأرجعها المراجع. اضغط «تعديل» عليها في القائمة وصحّحها.",
+  accepted: "سبق قبول هذه الحركة. وصلت من قبل وقبلها المراجع. لم يُرسل شيء الآن.",
 };
 
 type Sending = MoneyInput & { edit?: MoneyEdit };
@@ -70,6 +70,8 @@ export function MoneyInForm({
   const [kind, setKind] = useState<MoneyKind>(movement?.kind ?? pageKind);
   const [amountText, setAmountText] = useState(movement ? String(movement.amount) : "");
   const [currency, setCurrency] = useState<MoneyCurrency>(movement?.currency ?? "LYD");
+  /** The dollar amount that switching to bank cleared. */
+  const [dollars, setDollars] = useState<string | null>(null);
   const [project, setProject] = useState(movement ? (movement.project?.id ?? UNKNOWN) : "");
   const [partyName, setPartyName] = useState(movement?.party_name ?? "");
   const [transferNumber, setTransferNumber] = useState(movement?.transfer_number ?? "");
@@ -90,8 +92,6 @@ export function MoneyInForm({
   // A client's payment: its project and currency stay, and the receipt the
   // client sent is enough for a bank entry.
   const linked = !!movement?.client_payment_id;
-  // Bank is LYD only; what was chosen for cash comes back with cash.
-  const sentCurrency = kind === "bank" ? "LYD" : currency;
   const receiptNeeded = kind === "bank" && !movement?.client_receipts.length;
 
   const dirty =
@@ -133,6 +133,14 @@ export function MoneyInForm({
     if (unknown && !description.trim()) return "اكتب ملاحظة عن مصدر المبلغ";
     if (receiptNeeded && files.length === 0) return "إيصال التحويل مطلوب";
     return null;
+  };
+
+  const changeKind = (to: MoneyKind) => {
+    const next = amountForKind({ amountText, currency, dollars }, to);
+    setKind(to);
+    setAmountText(next.amountText);
+    setCurrency(next.currency);
+    setDollars(next.dollars);
   };
 
   const reset = () => {
@@ -203,7 +211,7 @@ export function MoneyInForm({
       const input: Sending = {
         clientKey: key,
         kind,
-        currency: sentCurrency,
+        currency: kind === "bank" ? "LYD" : currency,
         amount,
         projectId: unknown ? null : project,
         date,
@@ -230,11 +238,11 @@ export function MoneyInForm({
       <fieldset disabled={busy} className="space-y-3 p-4">
         {canChangeKind(movement, access.data) && (
           <div className="space-y-1">
-            <span className="block text-sm font-medium text-gray-700">النوع</span>
+            <span className="block text-sm font-medium text-gray-700">نوع الإيداع</span>
             <div className="flex gap-4">
               {(["cash", "bank"] as const).map((k) => (
                 <label key={k} className="flex items-center gap-1 text-sm">
-                  <input type="radio" name={`${id}-kind`} checked={kind === k} onChange={() => setKind(k)} />
+                  <input type="radio" name={`${id}-kind`} checked={kind === k} onChange={() => changeKind(k)} />
                   {KIND_LABEL[k]}
                 </label>
               ))}
@@ -257,7 +265,7 @@ export function MoneyInForm({
         <div className="space-y-1">
           <span className="block text-sm font-medium text-gray-700">العملة</span>
           {kind === "bank" || linked ? (
-            <p className="text-sm text-gray-900">{sentCurrency === "USD" ? "$" : "د.ل"}</p>
+            <p className="text-sm text-gray-900">{currency === "USD" ? "$" : "د.ل"}</p>
           ) : (
             <div className="flex gap-4">
               {(["LYD", "USD"] as const).map((c) => (
@@ -268,8 +276,8 @@ export function MoneyInForm({
               ))}
             </div>
           )}
-          {sentCurrency !== currency && (
-            <p className="text-xs text-amber-700">المصرفي بالدينار فقط، والمبلغ مكتوب بالدولار: اكتبه بالدينار.</p>
+          {kind === "bank" && dollars !== null && (
+            <p className="text-xs text-amber-700">الحركة كانت بالدولار، والمصرفي بالدينار فقط: اكتب المبلغ بالدينار.</p>
           )}
         </div>
 

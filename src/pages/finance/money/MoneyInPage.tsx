@@ -77,7 +77,7 @@ const Entry = ({ kind }: { kind: MoneyKind }) => {
               keyOf(editing),
               saved === kind
                 ? "حُفظ التعديل وأُرسل للمراجعة"
-                : `حُفظ التعديل وأُرسل للمراجعة، وانتقلت الحركة إلى صفحة «${TITLE[saved]}»`,
+                : `حُفظ التعديل وأُرسل للمراجعة، تجدها في صفحة «${TITLE[saved]}»`,
             )
           }
           onConflict={(message, unanswered) =>

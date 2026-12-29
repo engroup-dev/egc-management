@@ -152,6 +152,26 @@ export function canChangeKind(
   return !!movement && !movement.client_payment_id && !!access?.cash && !!access.bank;
 }
 
+/** The amount in a correction; `dollars` is what a switch to bank set aside. */
+export interface TypedAmount {
+  amountText: string;
+  currency: "LYD" | "USD";
+  dollars: string | null;
+}
+
+/**
+ * Bank is LYD only, so a dollar amount is cleared, never read as dinars. Back
+ * to cash it returns, unless a dinar amount was typed since: that stays LYD.
+ */
+export function amountForKind(v: TypedAmount, kind: "cash" | "bank"): TypedAmount {
+  if (kind === "bank") {
+    return v.currency === "USD" ? { amountText: "", currency: "LYD", dollars: v.amountText } : v;
+  }
+  return v.dollars !== null && !v.amountText.trim()
+    ? { amountText: v.dollars, currency: "USD", dollars: null }
+    : { ...v, dollars: null };
+}
+
 /** Adds picked files to the list; the ones that can't be sent are left out and named. */
 export function pickFiles<T>(
   current: T[],
