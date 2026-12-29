@@ -8,6 +8,7 @@ import {
   parseAmount,
   pickFiles,
   rememberFailure,
+  sendCore,
   shouldRemoveUploads,
 } from "./moneyHelpers";
 
@@ -88,4 +89,14 @@ test("only a send that left and got no reply may be saved", () => {
   assert.equal(memory.stored.size, 1);
   for (const status of [408, 500, 502]) rememberFailure(memory, `s${status}`, new ApiError("x", status), true);
   assert.equal(memory.unanswered.size, 3);
+});
+
+test("a send is the same one while key, kind, currency, amount, project and date are", () => {
+  const v = { clientKey: "k", kind: "cash", currency: "LYD", amount: 10, projectId: "p", date: "2026-12-29" };
+  const core = sendCore(v);
+  const changed = { clientKey: "k2", kind: "bank", currency: "USD", amount: 11, projectId: null, date: "2026-12-28" };
+  for (const [field, value] of Object.entries(changed)) {
+    assert.notEqual(sendCore({ ...v, [field]: value }), core, field);
+  }
+  assert.equal(sendCore({ ...v, partyName: "x", description: "y", files: [1] } as typeof v), core);
 });

@@ -564,6 +564,8 @@ export interface HoldPaymentInput {
 export function useHoldPayment() {
   const qc = useQueryClient();
   return useMutation({
+    // Offline, fail at once and say so: the dialog can't be closed while busy.
+    networkMode: "always",
     mutationFn: async (v: HoldPaymentInput) => {
       const { stored, clientKey } = v.attempt;
       let sending = false;
