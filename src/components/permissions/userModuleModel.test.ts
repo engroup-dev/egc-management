@@ -37,3 +37,19 @@ test("inventory permissions classify as view and edit", () => {
   assert.equal(classifyPermissionAction(view, ops), "view");
   assert.equal(classifyPermissionAction(manage, ops), "edit");
 });
+
+test("money permissions are finance actions with Arabic labels, not gates", () => {
+  const finance = MODULE_DEFINITIONS.find((m) => m.id === "finance");
+  assert.ok(finance);
+  for (const [name, label] of [
+    ["money_in_cash", "إيداع نقدي"],
+    ["money_in_bank", "إيداع مصرفي"],
+    ["money_review", "مراجعة الحركات المالية"],
+  ]) {
+    // An English description and the "Project" area, so no fallback can pass this.
+    const permission = row(name, "Money movements");
+    assert.equal(resolveModuleForPermission(permission), "finance");
+    assert.equal(getPermissionShortLabel(permission), label);
+    assert.notEqual(classifyPermissionAction(permission, finance), "gate");
+  }
+});

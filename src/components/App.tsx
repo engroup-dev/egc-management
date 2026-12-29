@@ -26,6 +26,7 @@ import ShopsRoutes from "./pages/ShopsRoutes";
 import ExecutionManagementRoutes from "./pages/ExecutionManagementRoutes";
 import TasksRoutes from "./pages/TasksRoutes";
 import RequirePermission from "./auth/RequirePermission";
+import { FINANCE_SECTION_PERMISSIONS } from "../config/navigation/finance";
 import NotificationsPage from "../pages/notifications/NotificationsPage";
 import NotificationSettingsPage from "../pages/profile/NotificationSettingsPage";
 import BackgroundPrefetch from "./providers/BackgroundPrefetch";
@@ -126,7 +127,7 @@ const AppRouter = () => {
               <Route path="/projects/*" element={<ProjectsRoutes />} />
 
               <Route
-                element={<RequirePermission permission="view_finance_section" />}
+                element={<RequirePermission permission={FINANCE_SECTION_PERMISSIONS} />}
               >
                 <Route path="/finance/*" element={<FinanceRoutes />} />
               </Route>

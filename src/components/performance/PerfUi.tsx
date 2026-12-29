@@ -51,7 +51,7 @@ export function CardHeader({ title, hint, extra }: { title: string; hint?: strin
   );
 }
 
-type Tone = "gray" | "green" | "red" | "amber" | "blue";
+export type Tone = "gray" | "green" | "red" | "amber" | "blue";
 const TONE_TEXT: Record<Tone, string> = {
   gray: "text-gray-900",
   green: "text-green-700",

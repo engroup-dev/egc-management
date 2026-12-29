@@ -262,6 +262,9 @@ const EXPLICIT_MODULE_BY_PERMISSION: Record<string, ModuleId> = {
   print_project_expense_range: "finance",
   create_agreement_payment: "finance",
   create_penalty: "finance",
+  money_in_cash: "finance",
+  money_in_bank: "finance",
+  money_review: "finance",
 
   // HR
   view_hr_section: "hr",
@@ -402,6 +405,9 @@ const SHORT_PERMISSION_LABELS: Record<string, string> = {
   print_project_expense_range: "طباعة تقارير المصروفات",
   create_agreement_payment: "تسجيل دفعة اتفاقية",
   create_penalty: "تسجيل غرامة مالية",
+  money_in_cash: "إيداع نقدي",
+  money_in_bank: "إيداع مصرفي",
+  money_review: "مراجعة الحركات المالية",
   view_finance_logs: "سجلات الحركات المالية",
 
   // Projects
