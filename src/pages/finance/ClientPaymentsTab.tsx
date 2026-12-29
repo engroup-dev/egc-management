@@ -111,8 +111,8 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
   // No answer yet, offline included. After a failure the old screens stay.
   const checking = access.isPending && !access.errorUpdatedAt;
 
-  // The switch was turned on after the old dialog's access answer.
   const refreshPayments = useRefreshClientPayments();
+  // The switch was turned on after the old dialog's access answer.
   const [pressAgain, setPressAgain] = useState(false);
 
   /** After a refused receive: true when the switch turned out to be on. */

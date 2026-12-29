@@ -8,6 +8,7 @@ import {
   inputCls,
   selectCls,
 } from "../../components/performance/PerfUi";
+import { saveErrorText } from "../../utils/failedSave";
 import { DuplicateDialog } from "../../components/finance/money/DuplicateDialog";
 import { MoneyFilesField } from "../../components/finance/money/MoneyFilesField";
 import {
@@ -196,7 +197,7 @@ function PaymentEntryForm({
             return;
           }
         } catch (e) {
-          setCheckError(e);
+          setCheckError(new Error(saveErrorText(e as Error)));
           return;
         }
       }
