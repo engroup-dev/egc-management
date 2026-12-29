@@ -32,13 +32,19 @@ import {
   useClientPayments,
   useReceivePayment,
   useReceiptUrls,
+  useRefreshClientPayments,
   useRejectPayment,
   type FinancePayment,
   type HoldAttempt,
   type PaymentMethod,
   type PaymentStatus,
 } from "../../hooks/finance/useClientApp";
-import { isOnHold, libyaToday } from "../../hooks/finance/clientAppHelpers";
+import {
+  canConfirmPayment,
+  isOnHold,
+  libyaToday,
+} from "../../hooks/finance/clientAppHelpers";
+import { isRefusal } from "../../hooks/finance/moneyHelpers";
 import { useMoneyAccess } from "../../hooks/finance/useMoney";
 import { useAuthUserId } from "../../lib/authUser";
 import { ReceiptGallery } from "../../components/finance/money/ReceiptGallery";
@@ -105,7 +111,24 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
   // No answer yet, offline included. After a failure the old screens stay.
   const checking = access.isPending && !access.errorUpdatedAt;
 
+  // The switch was turned on after the old dialog's access answer.
+  const refreshPayments = useRefreshClientPayments();
+  const [pressAgain, setPressAgain] = useState(false);
+
+  /** After a refused receive: true when the switch turned out to be on. */
+  const switchedOn = async () => {
+    const on = !!(await access.refetch()).data?.in_enabled;
+    if (on) {
+      // The payment itself may have changed too.
+      refreshPayments();
+      setConfirming(null);
+      setPressAgain(true);
+    }
+    return on;
+  };
+
   const confirm = (payment: FinancePayment) => {
+    setPressAgain(false);
     let hold: HoldAttempt | null = null;
     if (access.data?.in_enabled) {
       hold = attempts.current.get(payment.id) ?? newHoldAttempt();
@@ -139,6 +162,12 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
   return (
     <div className="space-y-3">
       <ErrorLine error={error ?? cancel.error ?? openErr} />
+      {pressAgain && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          لم يُسجَّل شيء بهذه المحاولة: أصبح الاستلام يمر بمراجعة المالية. اضغط
+          «تأكيد الاستلام» مرة أخرى لإرسال الدفعة للمراجعة.
+        </p>
+      )}
       <SegTabs<Tab>
         value={tab}
         onChange={setTab}
@@ -168,6 +197,7 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
               key={p.id}
               p={p}
               onConfirm={() => confirm(p)}
+              moneyInOn={!!access.data?.in_enabled}
               confirmDisabled={checking}
               onEdit={
                 p.movement?.status === "returned" &&
@@ -200,6 +230,7 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
         ) : (
           <ConfirmReceiveDialog
             payment={confirming.payment}
+            switchedOn={switchedOn}
             onClose={() => setConfirming(null)}
           />
         ))}
@@ -264,6 +295,7 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
 function PaymentCard({
   p,
   onConfirm,
+  moneyInOn,
   confirmDisabled,
   onEdit,
   onReject,
@@ -274,6 +306,8 @@ function PaymentCard({
 }: {
   p: FinancePayment;
   onConfirm: () => void;
+  /** The money_in switch: confirming sends the payment to review. */
+  moneyInOn: boolean;
   confirmDisabled: boolean;
   /** Set on a returned entry, for the person who sent it. */
   onEdit?: () => void;
@@ -288,10 +322,7 @@ function PaymentCard({
   const held = isOnHold(p.movement);
   // While an entry is active, show what was typed into it.
   const entry = p.movement?.status === "declined" ? null : p.movement;
-  const canConfirm =
-    !held &&
-    (p.status === "submitted" ||
-      ((p.status === "sent" || p.status === "seen") && p.method === "cash"));
+  const canConfirm = canConfirmPayment(p, moneyInOn);
   const canReject = !held && p.status === "submitted";
   const canCancel =
     !held && p.status !== "received" && p.status !== "cancelled";
@@ -425,9 +456,12 @@ function Receipts({ paths }: { paths: string[] }) {
  */
 function ConfirmReceiveDialog({
   payment,
+  switchedOn,
   onClose,
 }: {
   payment: FinancePayment;
+  /** Asked after a refusal; when true the tab has closed this dialog. */
+  switchedOn: () => Promise<boolean>;
   onClose: () => void;
 }) {
   const receive = useReceivePayment();
@@ -505,6 +539,9 @@ function ConfirmReceiveDialog({
       }
       onClose();
     } catch (e) {
+      // The switch may have come on since the dialog opened: then the refusal
+      // points at the wrong page. Any other refusal keeps its reason here.
+      if (isRefusal(e) && (await switchedOn())) return;
       setErr(e);
     } finally {
       setBusy(false);

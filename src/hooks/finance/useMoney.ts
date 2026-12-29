@@ -5,6 +5,7 @@ import { getAuthUserId } from "../../lib/authUser";
 import { pairSignedUrls } from "./clientAppHelpers";
 import {
   differsFromSent,
+  isRefusal,
   MONEY_FILE_TYPES,
   newSendMemory,
   rememberFailure,
@@ -36,7 +37,7 @@ export interface MoneyMovement {
   party_name: string | null;
   transfer_number: string | null;
   description: string | null;
-  /** Why it was returned, declined or undone. */
+  /** Why it was returned or declined. Why it was undone is only in the history. */
   reason: string | null;
   /** Paths in the money-files bucket. */
   files: string[];
@@ -83,6 +84,8 @@ export function useMoneyAccess(): UseQueryResult<MoneyAccess> {
     queryKey: ["money", "access"],
     queryFn: async () =>
       (await api.get<{ data: MoneyAccess }>("/money/access")).data,
+    // An older server, or no permission: the same answer every time.
+    retry: (failures, error) => !isRefusal(error) && failures < 2,
   });
 }
 

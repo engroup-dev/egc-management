@@ -45,6 +45,19 @@ export function isOnHold(movement: { status: MoneyStatus } | null | undefined): 
   return movement?.status === "pending" || movement?.status === "returned";
 }
 
+/**
+ * Whether finance can press «تأكيد الاستلام». A bank request the client sent no
+ * receipt for only when that sends it to review, where finance attaches one.
+ */
+export function canConfirmPayment(
+  p: { status: string; method: "cash" | "bank"; movement?: { status: MoneyStatus } | null },
+  moneyInOn: boolean,
+): boolean {
+  if (isOnHold(p.movement)) return false;
+  if (p.status === "submitted") return true;
+  return (p.status === "sent" || p.status === "seen") && (p.method === "cash" || moneyInOn);
+}
+
 const clean = (text: string | null) => text?.trim() || null;
 
 /**

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  canConfirmPayment,
   libyaToday,
   pairSignedUrls,
   isOnHold,
@@ -101,5 +102,26 @@ test("a resend answered with the first entry is told apart by any field", () => 
       true,
       JSON.stringify(change),
     );
+  }
+});
+
+test("a bank request without a receipt can be confirmed only when that goes to review", () => {
+  for (const status of ["sent", "seen"]) {
+    assert.equal(canConfirmPayment({ status, method: "bank" }, false), false);
+    assert.equal(canConfirmPayment({ status, method: "bank" }, true), true);
+    assert.equal(canConfirmPayment({ status, method: "cash" }, false), true);
+  }
+});
+
+test("confirming needs an open payment that is not already on hold", () => {
+  for (const on of [false, true]) {
+    for (const method of ["cash", "bank"] as const) {
+      assert.equal(canConfirmPayment({ status: "submitted", method }, on), true);
+      for (const status of ["received", "rejected", "cancelled"]) {
+        assert.equal(canConfirmPayment({ status, method }, on), false);
+      }
+      assert.equal(canConfirmPayment({ status: "submitted", method, movement: { status: "returned" } }, on), false);
+      assert.equal(canConfirmPayment({ status: "submitted", method, movement: { status: "declined" } }, on), true);
+    }
   }
 });

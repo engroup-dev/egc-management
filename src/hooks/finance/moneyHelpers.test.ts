@@ -5,6 +5,7 @@ import {
   differsFromSent,
   duplicateTitle,
   holdCore,
+  isRefusal,
   isUsedKey,
   newSendMemory,
   parseAmount,
@@ -119,4 +120,9 @@ test("a hold resent after a lost reply skips the check only with the same values
   assert.equal(memory.unanswered.has(holdCore("k", { ...v })), true);
   assert.equal(memory.unanswered.has(holdCore("k", { ...v, amount: 200 })), false);
   assert.equal(memory.unanswered.has(holdCore("k2", v)), false);
+});
+
+test("only an answered 4xx is a refusal", () => {
+  for (const status of [403, 404, 422]) assert.equal(isRefusal(new ApiError("x", status)), true);
+  for (const e of [new ApiError("x", 500), new Error("تعذر الاتصال بالخادم"), null]) assert.equal(isRefusal(e), false);
 });

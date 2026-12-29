@@ -28,6 +28,11 @@ export function parseAmount(text: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/** The server answered and said no, so asking the same again changes nothing. */
+export function isRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
 /**
  * Whether a failed send certainly saved nothing, so its uploads can go. A lost
  * reply, a server error, a timeout or a 409 may mean the entry is there.
