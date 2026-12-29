@@ -702,8 +702,9 @@ export function useBookProject(projectId: string) {
   };
 
   const addIncome = async (incomeData: ProjectIncomeFormValues) => {
+    // No page-wide loading or error here: TreasuryProjectPage would unmount
+    // the form, and with it the message saying why the income was refused.
     try {
-      setMutating(true);
       setMutationError(null);
 
       if (!user?.id) {
@@ -868,11 +869,8 @@ export function useBookProject(projectId: string) {
 
       return { data, error: null };
     } catch (err) {
-      const error = err as PostgrestError;
-      setMutationError(error);
-      return { data: null, error };
+      return { data: null, error: err as PostgrestError };
     } finally {
-      setMutating(false);
       refreshProjectMoney(queryClient);
     }
   };
