@@ -61,12 +61,6 @@ export function onApiUnauthorized(listener: () => void): () => void {
   };
 }
 
-/**
- * Client for the EGC Laravel API (egc-api), which is taking over from direct
- * Supabase queries one module at a time. Every request carries the user's
- * Supabase access token, or with API_AUTH the API's own token; the API runs
- * its queries as that user, so the same RLS rules apply.
- */
 type Query = Record<string, string | number | boolean | null | undefined>;
 
 type RequestOptions = {
@@ -165,6 +159,12 @@ async function request<T>(
   return json as T;
 }
 
+/**
+ * Client for the EGC Laravel API (egc-api), which is taking over from direct
+ * Supabase queries one module at a time. Every request carries the user's
+ * Supabase access token, or with API_AUTH the API's own token; the API runs
+ * its queries as that user, so the same RLS rules apply.
+ */
 export const api = {
   get: <T>(path: string, options?: Omit<RequestOptions, "body">) =>
     request<T>("GET", path, options),

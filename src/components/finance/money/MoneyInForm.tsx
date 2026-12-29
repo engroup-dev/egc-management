@@ -217,6 +217,7 @@ export function MoneyInForm({
             label="المشروع"
             placeholder="اختر المشروع"
             options={options}
+            loading={projects.isLoading}
             value={project}
             onChange={setProject}
           />
@@ -256,7 +257,8 @@ export function MoneyInForm({
           </Field>
         )}
 
-        <MoneyFilesField value={files} onChange={setFiles} required={kind === "bank"} disabled={busy} />
+        {/* Keyed: a sent entry takes its file warning with it. */}
+        <MoneyFilesField key={clientKey} value={files} onChange={setFiles} required={kind === "bank"} disabled={busy} />
 
         {error && <ErrorLine error={new Error(error)} />}
         {saved && (

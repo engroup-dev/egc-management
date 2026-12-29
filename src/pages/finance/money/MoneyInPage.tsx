@@ -50,7 +50,7 @@ const Entry = ({ kind }: { kind: MoneyKind }) => {
           kind={kind}
           movement={editing}
           onSaved={() => done("حُفظ التعديل وأُرسل للمراجعة")}
-          onConflict={(message) => done(message, true)}
+          onConflict={(message) => done(`${message}. لم تُحفظ تعديلاتك الأخيرة، راجع الحركة في القائمة.`, true)}
           onCancel={() => setEditing(null)}
         />
       )}

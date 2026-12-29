@@ -201,6 +201,8 @@ export function useSendMoney() {
     JSON.stringify([v.clientKey, v.kind, v.currency, v.amount, v.projectId, v.date]);
 
   const mutation = useMutation({
+    // Offline, fail at once and say so; "online" would hold the send, silent.
+    networkMode: "always",
     mutationFn: async (input: MoneyInput & { edit?: MoneyEdit }) => {
       let sending = false;
       try {
