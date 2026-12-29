@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   acceptMany,
   bulkSkipReason,
+  CHECK_FAILED,
+  findWarnings,
   missingImages,
   openingState,
   readState,
@@ -187,4 +189,22 @@ test("an entry is shown only once the fetch made on opening it has answered", ()
   // once read, a failed or running reload doesn't take the entry away
   assert.equal(openingState({ ...failed, read: 2 }), "open");
   assert.equal(openingState({ ...fetch, read: 2 }), "open");
+});
+
+test("findWarnings checks every entry once, a few at a time, and a failed check is a warning", async () => {
+  const items = Array.from({ length: 12 }, (_, i) => ({ id: `m${i}` }));
+  const checked: string[] = [];
+  let running = 0;
+  let most = 0;
+  const warnings = await findWarnings(items, async ({ id }) => {
+    checked.push(id);
+    most = Math.max(most, ++running);
+    await new Promise((r) => setTimeout(r, 1));
+    running--;
+    if (id === "m3") throw new Error("offline");
+    return id === "m7" ? "مكررة" : null;
+  });
+  assert.deepEqual(checked, items.map((i) => i.id));
+  assert.equal(most, 5);
+  assert.deepEqual(warnings, { m3: CHECK_FAILED, m7: "مكررة" });
 });

@@ -4,6 +4,7 @@ import Button from "../../../components/ui/Button";
 import Dialog from "../../../components/ui/Dialog";
 import PrintDepositButton from "../../../components/PrintDepositButton";
 import { SearchableSelectField } from "../../../components/ui/inputs/SearchableSelectField";
+import { DuplicateDialog } from "../../../components/finance/money/DuplicateDialog";
 import { MoneyReceipts } from "../../../components/finance/money/MoneyReceipts";
 import { MoneyStatusPill } from "../../../components/finance/money/MoneyStatusPill";
 import {
@@ -34,6 +35,8 @@ import {
 } from "../../../hooks/finance/useMoney";
 import {
   REVIEW_PAGE,
+  findDuplicates,
+  useBulkDuplicates,
   useMoneyAction,
   useMoneyBulkAccept,
   useMoneyCheck,
@@ -460,6 +463,12 @@ function Detail({ id }: { id: string }) {
     action: Reasoned;
     m: MoneyMovement;
   } | null>(null);
+  const [checking, setChecking] = useState(false);
+  // the entry as it was when «قبول» was pressed, and what looks like it
+  const [duplicate, setDuplicate] = useState<{
+    m: MoneyMovement;
+    title: string;
+  } | null>(null);
   // the version the reviewer has read: the first one shown for this opening
   const [read, setRead] = useState<number | null>(null);
 
@@ -495,7 +504,7 @@ function Detail({ id }: { id: string }) {
   // reply), is no change
   const dirty = !!draft && differs(draft, draft.base) && differs(draft, m);
   const form = dirty ? draft : draftOf(m);
-  const busy = action.isPending || edit.isPending;
+  const busy = checking || action.isPending || edit.isPending;
   const state = readState(read, m.version);
   const unread = state !== "current";
   const locked = busy || unread || (editable && dirty);
@@ -505,6 +514,22 @@ function Detail({ id }: { id: string }) {
     action.reset();
     edit.reset();
     setAsking({ action: name, m });
+  };
+
+  const accept = (seen: MoneyMovement) =>
+    action.mutate(
+      { action: "accept", id, version: seen.version },
+      { onSuccess: setRead },
+    );
+
+  const checkAndAccept = async () => {
+    action.reset();
+    edit.reset();
+    setChecking(true);
+    const title = (await findDuplicates([m]))[id];
+    setChecking(false);
+    if (title) setDuplicate({ m, title });
+    else accept(m);
   };
 
   return (
@@ -549,15 +574,12 @@ function Detail({ id }: { id: string }) {
                 <Button
                   size="sm"
                   variant="success"
-                  loading={action.isPending && action.variables?.action === "accept"}
+                  loading={
+                    checking ||
+                    (action.isPending && action.variables?.action === "accept")
+                  }
                   disabled={locked || !m.project}
-                  onClick={() => {
-                    edit.reset();
-                    action.mutate(
-                      { action: "accept", id, version: m.version },
-                      { onSuccess: setRead },
-                    );
-                  }}
+                  onClick={() => void checkAndAccept()}
                 >
                   <Check className="ml-1 h-4 w-4" />
                   قبول
@@ -688,6 +710,16 @@ function Detail({ id }: { id: string }) {
       </div>
 
       {/* outside the panel: sticky would trap the dialog's z-index inside it */}
+      <DuplicateDialog
+        title={duplicate?.title}
+        message="تأكد أنه ليس المبلغ نفسه مسجّلاً مرتين قبل القبول."
+        confirmLabel="قبول على أي حال"
+        onCancel={() => setDuplicate(null)}
+        onConfirm={() => {
+          setDuplicate(null);
+          if (duplicate) accept(duplicate.m);
+        }}
+      />
       {asking && (
         <ReasonDialog
           open
@@ -771,17 +803,27 @@ function ReviewEdit({
     <div className="space-y-3 rounded-lg border border-gray-200 p-3">
       <ErrorLine error={projects.error} />
       <div className="grid gap-3 sm:grid-cols-2">
-        {/* the picker ignores its own disabled: a fieldset stops its button */}
-        <fieldset disabled={disabled} className="min-w-0 disabled:opacity-50">
-          <SearchableSelectField
-            id="money-edit-project"
-            label="المشروع"
-            placeholder={UNKNOWN_PROJECT}
-            value={form.project_id}
-            onChange={(project_id) => onChange({ project_id })}
-            options={[{ value: "", label: UNKNOWN_PROJECT }, ...options]}
-          />
-        </fieldset>
+        {m.client_payment_id ? (
+          // the server refuses another project on a client's payment
+          <div className="space-y-1">
+            <span className="block text-sm font-medium text-gray-700">المشروع</span>
+            <p className="text-sm text-gray-900">
+              {m.project ? `${m.project.name} (${m.project.code})` : UNKNOWN_PROJECT}
+            </p>
+          </div>
+        ) : (
+          // the picker ignores its own disabled: a fieldset stops its button
+          <fieldset disabled={disabled} className="min-w-0 disabled:opacity-50">
+            <SearchableSelectField
+              id="money-edit-project"
+              label="المشروع"
+              placeholder={UNKNOWN_PROJECT}
+              value={form.project_id}
+              onChange={(project_id) => onChange({ project_id })}
+              options={[{ value: "", label: UNKNOWN_PROJECT }, ...options]}
+            />
+          </fieldset>
+        )}
         <Field label="التاريخ">
           <input
             type="date"
@@ -919,6 +961,7 @@ function BulkDialog({
   const included = entries.filter((m) => !bulkSkipReason(m, userId));
   const excluded = entries.filter((m) => bulkSkipReason(m, userId));
   const sum = sumByCurrency(included);
+  const duplicates = useBulkDuplicates(included, bulk.isIdle);
   const result = bulk.data;
   const line = (m: MoneyMovement) =>
     `${money(m.amount, m.currency)} · ${KIND_LABEL[m.kind]} · ${m.project?.name ?? UNKNOWN_PROJECT} · ${m.party_name ?? ""}`;
@@ -949,13 +992,24 @@ function BulkDialog({
             <>
               <ul className="space-y-1">
                 {included.map((m) => (
-                  <li key={m.id}>{line(m)}</li>
+                  <li key={m.id}>
+                    {line(m)}
+                    {duplicates.data?.[m.id] && (
+                      <span className="text-amber-700">
+                        {" "}
+                        — تنبيه: {duplicates.data[m.id]}
+                      </span>
+                    )}
+                  </li>
                 ))}
               </ul>
               <p className="rounded-lg bg-gray-50 px-3 py-2 font-semibold">
                 {included.length} حركة · {money(sum.LYD, "LYD")} ·{" "}
                 {money(sum.USD, "USD")}
               </p>
+              {duplicates.isLoading && (
+                <p className="text-gray-500">جارٍ التحقق من التكرار…</p>
+              )}
             </>
           )}
           {excluded.length > 0 && (
@@ -975,7 +1029,7 @@ function BulkDialog({
             <Button
               variant="success"
               loading={bulk.isPending}
-              disabled={included.length === 0}
+              disabled={included.length === 0 || duplicates.isLoading}
               onClick={() =>
                 bulk.mutate(
                   included.map(({ id, version }) => ({ id, version })),

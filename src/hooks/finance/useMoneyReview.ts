@@ -9,10 +9,13 @@ import { api, ApiError } from "../../lib/apiClient";
 import { useAuth } from "../useAuth";
 import {
   acceptMany,
+  findWarnings,
   outcomeWasApplied,
   type MoneyActionName,
   type MoneySent,
 } from "./moneyReviewHelpers";
+import { duplicateTitle } from "./moneyHelpers";
+import { checkDuplicates } from "./useMoney";
 import type {
   MoneyCurrency,
   MoneyKind,
@@ -155,6 +158,31 @@ async function sendChecked(
   }
 }
 
+/**
+ * What to warn the reviewer of before these are accepted, by entry id. Asked
+ * when they press accept, never for the whole list.
+ */
+export function findDuplicates(entries: MoneyMovement[]) {
+  return findWarnings(entries, async (m) =>
+    duplicateTitle(
+      await checkDuplicates({ ...m, transferNumber: m.transfer_number, edit: { id: m.id } }),
+    ),
+  );
+}
+
+/** `findDuplicates` for the bulk list, once, while it waits to be confirmed. */
+export function useBulkDuplicates(entries: MoneyMovement[], waiting: boolean) {
+  return useQuery({
+    queryKey: ["money", "duplicates", entries.map((m) => [m.id, m.version])],
+    // Accepting refreshes ["money"]: these checks must not run again.
+    enabled: waiting,
+    staleTime: Infinity,
+    gcTime: 0,
+    networkMode: "always",
+    queryFn: () => findDuplicates(entries),
+  });
+}
+
 function runMoneyAction(v: MoneyAction, userId: string) {
   return sendChecked(
     () =>
@@ -167,10 +195,10 @@ function runMoneyAction(v: MoneyAction, userId: string) {
   );
 }
 
-/** The money pages, and the books an acceptance or its undo moves. */
+/** The money pages, the client payments they hold, and the books an acceptance or its undo moves. */
 function refreshMoney(qc: QueryClient) {
   return Promise.all(
-    [["money"], ["projects"], ["projects-list"], ["company"]].map((queryKey) =>
+    [["money"], ["client-app"], ["projects"], ["projects-list"], ["company"]].map((queryKey) =>
       qc.invalidateQueries({ queryKey }),
     ),
   );

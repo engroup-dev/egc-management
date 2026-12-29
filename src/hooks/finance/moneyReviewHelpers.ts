@@ -16,6 +16,7 @@ export const CURRENCY_LABEL: Record<MoneyCurrency, string> = {
   USD: "$",
 };
 export const UNKNOWN_PROJECT = "غير معروف";
+export const CHECK_FAILED = "تعذّر التحقق من تكرار الحركة";
 
 export const formatAmount = (n: number) =>
   Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -130,6 +131,27 @@ export async function acceptMany(
     }
   }
   return { done, failed };
+}
+
+/**
+ * The duplicate warning of each entry that has one, by id, a few checks at a
+ * time. A check that fails is a warning too: it never stops the others.
+ */
+export async function findWarnings<T extends { id: string }>(
+  items: T[],
+  check: (item: T) => Promise<string | null>,
+): Promise<Record<string, string>> {
+  const AT_ONCE = 5;
+  const warnings: Record<string, string> = {};
+  for (let i = 0; i < items.length; i += AT_ONCE) {
+    await Promise.all(
+      items.slice(i, i + AT_ONCE).map(async (item) => {
+        const warning = await check(item).catch(() => CHECK_FAILED);
+        if (warning) warnings[item.id] = warning;
+      }),
+    );
+  }
+  return warnings;
 }
 
 /** Why bulk accept leaves this entry out, or null when it goes in. */
