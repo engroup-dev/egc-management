@@ -475,7 +475,13 @@ function Detail({ id }: { id: string }) {
   if (opening === "failed")
     return (
       <div className="space-y-2 lg:self-start">
-        <ErrorLine error={entry.error ?? new Error("لا يوجد اتصال بالإنترنت")} />
+        {/* Retries also pause in a hidden window, so "paused" isn't "offline". */}
+        <ErrorLine
+          error={
+            entry.error ??
+            new Error(navigator.onLine ? "تعذّر تحميل الحركة" : "لا يوجد اتصال بالإنترنت")
+          }
+        />
         <Button size="sm" variant="muted" onClick={() => void entry.refetch()}>
           إعادة المحاولة
         </Button>

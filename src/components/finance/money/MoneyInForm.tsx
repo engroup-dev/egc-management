@@ -13,6 +13,7 @@ import {
   type MoneyInput,
   type MoneyKind,
   type MoneyMovement,
+  type MoneyStatus,
 } from "../../../hooks/finance/useMoney";
 import { isUsedKey, parseAmount } from "../../../hooks/finance/moneyHelpers";
 import { libyaToday } from "../../../hooks/finance/clientAppHelpers";
@@ -69,8 +70,8 @@ export function MoneyInForm({
   const [saved, setSaved] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<{ input: Sending; title: string } | null>(null);
   const [usedKey, setUsedKey] = useState<string | null>(null);
-  /** A resend answered with the first entry, not with what is typed here. */
-  const [older, setOlder] = useState(false);
+  /** A resend answered with the first entry, not with what is typed here: its status. */
+  const [older, setOlder] = useState<MoneyStatus | null>(null);
   const [unanswered, setUnanswered] = useState(false);
 
   // A client's payment: its project and currency stay, and the receipt the
@@ -160,8 +161,9 @@ export function MoneyInForm({
       return;
     }
     // Keep what was typed: it may be another handover, not a correction.
-    if (result.differs) {
-      setOlder(true);
+    // A declined one counts nowhere, so nothing was sent even if it matches.
+    if (result.differs || result.status === "declined") {
+      setOlder(result.status);
       return;
     }
     setSaved("أُرسلت الحركة للمراجعة");
@@ -335,7 +337,7 @@ export function MoneyInForm({
       <ConfirmDialog
         open={usedKey !== null}
         title="الحركة مسجّلة من قبل"
-        message={`${usedKey}. إرسال هذه القيم كحركة جديدة يضيف حركة ثانية.`}
+        message={`${usedKey}. إرسال هذه القيم كحركة جديدة يضيف حركة ثانية. إن كنت تصحّح الحركة الأولى فاضغط «رجوع» ثم «تعديل» عليها في القائمة.`}
         confirmLabel="إرسال كحركة جديدة"
         cancelLabel="رجوع"
         onCancel={() => setUsedKey(null)}
@@ -345,14 +347,21 @@ export function MoneyInForm({
         }}
       />
       <ConfirmDialog
-        open={older}
-        title="حُفظت المحاولة الأولى ببياناتها السابقة"
-        message="لم يُحفظ ما كتبته الآن. إن كانت هذه حركة أخرى (تسليم منفصل) فأرسلها كحركة منفصلة. وإن كانت تصحيحاً للأولى فاضغط «رجوع» ثم «تعديل» عليها في القائمة."
-        confirmLabel="إرسال كحركة منفصلة"
+        open={older !== null}
+        title={older === "declined" ? "المحاولة السابقة سبق رفضها" : "حُفظت المحاولة الأولى ببياناتها السابقة"}
+        message={
+          older === "declined"
+            ? "لم يُرسل شيء الآن، وما كتبته باقٍ في النموذج. لإرساله من جديد أرسله كحركة جديدة."
+            : "لم يُحفظ ما كتبته الآن. إن كانت هذه حركة أخرى (تسليم منفصل) فأرسلها كحركة منفصلة. " +
+              (older === "accepted"
+                ? "وقد قُبلت الأولى، فإن كانت خاطئة فاطلب من المراجع إلغاء قبولها."
+                : "وإن كانت تصحيحاً للأولى فاضغط «رجوع» ثم «تعديل» عليها في القائمة.")
+        }
+        confirmLabel={older === "declined" ? "إرسال كحركة جديدة" : "إرسال كحركة منفصلة"}
         cancelLabel="رجوع"
-        onCancel={() => setOlder(false)}
+        onCancel={() => setOlder(null)}
         onConfirm={() => {
-          setOlder(false);
+          setOlder(null);
           sendAsNew();
         }}
       />
