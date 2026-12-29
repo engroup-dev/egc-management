@@ -15,7 +15,7 @@ export const fetchManagementApi = async (
 ) => {
   const user = await getUserData();
 
-  return fetch(`${MANAGEMENT_API_URL}${path}`, {
+  const response = fetch(`${MANAGEMENT_API_URL}${path}`, {
     ...init,
     headers: {
       "X-System-Name": "egc-dashboard",
@@ -23,6 +23,14 @@ export const fetchManagementApi = async (
       "X-Requester-Name": encodeURIComponent(user?.name ?? "unknown"),
       ...init.headers,
     },
+  });
+  if (!__TEST_BUILD__) return response;
+
+  // The test system may have no printing service (https://pdf.invalid): say so,
+  // instead of the browser's "Failed to fetch".
+  return response.catch((err): Response => {
+    console.error("pdf-service", err);
+    throw new Error("خدمة الطباعة غير متوفرة في النسخة التجريبية");
   });
 };
 

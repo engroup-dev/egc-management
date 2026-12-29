@@ -1,8 +1,8 @@
 /**
- * The address rule of a test build (VITE_TEST_BUILD=1): every server address
- * is set explicitly and none of them is production. Plain functions, run by the
- * Vite configs before anything is built and by the test build's main process
- * on every request.
+ * The rules of a test build (VITE_TEST_BUILD=1): every server address is set
+ * explicitly, none of them is production, and sign-in goes through the API.
+ * Plain functions, run by the Vite configs before anything is built and by the
+ * test build's main process on every request.
  */
 
 /** Addresses that fall back to production (or throw) when unset. */
@@ -14,7 +14,7 @@ const ADDRESSES = [
   "VITE_LOGS_API_URL",
 ];
 
-/** Unset means off, so these are only checked when given. */
+/** Unset means off (no live updates), so it is only checked when given. */
 const OPTIONAL_ADDRESSES = ["VITE_REVERB_URL"];
 
 // The real pdf-service is one of them: it stores every request, so the test
@@ -61,6 +61,11 @@ export function testBuildProblems(
     else if (isProductionAddress(value))
       problems.push(`${name} points at production (${host})`);
   }
+
+  // The test system has no Supabase, so without this nobody could sign in. The
+  // app compares it with "1" exactly, so a stray space must not pass here.
+  if (env.VITE_API_AUTH !== "1")
+    problems.push("VITE_API_AUTH is not 1 (sign-in through the API)");
 
   return problems;
 }

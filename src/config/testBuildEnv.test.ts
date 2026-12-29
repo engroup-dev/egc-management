@@ -9,6 +9,7 @@ const good = {
   VITE_FILES_API_URL: "https://files.invalid",
   VITE_MANAGEMENT_API_URL: "https://pdf.invalid",
   VITE_LOGS_API_URL: "https://logs.invalid",
+  VITE_API_AUTH: "1",
 };
 
 test("a full set of test addresses passes", () => {
@@ -19,13 +20,16 @@ test("every unset variable is named", () => {
   assert.deepEqual(
     testBuildProblems({}),
     [
-      "VITE_SUPABASE_URL",
-      "VITE_API_URL",
-      "VITE_FILES_API_URL",
-      "VITE_MANAGEMENT_API_URL",
-      "VITE_LOGS_API_URL",
-      "VITE_SUPABASE_ANON_KEY",
-    ].map((name) => `${name} is not set`),
+      ...[
+        "VITE_SUPABASE_URL",
+        "VITE_API_URL",
+        "VITE_FILES_API_URL",
+        "VITE_MANAGEMENT_API_URL",
+        "VITE_LOGS_API_URL",
+        "VITE_SUPABASE_ANON_KEY",
+      ].map((name) => `${name} is not set`),
+      "VITE_API_AUTH is not 1 (sign-in through the API)",
+    ],
   );
 });
 
@@ -33,6 +37,26 @@ test("blank counts as unset", () => {
   assert.deepEqual(testBuildProblems({ ...good, VITE_API_URL: "  " }), [
     "VITE_API_URL is not set",
   ]);
+});
+
+test("sign-in through the API is required, written exactly as the app reads it", () => {
+  for (const value of [undefined, "", "0", "true", "1 "])
+    assert.deepEqual(
+      testBuildProblems({ ...good, VITE_API_AUTH: value }),
+      ["VITE_API_AUTH is not 1 (sign-in through the API)"],
+      String(value),
+    );
+});
+
+test("live updates are optional", () => {
+  assert.deepEqual(
+    testBuildProblems({
+      ...good,
+      VITE_REVERB_URL: "wss://api-staging.engroup.ly",
+      VITE_REVERB_KEY: "",
+    }),
+    [],
+  );
 });
 
 test("production addresses are refused", () => {

@@ -98,6 +98,9 @@ export function useNotificationRealtime(onNew?: (item: NotificationItem) => void
       });
     }
 
+    // No Supabase behind a test build: without a Reverb key, no live updates.
+    if (__TEST_BUILD__) return;
+
     const channel = supabase
       .channel(`notify-${userId}`)
       .on(

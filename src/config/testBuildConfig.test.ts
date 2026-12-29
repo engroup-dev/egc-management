@@ -11,6 +11,7 @@ VITE_API_URL=https://api-staging.engroup.ly
 VITE_FILES_API_URL=https://files.invalid
 VITE_MANAGEMENT_API_URL=https://pdf.invalid
 VITE_LOGS_API_URL=https://logs.invalid
+VITE_API_AUTH=1
 `;
 
 const before = { ...process.env };
