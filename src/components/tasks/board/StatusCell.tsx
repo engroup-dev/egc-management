@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import AnchoredMenu from "./AnchoredMenu";
+import { QUIET_CELL, QUIET_HOVER } from "./quietCell";
 import type { StatusRow } from "../../../hooks/tasks/useTaskBoard";
 
 // Pill + dropdown, ClickUp-style ("Status cell = colored pill; click
@@ -27,6 +28,8 @@ interface StatusCellProps {
   align?: "left" | "right";
   /** Display only: the popover never opens (no edit rights). */
   readOnly?: boolean;
+  /** Plain text instead of a box (the task tree, see quietCell.ts). */
+  quiet?: boolean;
 }
 
 export default function StatusCell({
@@ -34,6 +37,7 @@ export default function StatusCell({
   currentStatusId,
   onChange,
   align = "right", readOnly = false,
+  quiet = false,
 }: StatusCellProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -44,9 +48,16 @@ export default function StatusCell({
     <div ref={ref} className="relative">
       <button
         onClick={() => !readOnly && setOpen((v) => !v)}
-        style={pillStyle(current?.color ?? null)}
-        className="inline-flex items-center rounded-lg px-3.5 py-1.5 text-[13px] font-bold whitespace-nowrap shadow-2xs transition-transform active:scale-95"
+        style={quiet ? undefined : pillStyle(current?.color ?? null)}
+        className={
+          quiet
+            ? `${QUIET_CELL} ${readOnly ? "cursor-default" : QUIET_HOVER}`
+            : "inline-flex items-center rounded-lg px-3.5 py-1.5 text-[13px] font-bold whitespace-nowrap shadow-2xs transition-transform active:scale-95"
+        }
       >
+        {quiet && (
+          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: current?.color ?? "#94a3b8" }} />
+        )}
         {current?.label_ar ?? "—"}
       </button>
 

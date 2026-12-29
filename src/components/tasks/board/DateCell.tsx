@@ -6,6 +6,7 @@ import { useTemplateMode } from "../TemplateModeContext";
 import { dateToDayOffset, dayOffsetLabel } from "./templateDates";
 import Tooltip from "../../ui/Tooltip";
 import { completionTiming, formatSlashDate } from "./taskDates";
+import { QUIET_CELL, QUIET_HOVER } from "./quietCell";
 import type { StatusRow } from "../../../hooks/tasks/useTaskBoard";
 
 // Relative badge, red if overdue, amber if due soon — clickup-task-ui
@@ -78,6 +79,8 @@ interface DateCellProps {
   minDate?: string | null;
   /** A parent with subtasks: its due date is its latest subtask's. */
   isSummary?: boolean;
+  /** Plain text instead of a box (the task tree, see quietCell.ts). */
+  quiet?: boolean;
 }
 
 export default function DateCell({
@@ -90,6 +93,7 @@ export default function DateCell({
   readOnly: readOnlyProp = false,
   minDate = null,
   isSummary = false,
+  quiet = false,
 }: DateCellProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -98,6 +102,9 @@ export default function DateCell({
 
   const finished = statusCategory === "done" || statusCategory === "closed";
   const completed = statusCategory === "done" && dueDate && completedAt ? completedBadge(dueDate, completedAt) : null;
+
+  const quietClass = `${QUIET_CELL} ${readOnly ? "cursor-default" : QUIET_HOVER}`;
+  const label = dueDate ? relativeLabel(dueDate) : "";
 
   const dueSoon = !finished && !!dueDate && !isOverdue && new Date(dueDate).getTime() - Date.now() < 2 * 86_400_000;
 
@@ -135,7 +142,11 @@ export default function DateCell({
         <Tooltip label={completed.tooltip}>
           <button
             onClick={() => !readOnly && setOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-bold border border-emerald-200/80 ${completed.className}`}
+            className={
+              quiet
+                ? quietClass
+                : `inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-bold border border-emerald-200/80 ${completed.className}`
+            }
           >
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             {completed.label}
@@ -145,7 +156,11 @@ export default function DateCell({
         <Tooltip label={formatSlashDate(dueDate)}>
           <button
             onClick={() => !readOnly && setOpen((v) => !v)}
-            className="whitespace-nowrap rounded-lg bg-slate-100 border border-slate-200/70 px-3 py-1.5 text-[13px] font-bold text-slate-600"
+            className={
+              quiet
+                ? quietClass
+                : "whitespace-nowrap rounded-lg bg-slate-100 border border-slate-200/70 px-3 py-1.5 text-[13px] font-bold text-slate-600"
+            }
           >
             {formatSlashDate(dueDate)}
           </button>
@@ -154,15 +169,25 @@ export default function DateCell({
         <Tooltip label={formatSlashDate(dueDate)}>
           <button
             onClick={() => !readOnly && setOpen((v) => !v)}
-            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-bold border ${
-              isOverdue
-                ? "bg-rose-50 text-rose-700 border-rose-300"
-                : dueSoon
-                  ? "bg-amber-50 text-amber-700 border-amber-300"
-                  : "bg-slate-100 text-slate-700 border-slate-200"
-            }`}
+            className={
+              quiet
+                ? `${quietClass} ${
+                    isOverdue || label.startsWith("متأخر") || label === "أمس"
+                      ? "!font-bold !text-rose-700"
+                      : dueSoon
+                        ? "!font-bold !text-slate-900"
+                        : ""
+                  }`
+                : `whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-bold border ${
+                    isOverdue
+                      ? "bg-rose-50 text-rose-700 border-rose-300"
+                      : dueSoon
+                        ? "bg-amber-50 text-amber-700 border-amber-300"
+                        : "bg-slate-100 text-slate-700 border-slate-200"
+                  }`
+            }
           >
-            {relativeLabel(dueDate)}
+            {label}
           </button>
         </Tooltip>
       ) : (

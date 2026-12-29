@@ -45,11 +45,27 @@ export default function SitePeopleTag({ taskId, boardId }: { taskId: string; boa
   );
 }
 
-/** A table cell: the responsible engineer as a coloured chip, or "—". */
-export function EngineerName({ taskId, boardId }: { taskId: string; boardId: string | null | undefined }) {
+/** A table cell: the responsible engineer as a coloured chip, or "—".
+ *  quiet = only the name (the task tree). */
+export function EngineerName({
+  taskId,
+  boardId,
+  quiet = false,
+}: {
+  taskId: string;
+  boardId: string | null | undefined;
+  quiet?: boolean;
+}) {
   const { data } = useBoardPeople(boardId);
   const name = data?.get(taskId)?.engineer_name;
-  if (!name) return <span className="text-xs text-slate-300">—</span>;
+  if (!name) return quiet ? null : <span className="text-xs text-slate-300">—</span>;
+  if (quiet) {
+    return (
+      <span className="block truncate text-[13px] font-medium text-slate-600" title={`المهندس المسؤول: ${name}`}>
+        {name}
+      </span>
+    );
+  }
   return (
     <span
       className="inline-flex max-w-full items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800"
