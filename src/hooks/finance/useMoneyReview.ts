@@ -1,0 +1,201 @@
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import { api, ApiError } from "../../lib/apiClient";
+import { useAuth } from "../useAuth";
+import {
+  acceptMany,
+  outcomeWasApplied,
+  type MoneyActionName,
+} from "./moneyReviewHelpers";
+import type {
+  MoneyCurrency,
+  MoneyKind,
+  MoneyMovement,
+  MoneyStatus,
+  MoneyTotals,
+} from "./useMoney";
+
+// =====================================================================
+// «مراجعة الحركات المالية»: the calls behind the review page. The rules
+// are in egc-api's database functions (money_review.sql, money_accept.sql).
+// =====================================================================
+
+export const REVIEW_PAGE = 200;
+
+/** An empty string is no filter. */
+export interface MoneyReviewFilters {
+  status: MoneyStatus | "all";
+  kind: MoneyKind | "";
+  currency: MoneyCurrency | "";
+  project_id: string;
+  created_by: string;
+  from: string;
+  to: string;
+  search: string;
+  offset: number;
+}
+
+export interface MoneyReviewList {
+  rows: MoneyMovement[];
+  total: number;
+  people: { id: string; name: string }[];
+}
+
+/** One line of an entry's history; old and new hold the changed fields only. */
+export interface MoneyHistoryEvent {
+  action: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  at: string;
+  reason: string | null;
+  old: Record<string, unknown> | null;
+  new: Record<string, unknown> | null;
+}
+
+export type MoneyMovementDetail = MoneyMovement & {
+  events: MoneyHistoryEvent[];
+};
+
+export interface MoneyDifference {
+  problem: "missing_income" | "mismatch" | "unreviewed_income";
+  movement_id: string | null;
+  income_id: string | null;
+  project_name: string | null;
+  amount: number;
+  currency: MoneyCurrency;
+  kind: MoneyKind;
+}
+
+export interface MoneyAction {
+  action: MoneyActionName;
+  id: string;
+  version: number;
+  reason?: string;
+}
+
+const get = async <T>(path: string) =>
+  (await api.get<{ data: T }>(path)).data;
+
+export function useMoneyReview(filters: MoneyReviewFilters) {
+  return useQuery({
+    queryKey: ["money", "review", filters],
+    staleTime: 0,
+    // the list and its person menu stay put while the filters change
+    placeholderData: keepPreviousData,
+    queryFn: async () =>
+      (
+        await api.get<{ data: MoneyReviewList }>("/money/review", {
+          query: {
+            ...Object.fromEntries(
+              // an empty filter is left out of the address
+              Object.entries(filters).filter(([, v]) => v !== ""),
+            ),
+            limit: REVIEW_PAGE,
+          },
+        })
+      ).data,
+  });
+}
+
+export function useMoneyTotals() {
+  return useQuery({
+    queryKey: ["money", "totals"],
+    staleTime: 0,
+    queryFn: () => get<MoneyTotals>("/money/totals"),
+  });
+}
+
+/** Differences between the accepted entries and the books. Absent on an older server. */
+export function useMoneyCheck() {
+  return useQuery({
+    queryKey: ["money", "check"],
+    staleTime: 0,
+    retry: false,
+    queryFn: () => get<MoneyDifference[]>("/money/check"),
+  });
+}
+
+export function useMoneyMovement(id: string | null) {
+  return useQuery({
+    queryKey: ["money", "movement", id],
+    staleTime: 0,
+    enabled: !!id,
+    queryFn: () => get<MoneyMovementDetail>(`/money/movements/${id}`),
+  });
+}
+
+/**
+ * Sends one action. When the reply is lost (no answer, or a server error),
+ * the entry is read again before anything is called a failure.
+ */
+async function runMoneyAction(v: MoneyAction, userId: string): Promise<void> {
+  try {
+    await api.post(`/money/movements/${v.id}/${v.action}`, {
+      version: v.version,
+      reason: v.reason,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status < 500) throw error;
+    let now: MoneyMovementDetail;
+    try {
+      now = await get<MoneyMovementDetail>(`/money/movements/${v.id}`);
+    } catch {
+      throw new Error("لم يصل رد الخادم، أعد تحميل الحركة لمعرفة إن تم الإجراء");
+    }
+    if (!outcomeWasApplied(v, now, userId)) throw error;
+  }
+}
+
+/** The money pages, and the books an acceptance or its undo moves. */
+function refreshMoney(qc: QueryClient) {
+  return Promise.all(
+    [["money"], ["projects"], ["projects-list"], ["company"]].map((queryKey) =>
+      qc.invalidateQueries({ queryKey }),
+    ),
+  );
+}
+
+export function useMoneyAction() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  return useMutation({
+    mutationFn: (v: MoneyAction) => runMoneyAction(v, user?.id ?? ""),
+    // after a refusal too: a 409 means the entry on screen is out of date
+    onSettled: () => refreshMoney(qc),
+  });
+}
+
+/** Accepts the entries one at a time, each with the version the reviewer saw. */
+export function useMoneyBulkAccept() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  return useMutation({
+    mutationFn: (items: { id: string; version: number }[]) =>
+      acceptMany(items, (i) =>
+        runMoneyAction({ ...i, action: "accept" }, user?.id ?? ""),
+      ),
+    onSettled: () => refreshMoney(qc),
+  });
+}
+
+export function useMoneyReviewEdit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      ...body
+    }: {
+      id: string;
+      version: number;
+      project_id: string | null;
+      date: string;
+      description: string | null;
+    }) => api.put(`/money/movements/${id}`, body),
+    onSettled: () => refreshMoney(qc),
+  });
+}
