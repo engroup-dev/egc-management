@@ -131,6 +131,27 @@ export function differsFromSent(
   );
 }
 
+/**
+ * What the answer to a new entry means. "older": it isn't what was typed, or
+ * counts nowhere, so the form keeps it. The rest hold exactly what was typed,
+ * but a resend's first entry may have been reviewed in the meantime.
+ */
+export function sendOutcome(answer: {
+  status: "pending" | "returned" | "accepted" | "declined";
+  differs: boolean;
+}): "older" | "sent" | "returned" | "accepted" {
+  if (answer.differs || answer.status === "declined") return "older";
+  return answer.status === "pending" ? "sent" : answer.status;
+}
+
+/** Whether a correction may switch cash and bank: a client's payment is corrected on its own page. */
+export function canChangeKind(
+  movement: { client_payment_id: string | null } | undefined,
+  access: { cash: boolean; bank: boolean } | undefined,
+): boolean {
+  return !!movement && !movement.client_payment_id && !!access?.cash && !!access.bank;
+}
+
 /** Adds picked files to the list; the ones that can't be sent are left out and named. */
 export function pickFiles<T>(
   current: T[],

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../../lib/apiError";
 import {
+  canChangeKind,
   differsFromSent,
   duplicateTitle,
   holdCore,
@@ -11,6 +12,7 @@ import {
   parseAmount,
   pickFiles,
   rememberFailure,
+  sendOutcome,
   sendCore,
   shouldRemoveUploads,
 } from "./moneyHelpers";
@@ -125,4 +127,25 @@ test("a hold resent after a lost reply skips the check only with the same values
 test("only an answered 4xx is a refusal", () => {
   for (const status of [403, 404, 422]) assert.equal(isRefusal(new ApiError("x", status)), true);
   for (const e of [new ApiError("x", 500), new Error("تعذر الاتصال بالخادم"), null]) assert.equal(isRefusal(e), false);
+});
+
+test("an unchanged resend says what became of the first entry", () => {
+  assert.equal(sendOutcome({ status: "pending", differs: false }), "sent");
+  assert.equal(sendOutcome({ status: "returned", differs: false }), "returned");
+  assert.equal(sendOutcome({ status: "accepted", differs: false }), "accepted");
+  assert.equal(sendOutcome({ status: "declined", differs: false }), "older");
+  for (const status of ["pending", "returned", "accepted"] as const) {
+    assert.equal(sendOutcome({ status, differs: true }), "older");
+  }
+});
+
+test("cash and bank can be switched only on one's own correction, with both permissions", () => {
+  const own = { client_payment_id: null };
+  const both = { cash: true, bank: true };
+  assert.equal(canChangeKind(own, both), true);
+  assert.equal(canChangeKind(own, { cash: true, bank: false }), false);
+  assert.equal(canChangeKind(own, { cash: false, bank: true }), false);
+  assert.equal(canChangeKind(own, undefined), false);
+  assert.equal(canChangeKind(undefined, both), false);
+  assert.equal(canChangeKind({ client_payment_id: "c" }, both), false);
 });

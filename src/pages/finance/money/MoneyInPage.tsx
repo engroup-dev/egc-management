@@ -72,12 +72,19 @@ const Entry = ({ kind }: { kind: MoneyKind }) => {
           kind={kind}
           movement={editing}
           onState={setEdit}
-          onSaved={() => done(keyOf(editing), "حُفظ التعديل وأُرسل للمراجعة")}
+          onSaved={(saved) =>
+            done(
+              keyOf(editing),
+              saved === kind
+                ? "حُفظ التعديل وأُرسل للمراجعة"
+                : `حُفظ التعديل وأُرسل للمراجعة، وانتقلت الحركة إلى صفحة «${TITLE[saved]}»`,
+            )
+          }
           onConflict={(message, unanswered) =>
             done(
               keyOf(editing),
               unanswered
-                ? `${message}. ربما حُفظ إرسال سابق، راجع الحركة في القائمة.`
+                ? `${message}. ربما حُفظ إرسال سابق، راجع الحركة في القائمة${access.data?.cash && access.data.bank ? "، أو في صفحة النوع الآخر إن غيّرته" : ""}.`
                 : `${message}. لم تُحفظ تعديلاتك الأخيرة، راجع الحركة في القائمة.`,
               true,
             )

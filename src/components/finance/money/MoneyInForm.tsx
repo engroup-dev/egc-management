@@ -5,6 +5,7 @@ import { SearchableSelectField } from "../../ui/inputs/SearchableSelectField";
 import { Card, CardHeader, ErrorLine, Field, inputCls } from "../../performance/PerfUi";
 import {
   checkDuplicates,
+  useMoneyAccess,
   useMoneyProjects,
   useSendMoney,
   type MoneyCurrency,
@@ -15,7 +16,8 @@ import {
   type MoneyMovement,
   type MoneyStatus,
 } from "../../../hooks/finance/useMoney";
-import { duplicateTitle, isUsedKey, parseAmount } from "../../../hooks/finance/moneyHelpers";
+import { canChangeKind, duplicateTitle, isUsedKey, parseAmount, sendOutcome } from "../../../hooks/finance/moneyHelpers";
+import { KIND_LABEL } from "../../../hooks/finance/moneyReviewHelpers";
 import { libyaToday } from "../../../hooks/finance/clientAppHelpers";
 import { saveErrorText } from "../../../utils/failedSave";
 import { DuplicateDialog } from "./DuplicateDialog";
@@ -25,6 +27,14 @@ import { MoneyReceipts } from "./MoneyReceipts";
 /** «غير معروف» is a choice; "" is nothing chosen yet. */
 const UNKNOWN = "unknown";
 
+/** Said above an emptied form: the entry holds what was typed. */
+const ANSWER = {
+  sent: "أُرسلت الحركة للمراجعة",
+  returned:
+    "سبق إرسال هذه الحركة وأرجعها المراجع، ولم يُرسل شيء جديد. تحتاج إلى تصحيح: اضغط «تعديل» عليها في القائمة.",
+  accepted: "سبق قبول هذه الحركة، ولم يُرسل شيء جديد.",
+};
+
 type Sending = MoneyInput & { edit?: MoneyEdit };
 
 /**
@@ -33,7 +43,7 @@ type Sending = MoneyInput & { edit?: MoneyEdit };
  * again after a lost reply can't record the money twice.
  */
 export function MoneyInForm({
-  kind,
+  kind: pageKind,
   movement,
   onSaved,
   onConflict,
@@ -42,8 +52,8 @@ export function MoneyInForm({
 }: {
   kind: MoneyKind;
   movement?: MoneyMovement;
-  /** An edit was saved. */
-  onSaved?: () => void;
+  /** An edit was saved, perhaps as the other kind. */
+  onSaved?: (kind: MoneyKind) => void;
   /** The entry changed since the edit was opened; the list is refreshing. */
   onConflict?: (message: string, unanswered: boolean) => void;
   onCancel?: () => void;
@@ -52,10 +62,12 @@ export function MoneyInForm({
 }) {
   const projects = useMoneyProjects();
   const send = useSendMoney();
+  const access = useMoneyAccess();
   // Unique: during an edit a second, hidden form is on the page.
   const id = useId();
 
   const [clientKey, setClientKey] = useState(() => crypto.randomUUID());
+  const [kind, setKind] = useState<MoneyKind>(movement?.kind ?? pageKind);
   const [amountText, setAmountText] = useState(movement ? String(movement.amount) : "");
   const [currency, setCurrency] = useState<MoneyCurrency>(movement?.currency ?? "LYD");
   const [project, setProject] = useState(movement ? (movement.project?.id ?? UNKNOWN) : "");
@@ -68,7 +80,7 @@ export function MoneyInForm({
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<keyof typeof ANSWER | null>(null);
   const [duplicate, setDuplicate] = useState<{ input: Sending; title: string } | null>(null);
   const [usedKey, setUsedKey] = useState<string | null>(null);
   /** A resend answered with the first entry, not with what is typed here: its status. */
@@ -78,12 +90,15 @@ export function MoneyInForm({
   // A client's payment: its project and currency stay, and the receipt the
   // client sent is enough for a bank entry.
   const linked = !!movement?.client_payment_id;
+  // Bank is LYD only; what was chosen for cash comes back with cash.
+  const sentCurrency = kind === "bank" ? "LYD" : currency;
   const receiptNeeded = kind === "bank" && !movement?.client_receipts.length;
 
   const dirty =
     !!movement &&
     (unanswered ||
       amountText !== String(movement.amount) ||
+      kind !== movement.kind ||
       currency !== movement.currency ||
       project !== (movement.project?.id ?? UNKNOWN) ||
       partyName !== (movement.party_name ?? "") ||
@@ -158,16 +173,17 @@ export function MoneyInForm({
   const deliver = async (input: Sending) => {
     const result = await send.mutateAsync(input);
     if (input.edit) {
-      onSaved?.();
+      onSaved?.(input.kind);
       return;
     }
     // Keep what was typed: it may be another handover, not a correction.
     // A declined one counts nowhere, so nothing was sent even if it matches.
-    if (result.differs || result.status === "declined") {
+    const outcome = sendOutcome(result);
+    if (outcome === "older") {
       setOlder(result.status);
       return;
     }
-    setSaved("أُرسلت الحركة للمراجعة");
+    setSaved(outcome);
     reset();
   };
 
@@ -187,7 +203,7 @@ export function MoneyInForm({
       const input: Sending = {
         clientKey: key,
         kind,
-        currency: kind === "bank" ? "LYD" : currency,
+        currency: sentCurrency,
         amount,
         projectId: unknown ? null : project,
         date,
@@ -212,6 +228,20 @@ export function MoneyInForm({
     <Card className="max-w-xl">
       <CardHeader title={movement ? "تعديل الحركة" : "حركة جديدة"} />
       <fieldset disabled={busy} className="space-y-3 p-4">
+        {canChangeKind(movement, access.data) && (
+          <div className="space-y-1">
+            <span className="block text-sm font-medium text-gray-700">النوع</span>
+            <div className="flex gap-4">
+              {(["cash", "bank"] as const).map((k) => (
+                <label key={k} className="flex items-center gap-1 text-sm">
+                  <input type="radio" name={`${id}-kind`} checked={kind === k} onChange={() => setKind(k)} />
+                  {KIND_LABEL[k]}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
         <Field
           label="المبلغ"
           hint={amountText && amount === null ? "مبلغ غير صالح" : undefined}
@@ -227,7 +257,7 @@ export function MoneyInForm({
         <div className="space-y-1">
           <span className="block text-sm font-medium text-gray-700">العملة</span>
           {kind === "bank" || linked ? (
-            <p className="text-sm text-gray-900">{currency === "USD" ? "$" : "د.ل"}</p>
+            <p className="text-sm text-gray-900">{sentCurrency === "USD" ? "$" : "د.ل"}</p>
           ) : (
             <div className="flex gap-4">
               {(["LYD", "USD"] as const).map((c) => (
@@ -237,6 +267,9 @@ export function MoneyInForm({
                 </label>
               ))}
             </div>
+          )}
+          {sentCurrency !== currency && (
+            <p className="text-xs text-amber-700">المصرفي بالدينار فقط، والمبلغ مكتوب بالدولار: اكتبه بالدينار.</p>
           )}
         </div>
 
@@ -303,7 +336,13 @@ export function MoneyInForm({
         )}
 
         {error && <ErrorLine error={new Error(error)} />}
-        {saved && <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">{saved}</p>}
+        {saved && (
+          <p
+            className={`rounded-lg px-3 py-2 text-sm ${saved === "returned" ? "bg-amber-50 text-amber-800" : "bg-green-50 text-green-800"}`}
+          >
+            {ANSWER[saved]}
+          </p>
+        )}
 
         <div className="flex gap-2">
           <Button type="button" loading={busy} onClick={() => void submit(clientKey)}>
@@ -329,7 +368,7 @@ export function MoneyInForm({
       <ConfirmDialog
         open={usedKey !== null}
         title="الحركة مسجّلة من قبل"
-        message={`${usedKey}. إرسال هذه القيم كحركة جديدة يضيف حركة ثانية. إن كنت تصحّح الحركة الأولى فاضغط «رجوع» ثم «تعديل» عليها في القائمة.`}
+        message={`${usedKey}. إرسال هذه القيم كحركة جديدة يضيف حركة ثانية. إن كنت تصحّح الحركة الأولى فاضغط «رجوع» ثم «تعديل» عليها إن كانت ما زالت في القائمة ومعها «تعديل».`}
         confirmLabel="إرسال كحركة جديدة"
         cancelLabel="رجوع"
         onCancel={() => setUsedKey(null)}
