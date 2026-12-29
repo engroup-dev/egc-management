@@ -15,9 +15,10 @@ import {
   type MoneyMovement,
   type MoneyStatus,
 } from "../../../hooks/finance/useMoney";
-import { isUsedKey, parseAmount } from "../../../hooks/finance/moneyHelpers";
+import { duplicateTitle, isUsedKey, parseAmount } from "../../../hooks/finance/moneyHelpers";
 import { libyaToday } from "../../../hooks/finance/clientAppHelpers";
 import { saveErrorText } from "../../../utils/failedSave";
+import { DuplicateDialog } from "./DuplicateDialog";
 import { MoneyFilesField } from "./MoneyFilesField";
 import { MoneyReceipts } from "./MoneyReceipts";
 
@@ -198,13 +199,7 @@ export function MoneyInForm({
       };
       // After a lost reply the entry would match itself; the key covers it.
       if (!send.mayBeSaved(input)) {
-        const found = await checkDuplicates(input);
-        const title = [
-          found.same_amount && "توجد حركة بنفس المبلغ والتاريخ",
-          found.same_transfer && "رقم الحوالة مسجّل من قبل",
-        ]
-          .filter(Boolean)
-          .join("، و");
+        const title = duplicateTitle(await checkDuplicates(input));
         if (title) {
           setDuplicate({ input, title });
           return;
@@ -322,11 +317,8 @@ export function MoneyInForm({
         </div>
       </fieldset>
 
-      <ConfirmDialog
-        open={!!duplicate}
+      <DuplicateDialog
         title={duplicate?.title}
-        message="تأكد أنها ليست مسجّلة من قبل قبل الإرسال."
-        confirmLabel="إرسال على أي حال"
         onCancel={() => setDuplicate(null)}
         onConfirm={() => {
           const input = duplicate?.input;

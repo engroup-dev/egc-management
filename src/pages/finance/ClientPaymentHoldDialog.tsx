@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Button from "../../components/ui/Button";
 import Dialog from "../../components/ui/Dialog";
 import {
@@ -8,6 +8,7 @@ import {
   inputCls,
   selectCls,
 } from "../../components/performance/PerfUi";
+import { DuplicateDialog } from "../../components/finance/money/DuplicateDialog";
 import { MoneyFilesField } from "../../components/finance/money/MoneyFilesField";
 import {
   useHeldEntry,
@@ -17,10 +18,19 @@ import {
   type HoldAttempt,
 } from "../../hooks/finance/useClientApp";
 import { libyaToday } from "../../hooks/finance/clientAppHelpers";
-import { isUsedKey, parseAmount } from "../../hooks/finance/moneyHelpers";
 import {
+  duplicateTitle,
+  holdCore,
+  isUsedKey,
+  parseAmount,
+} from "../../hooks/finance/moneyHelpers";
+import {
+  checkDuplicates,
   useSendMoney,
+  type MoneyCurrency,
+  type MoneyEdit,
   type MoneyFile,
+  type MoneyInput,
   type MoneyKind,
   type MoneyMovement,
 } from "../../hooks/finance/useMoney";
@@ -56,6 +66,22 @@ export function HoldPaymentDialog(
   return <PaymentEntryForm {...props} />;
 }
 
+type Sending = Omit<MoneyInput, "clientKey" | "projectId"> & {
+  edit?: MoneyEdit;
+};
+
+/** The correction of `entry` as the money form sends it. */
+const editOf = (
+  entry: MoneyMovement,
+  input: Sending,
+): MoneyInput & { edit?: MoneyEdit } => ({
+  ...input,
+  // Only a new entry reads the key; an edit goes by id and version.
+  clientKey: entry.id,
+  // A client payment's project never changes.
+  projectId: entry.project?.id ?? null,
+});
+
 /** One form: a new hold, or with `entry` the correction of a returned one. */
 function PaymentEntryForm({
   payment,
@@ -72,6 +98,14 @@ function PaymentEntryForm({
   const hold = useHoldPayment();
   const send = useSendMoney();
   const refreshPayments = useRefreshClientPayments();
+  // The check and the send it leads to: no gap in which to press again.
+  const [working, setWorking] = useState(false);
+  const inFlight = useRef(false);
+  const [checkError, setCheckError] = useState<unknown>(null);
+  const [duplicate, setDuplicate] = useState<{
+    input: Sending;
+    title: string;
+  } | null>(null);
   /** Set when the send was answered with something else than was sent. */
   const [notSaved, setNotSaved] = useState<string | null>(null);
   // The version these fields were filled from.
@@ -98,7 +132,7 @@ function PaymentEntryForm({
     () => entry?.files.map((path) => ({ path })) ?? [],
   );
 
-  const busy = hold.isPending || send.isPending;
+  const busy = working || hold.isPending || send.isPending;
   const n = parseAmount(amount);
   const isBank = method === "bank";
   const receiptNeeded = isBank && payment.receipt_paths.length === 0;
@@ -109,25 +143,77 @@ function PaymentEntryForm({
     !!partyName.trim() &&
     (!receiptNeeded || files.length > 0);
 
+  // Escape on the duplicate warning closes only the warning.
   const close = () => {
-    if (!busy) onClose();
+    if (!busy && !duplicate) onClose();
   };
 
-  const submit = () => {
-    if (n === null) return;
-    const fields = {
-      amount: n,
-      date,
-      partyName: partyName.trim(),
-      transferNumber: isBank ? transferNumber.trim() || null : null,
-      description: description.trim() || null,
-      files,
-    };
+  /** One send at a time, the check before it included. */
+  const once = async (work: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setWorking(true);
+    setCheckError(null);
+    hold.reset();
+    send.reset();
+    try {
+      await work();
+    } finally {
+      inFlight.current = false;
+      setWorking(false);
+    }
+  };
+
+  const submit = () =>
+    once(async () => {
+      if (n === null) return;
+      const input: Sending = {
+        amount: n,
+        date,
+        partyName: partyName.trim(),
+        transferNumber: isBank ? transferNumber.trim() || null : null,
+        description: description.trim() || null,
+        files,
+        kind: method,
+        currency: entry?.currency ?? (payment.currency as MoneyCurrency),
+        edit: entry && { id: entry.id, version },
+      };
+      // After a lost reply the entry would match itself; the key covers it.
+      const mayBeSaved = attempt
+        ? attempt.unanswered.has(
+            holdCore(attempt.clientKey, {
+              ...input,
+              method,
+              paymentId: payment.id,
+            }),
+          )
+        : !!entry && send.mayBeSaved(editOf(entry, input));
+      if (!mayBeSaved) {
+        try {
+          const title = duplicateTitle(await checkDuplicates(input));
+          if (title) {
+            setDuplicate({ input, title });
+            return;
+          }
+        } catch (e) {
+          setCheckError(e);
+          return;
+        }
+      }
+      await deliver(input);
+    });
+
+  const deliver = async (input: Sending) => {
     // A failure shows through the mutation's error.
     const failed = (): void => undefined;
     if (attempt) {
-      hold
-        .mutateAsync({ ...fields, attempt, paymentId: payment.id, method })
+      await hold
+        .mutateAsync({
+          ...input,
+          attempt,
+          paymentId: payment.id,
+          method: input.kind,
+        })
         .then((saved) => {
           onSaved?.();
           if (saved.status === "declined") {
@@ -146,17 +232,8 @@ function PaymentEntryForm({
       return;
     }
     if (!entry) return;
-    send
-      .mutateAsync({
-        ...fields,
-        // Only a new entry reads the key; an edit goes by id and version.
-        clientKey: entry.id,
-        kind: method,
-        currency: entry.currency,
-        // A client payment's project never changes.
-        projectId: entry.project?.id ?? null,
-        edit: { id: entry.id, version },
-      })
+    await send
+      .mutateAsync(editOf(entry, input))
       .then(onClose, failed)
       // Also after a failure: the entry may have changed all the same.
       .finally(refreshPayments);
@@ -261,7 +338,7 @@ function PaymentEntryForm({
           </p>
         )}
 
-        <ErrorLine error={hold.error ?? send.error} />
+        <ErrorLine error={checkError ?? hold.error ?? send.error} />
         {attempt && isUsedKey(hold.error) && (
           <div className="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
             <p>
@@ -275,7 +352,7 @@ function PaymentEntryForm({
               onClick={() => {
                 // The attempt outlives the dialog, so the new key does too.
                 attempt.clientKey = crypto.randomUUID();
-                submit();
+                void submit();
               }}
             >
               إرسال كحركة جديدة
@@ -292,7 +369,7 @@ function PaymentEntryForm({
             variant="success"
             loading={busy}
             disabled={!valid || !!notSaved}
-            onClick={submit}
+            onClick={() => void submit()}
           >
             إرسال للمراجعة
           </Button>
@@ -301,6 +378,15 @@ function PaymentEntryForm({
           </Button>
         </div>
       </div>
+      <DuplicateDialog
+        title={duplicate?.title}
+        onCancel={() => setDuplicate(null)}
+        onConfirm={() => {
+          const input = duplicate?.input;
+          setDuplicate(null);
+          if (input) void once(() => deliver(input));
+        }}
+      />
     </Dialog>
   );
 }

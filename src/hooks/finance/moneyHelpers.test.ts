@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { ApiError } from "../../lib/apiError";
 import {
   differsFromSent,
+  duplicateTitle,
+  holdCore,
   isUsedKey,
   newSendMemory,
   parseAmount,
@@ -99,4 +101,22 @@ test("a send is the same one while key, kind, currency, amount, project and date
     assert.notEqual(sendCore({ ...v, [field]: value }), core, field);
   }
   assert.equal(sendCore({ ...v, partyName: "x", description: "y", files: [1] } as typeof v), core);
+});
+
+test("the duplicate warning names what matches, and is absent when nothing does", () => {
+  assert.equal(duplicateTitle({ same_amount: false, same_transfer: false }), null);
+  assert.equal(duplicateTitle({ same_amount: true, same_transfer: false }), "توجد حركة بنفس المبلغ والتاريخ");
+  assert.equal(
+    duplicateTitle({ same_amount: true, same_transfer: true }),
+    "توجد حركة بنفس المبلغ والتاريخ، ورقم الحوالة مسجّل من قبل",
+  );
+});
+
+test("a hold resent after a lost reply skips the check only with the same values and key", () => {
+  const memory = newSendMemory();
+  const v = { paymentId: "p", method: "cash", amount: 100, date: "2026-12-29" };
+  rememberFailure(memory, holdCore("k", v), new Error("no reply"), true);
+  assert.equal(memory.unanswered.has(holdCore("k", { ...v })), true);
+  assert.equal(memory.unanswered.has(holdCore("k", { ...v, amount: 200 })), false);
+  assert.equal(memory.unanswered.has(holdCore("k2", v)), false);
 });

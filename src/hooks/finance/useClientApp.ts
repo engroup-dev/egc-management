@@ -18,7 +18,7 @@ import { amountToArabicWords } from "../../utils/arabicNumberToWords";
 import { getUserData } from "../../lib/userStorage";
 import { bookProjectQueryOptions } from "../projects/useBookProjects";
 import { differsFromHeld, pairSignedUrls } from "./clientAppHelpers";
-import { newSendMemory, rememberFailure, type SendMemory } from "./moneyHelpers";
+import { holdCore, newSendMemory, rememberFailure, type SendMemory } from "./moneyHelpers";
 import {
   uploadMoneyFiles,
   type MoneyFile,
@@ -601,7 +601,7 @@ export function useHoldPayment() {
         return { ...data, differs: differsFromHeld(data, v, paths) };
       } catch (e) {
         // Kept when the server may have saved the entry with them.
-        const unused = rememberFailure(v.attempt, clientKey, e, sending);
+        const unused = rememberFailure(v.attempt, holdCore(clientKey, v), e, sending);
         if (unused.length > 0) {
           await api
             .delete("/storage/money-files", { body: { paths: unused } })

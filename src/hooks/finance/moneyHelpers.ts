@@ -60,6 +60,18 @@ export interface SendMemory {
 
 export const newSendMemory = (): SendMemory => ({ stored: new Map(), unanswered: new Set() });
 
+/** The duplicate warning, or null when nothing looks the same. */
+export function duplicateTitle(found: { same_amount: boolean; same_transfer: boolean }): string | null {
+  return (
+    [
+      found.same_amount && "توجد حركة بنفس المبلغ والتاريخ",
+      found.same_transfer && "رقم الحوالة مسجّل من قبل",
+    ]
+      .filter(Boolean)
+      .join("، و") || null
+  );
+}
+
 /** What the server's resend check compares, plus the one-time key. */
 export function sendCore(v: {
   clientKey: string;
@@ -70,6 +82,14 @@ export function sendCore(v: {
   date: string;
 }): string {
   return JSON.stringify([v.clientKey, v.kind, v.currency, v.amount, v.projectId, v.date]);
+}
+
+/** The same for a hold on a client's payment, whose project and currency are fixed. */
+export function holdCore(
+  clientKey: string,
+  v: { paymentId: string; method: string; amount: number; date: string },
+): string {
+  return JSON.stringify([clientKey, v.paymentId, v.method, v.amount, v.date]);
 }
 
 /**
