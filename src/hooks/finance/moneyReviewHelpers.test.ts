@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   acceptMany,
   bulkSkipReason,
+  missingImages,
+  readState,
+  stillTicked,
   movementPrintHtml,
   normalizeSearch,
   outcomeWasApplied,
@@ -146,4 +149,27 @@ test("print shows images and counts the PDFs it can't embed", () => {
   );
   assert.equal(html.match(/<img /g)?.length, 1);
   assert.ok(html.includes("مرفق 2 ملف PDF"));
+});
+
+test("an entry that moved on since it was read needs reading again", () => {
+  assert.equal(readState(null, 3), "loading");
+  assert.equal(readState(3, 3), "current");
+  assert.equal(readState(3, 4), "changed");
+  // the reload after an own action hasn't arrived: the server will refuse
+  assert.equal(readState(4, 3), "current");
+});
+
+test("a tick is dropped once its entry changes or leaves the list", () => {
+  const rows = [entry({ id: "a", version: 1 }), entry({ id: "b", version: 2 })];
+  assert.deepEqual(
+    stillTicked(rows, { a: 1, b: 1, gone: 1 }).map((m) => m.id),
+    ["a"],
+  );
+});
+
+test("receipt images without a link are counted; PDFs are never embedded", () => {
+  const m = entry({ files: ["u/a.jpg", "u/b.pdf"], client_receipts: ["c/d.png"] });
+  assert.equal(missingImages(m, []), 2);
+  assert.equal(missingImages(m, [{ path: "u/a.jpg" }]), 1);
+  assert.equal(missingImages(m, [{ path: "u/a.jpg" }, { path: "c/d.png" }]), 0);
 });

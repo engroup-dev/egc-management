@@ -133,14 +133,15 @@ export function useMoneyMovement(id: string | null) {
 /**
  * Sends a change to an entry. When the reply is lost (no answer, or a server
  * error), the entry is read again before anything is called a failure.
+ * Resolves to the entry's version after the change.
  */
 async function sendChecked(
-  send: () => Promise<unknown>,
+  send: () => Promise<{ data: MoneyMovement }>,
   sent: { action: MoneySent; id: string; version: number },
   userId: string,
-): Promise<void> {
+): Promise<number> {
   try {
-    await send();
+    return (await send()).data.version;
   } catch (error) {
     if (error instanceof ApiError && error.status < 500) throw error;
     let now: MoneyMovementDetail;
@@ -150,13 +151,14 @@ async function sendChecked(
       throw new Error("لم يصل رد الخادم، أعد تحميل الحركة لمعرفة إن تم الإجراء");
     }
     if (!outcomeWasApplied(sent, now, userId)) throw error;
+    return now.version;
   }
 }
 
 function runMoneyAction(v: MoneyAction, userId: string) {
   return sendChecked(
     () =>
-      api.post(`/money/movements/${v.id}/${v.action}`, {
+      api.post<{ data: MoneyMovement }>(`/money/movements/${v.id}/${v.action}`, {
         version: v.version,
         reason: v.reason,
       }),
@@ -190,9 +192,9 @@ export function useMoneyBulkAccept() {
   const { user } = useAuth();
   return useMutation({
     mutationFn: (items: { id: string; version: number }[]) =>
-      acceptMany(items, (i) =>
-        runMoneyAction({ ...i, action: "accept" }, user?.id ?? ""),
-      ),
+      acceptMany(items, async (i) => {
+        await runMoneyAction({ ...i, action: "accept" }, user?.id ?? "");
+      }),
     onSettled: () => refreshMoney(qc),
   });
 }
@@ -212,7 +214,8 @@ export function useMoneyReviewEdit() {
       description: string | null;
     }) =>
       sendChecked(
-        () => api.put(`/money/movements/${id}`, body),
+        () =>
+          api.put<{ data: MoneyMovement }>(`/money/movements/${id}`, body),
         { action: "edit", id, version: body.version },
         user?.id ?? "",
       ),

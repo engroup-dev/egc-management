@@ -60,6 +60,37 @@ export function outcomeWasApplied(
   );
 }
 
+/**
+ * Whether the open entry is still the one the reviewer read. "read" is the
+ * version first shown, moved on only by their own actions.
+ */
+export function readState(
+  read: number | null,
+  live: number,
+): "loading" | "current" | "changed" {
+  if (read === null) return "loading";
+  return live > read ? "changed" : "current";
+}
+
+/** The ticked entries still in the list, at the version that was ticked. */
+export function stillTicked(
+  rows: MoneyMovement[],
+  ticked: Record<string, number>,
+): MoneyMovement[] {
+  return rows.filter((m) => ticked[m.id] === m.version);
+}
+
+/** How many receipt images a print would leave out for want of a link. */
+export function missingImages(
+  m: MoneyMovement,
+  links: { path: string }[],
+): number {
+  const have = new Set(links.map((l) => l.path));
+  return [...m.files, ...m.client_receipts].filter(
+    (p) => !isPdf(p) && !have.has(p),
+  ).length;
+}
+
 /** Accepts one after another; a failure is noted and the rest still go. */
 export async function acceptMany(
   items: { id: string; version: number }[],

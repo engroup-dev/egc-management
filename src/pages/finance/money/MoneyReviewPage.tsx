@@ -54,7 +54,10 @@ import {
   formatAmount,
   formatWhen,
   isPdf,
+  missingImages,
   normalizeSearch,
+  readState,
+  stillTicked,
   sumByCurrency,
   type MoneyActionName,
 } from "../../../hooks/finance/moneyReviewHelpers";
@@ -91,16 +94,18 @@ export default function MoneyReviewPage() {
   const [filters, setFilters] = useState(NO_FILTERS);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // each entry as it was when ticked: that version is the one accepted
-  const [ticked, setTicked] = useState<Record<string, MoneyMovement>>({});
+  // the version each entry had when ticked: a changed entry loses its tick
+  const [ticked, setTicked] = useState<Record<string, number>>({});
   const [bulk, setBulk] = useState<MoneyMovement[] | null>(null);
+  // counts the times the open entry was opened afresh
+  const [opening, setOpening] = useState(0);
 
   const list = useMoneyReview(filters);
   const projects = useMoneyProjects();
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
-  // only what is still on screen: nothing is accepted unseen
-  const tickedRows = rows.flatMap((m) => ticked[m.id] ?? []);
+  // only what is still on screen, unchanged: nothing is accepted unseen
+  const tickedRows = stillTicked(rows, ticked);
 
   // another filter is another list: nothing stays picked unseen
   const filter = (patch: Partial<MoneyReviewFilters>) => {
@@ -125,7 +130,7 @@ export default function MoneyReviewPage() {
 
   const toggle = (m: MoneyMovement) =>
     setTicked(({ [m.id]: was, ...rest }) =>
-      was ? rest : { ...rest, [m.id]: m },
+      was === m.version ? rest : { ...rest, [m.id]: m.version },
     );
 
   return (
@@ -237,7 +242,7 @@ export default function MoneyReviewPage() {
                     type="checkbox"
                     className="h-4 w-4 shrink-0"
                     aria-label="تحديد للقبول"
-                    checked={!!ticked[m.id]}
+                    checked={ticked[m.id] === m.version}
                     disabled={list.isPlaceholderData}
                     onChange={() => toggle(m)}
                   />
@@ -276,7 +281,9 @@ export default function MoneyReviewPage() {
               </div>
             )}
           </div>
-          {selectedId && <Detail key={selectedId} id={selectedId} />}
+          {selectedId && (
+            <Detail key={`${selectedId}:${opening}`} id={selectedId} />
+          )}
         </div>
       )}
 
@@ -284,9 +291,12 @@ export default function MoneyReviewPage() {
         <BulkDialog
           entries={bulk}
           userId={user?.id ?? ""}
-          onClose={(ran) => {
+          onClose={(done) => {
             setBulk(null);
-            if (ran) setTicked({});
+            if (!done) return;
+            setTicked({});
+            // their own accept is no surprise change to the open entry
+            if (selectedId && done.includes(selectedId)) setOpening((n) => n + 1);
           }}
         />
       )}
@@ -449,8 +459,11 @@ function Detail({ id }: { id: string }) {
     action: Reasoned;
     m: MoneyMovement;
   } | null>(null);
+  // the version the reviewer has read: the first one fetched for this opening
+  const [read, setRead] = useState<number | null>(null);
 
   const m = entry.data;
+  if (m && read === null && entry.isFetchedAfterMount) setRead(m.version);
   if (!m)
     return entry.error ? <ErrorLine error={entry.error} /> : <Loading />;
 
@@ -461,7 +474,9 @@ function Detail({ id }: { id: string }) {
   const dirty = !!draft && differs(draft, draft.base) && differs(draft, m);
   const form = dirty ? draft : draftOf(m);
   const busy = action.isPending || edit.isPending;
-  const locked = busy || (editable && dirty);
+  const state = readState(read, m.version);
+  const unread = state !== "current";
+  const locked = busy || unread || (editable && dirty);
   const hasFiles = m.files.length + m.client_receipts.length > 0;
 
   const ask = (name: Reasoned) => {
@@ -485,19 +500,28 @@ function Detail({ id }: { id: string }) {
               size="sm"
               variant="primary-outline"
               disabled={hasFiles && urls.isLoading}
-              onClick={() =>
+              onClick={() => {
+                const links = urls.data ?? [];
+                const missing = missingImages(m, links);
+                if (
+                  missing &&
+                  !window.confirm(
+                    `تعذّر تحميل ${missing} من صور المرفقات، ستُطبع الحركة بدونها. هل تريد المتابعة؟`,
+                  )
+                )
+                  return;
                 printMovement(
                   m,
-                  (urls.data ?? [])
-                    .filter((f) => !isPdf(f.path))
-                    .map((f) => f.url),
-                )
-              }
+                  links.filter((f) => !isPdf(f.path)).map((f) => f.url),
+                );
+              }}
             >
               <Printer className="ml-1 h-4 w-4" />
               طباعة
             </Button>
-            {m.income_id && <PrintDepositButton incomeId={m.income_id} />}
+            {m.income_id && (
+              <PrintDepositButton incomeId={m.income_id} overlayOnBody />
+            )}
             {!own && m.status === "pending" && (
               <>
                 <Button
@@ -507,7 +531,10 @@ function Detail({ id }: { id: string }) {
                   disabled={locked || !m.project}
                   onClick={() => {
                     edit.reset();
-                    action.mutate({ action: "accept", id, version: m.version });
+                    action.mutate(
+                      { action: "accept", id, version: m.version },
+                      { onSuccess: setRead },
+                    );
                   }}
                 >
                   <Check className="ml-1 h-4 w-4" />
@@ -539,7 +566,7 @@ function Detail({ id }: { id: string }) {
               <Button
                 size="sm"
                 variant="error"
-                disabled={busy}
+                disabled={busy || unread}
                 onClick={() => ask("undo")}
               >
                 إلغاء القبول
@@ -548,6 +575,16 @@ function Detail({ id }: { id: string }) {
           </div>
         </div>
 
+        {state === "changed" && !busy && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <AlertTriangle className="h-4 w-4" />
+            <span className="font-semibold">تغيّرت الحركة</span>
+            <span>راجع تفاصيلها وسجلها قبل أي إجراء.</span>
+            <Button size="sm" variant="muted" onClick={() => setRead(m.version)}>
+              اطّلعت على التغيير
+            </Button>
+          </div>
+        )}
         {own && (
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
             سجّلت هذه الحركة بنفسك، يراجعها شخص آخر
@@ -597,7 +634,7 @@ function Detail({ id }: { id: string }) {
             form={form}
             dirty={dirty}
             saving={edit.isPending}
-            disabled={busy}
+            disabled={busy || unread}
             onChange={(patch) => setDraft({ ...form, ...patch })}
             onRevert={() => setDraft(null)}
             onSave={() => {
@@ -611,7 +648,10 @@ function Detail({ id }: { id: string }) {
                   description: form.description.trim() || null,
                 },
                 {
-                  onSuccess: () => setDraft(null),
+                  onSuccess: (version) => {
+                    setRead(version);
+                    setDraft(null);
+                  },
                   onError: (e) => {
                     if (isConflict(e)) setDraft(null);
                   },
@@ -639,7 +679,10 @@ function Detail({ id }: { id: string }) {
             action.mutate(
               { action: asking.action, id, version: asking.m.version, reason },
               {
-                onSuccess: () => setAsking(null),
+                onSuccess: (version) => {
+                  setRead(version);
+                  setAsking(null);
+                },
                 // out of date: back to the reloaded entry, which says why
                 onError: (e) => {
                   if (isConflict(e)) setAsking(null);
@@ -706,14 +749,17 @@ function ReviewEdit({
     <div className="space-y-3 rounded-lg border border-gray-200 p-3">
       <ErrorLine error={projects.error} />
       <div className="grid gap-3 sm:grid-cols-2">
-        <SearchableSelectField
-          id="money-edit-project"
-          label="المشروع"
-          placeholder={UNKNOWN_PROJECT}
-          value={form.project_id}
-          onChange={(project_id) => onChange({ project_id })}
-          options={[{ value: "", label: UNKNOWN_PROJECT }, ...options]}
-        />
+        {/* the picker ignores its own disabled: a fieldset stops its button */}
+        <fieldset disabled={disabled} className="min-w-0 disabled:opacity-50">
+          <SearchableSelectField
+            id="money-edit-project"
+            label="المشروع"
+            placeholder={UNKNOWN_PROJECT}
+            value={form.project_id}
+            onChange={(project_id) => onChange({ project_id })}
+            options={[{ value: "", label: UNKNOWN_PROJECT }, ...options]}
+          />
+        </fieldset>
         <Field label="التاريخ">
           <input
             type="date"
@@ -844,7 +890,8 @@ function BulkDialog({
 }: {
   entries: MoneyMovement[];
   userId: string;
-  onClose: (ran: boolean) => void;
+  /** The ids it accepted, or null when nothing was sent. */
+  onClose: (done: string[] | null) => void;
 }) {
   const bulk = useMoneyBulkAccept();
   const included = entries.filter((m) => !bulkSkipReason(m, userId));
@@ -854,7 +901,7 @@ function BulkDialog({
   const line = (m: MoneyMovement) =>
     `${money(m.amount, m.currency)} · ${KIND_LABEL[m.kind]} · ${m.project?.name ?? UNKNOWN_PROJECT} · ${m.party_name ?? ""}`;
   const close = () => {
-    if (!bulk.isPending) onClose(!bulk.isIdle);
+    if (!bulk.isPending) onClose(bulk.isIdle ? null : (result?.done ?? []));
   };
 
   return (
