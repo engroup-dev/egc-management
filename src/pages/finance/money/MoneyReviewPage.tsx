@@ -55,6 +55,7 @@ import {
   formatWhen,
   isPdf,
   missingImages,
+  openingState,
   normalizeSearch,
   readState,
   stillTicked,
@@ -459,13 +460,28 @@ function Detail({ id }: { id: string }) {
     action: Reasoned;
     m: MoneyMovement;
   } | null>(null);
-  // the version the reviewer has read: the first one fetched for this opening
+  // the version the reviewer has read: the first one shown for this opening
   const [read, setRead] = useState<number | null>(null);
 
   const m = entry.data;
-  if (m && read === null && entry.isFetchedAfterMount) setRead(m.version);
-  if (!m)
-    return entry.error ? <ErrorLine error={entry.error} /> : <Loading />;
+  const opening = openingState({
+    read,
+    fetched: entry.isFetchedAfterMount,
+    failed: entry.isError,
+    fetching: entry.isFetching,
+    offline: entry.fetchStatus === "paused",
+  });
+  if (opening === "fetched" && m) setRead(m.version);
+  if (opening === "failed")
+    return (
+      <div className="space-y-2 lg:self-start">
+        <ErrorLine error={entry.error ?? new Error("لا يوجد اتصال بالإنترنت")} />
+        <Button size="sm" variant="muted" onClick={() => void entry.refetch()}>
+          إعادة المحاولة
+        </Button>
+      </div>
+    );
+  if (opening !== "open" || !m) return <Loading />;
 
   const own = m.created_by === user?.id;
   const editable = !own && m.status === "pending";

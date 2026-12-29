@@ -61,6 +61,26 @@ export function outcomeWasApplied(
 }
 
 /**
+ * What the detail shows while an entry is being opened. A cached copy isn't
+ * shown: the first copy on screen is the one the fetch brought, and its version
+ * is the one "read" ("fetched": record it now).
+ */
+export function openingState(f: {
+  read: number | null;
+  /** A fetch has finished, well or badly, since the entry was opened. */
+  fetched: boolean;
+  failed: boolean;
+  fetching: boolean;
+  /** The fetch is waiting for a connection. */
+  offline: boolean;
+}): "open" | "fetched" | "loading" | "failed" {
+  if (f.read !== null) return "open";
+  if (f.offline) return "failed";
+  if (f.fetching || !f.fetched) return "loading";
+  return f.failed ? "failed" : "fetched";
+}
+
+/**
  * Whether the open entry is still the one the reviewer read. "read" is the
  * version first shown, moved on only by their own actions.
  */

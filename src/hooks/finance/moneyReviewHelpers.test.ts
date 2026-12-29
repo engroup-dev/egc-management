@@ -4,6 +4,7 @@ import {
   acceptMany,
   bulkSkipReason,
   missingImages,
+  openingState,
   readState,
   stillTicked,
   movementPrintHtml,
@@ -172,4 +173,18 @@ test("receipt images without a link are counted; PDFs are never embedded", () =>
   assert.equal(missingImages(m, []), 2);
   assert.equal(missingImages(m, [{ path: "u/a.jpg" }]), 1);
   assert.equal(missingImages(m, [{ path: "u/a.jpg" }, { path: "c/d.png" }]), 0);
+});
+
+test("an entry is shown only once the fetch made on opening it has answered", () => {
+  const fetch = { read: null, fetched: false, failed: false, fetching: true, offline: false };
+  // a cached copy may be there, and is not shown
+  assert.equal(openingState(fetch), "loading");
+  assert.equal(openingState({ ...fetch, fetched: true, fetching: false }), "fetched");
+  const failed = { ...fetch, fetched: true, failed: true, fetching: false };
+  assert.equal(openingState(failed), "failed");
+  assert.equal(openingState({ ...failed, fetching: true }), "loading");
+  assert.equal(openingState({ ...fetch, fetching: false, offline: true }), "failed");
+  // once read, a failed or running reload doesn't take the entry away
+  assert.equal(openingState({ ...failed, read: 2 }), "open");
+  assert.equal(openingState({ ...fetch, read: 2 }), "open");
 });
