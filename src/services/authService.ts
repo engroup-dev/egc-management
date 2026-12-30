@@ -130,14 +130,19 @@ async function apiLogout(): Promise<void> {
 }
 
 async function apiLogin(email: string, password: string): Promise<UserData> {
-  // 1. Authenticate with the API (refusals carry Supabase's own messages)
+  // 1. Authenticate with the API (other refusals carry Supabase's own messages)
   const { data } = await api.post<{
     data: { token: string; user: { id: string; email: string | null } };
   }>(
     "/auth/login",
     { email, password, device_name: API_DEVICE_NAME },
     { anonymous: true },
-  );
+  ).catch((err: unknown): never => {
+    // The login form shows the message as it is; same wording as EGC Builder.
+    if (err instanceof ApiError && err.code === "invalid_credentials")
+      throw new Error("بيانات تسجيل الدخول غير صحيحة.");
+    throw err;
+  });
   if (!data?.user) throw new Error("No user data returned");
 
   setApiToken(data.token);

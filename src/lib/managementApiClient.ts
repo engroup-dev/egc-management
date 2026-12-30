@@ -26,11 +26,15 @@ export const fetchManagementApi = async (
   });
   if (!__TEST_BUILD__) return response;
 
-  // The test system may have no printing service (https://pdf.invalid): say so,
-  // instead of the browser's "Failed to fetch".
+  // Instead of the browser's "Failed to fetch". An address ending in .invalid
+  // (https://pdf.invalid) means the test system has no printing service.
   return response.catch((err): Response => {
     console.error("pdf-service", err);
-    throw new Error("خدمة الطباعة غير متوفرة في النسخة التجريبية");
+    throw new Error(
+      new URL(MANAGEMENT_API_URL).hostname.endsWith(".invalid")
+        ? "خدمة الطباعة غير متوفرة في النسخة التجريبية"
+        : "تعذر الوصول إلى خدمة الطباعة",
+    );
   });
 };
 
