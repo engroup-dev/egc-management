@@ -5,19 +5,14 @@ import { supabase } from "../../lib/supabaseClient";
 import { api, API_ENABLED } from "../../lib/apiClient";
 import { apiRpc } from "../../lib/apiRpc";
 import { invalidateSchedule } from "../../hooks/tasks/useTaskSchedule";
-import { FileStack, ChevronRight, List, ChartGantt, Workflow, SquareKanban, Download, Link2, ArrowLeftRight } from "lucide-react";
+import { FileStack, ChevronRight, List, Workflow } from "lucide-react";
 import { useTaskBoard, type TaskBoardData, type TaskRow } from "../../hooks/tasks/useTaskBoard";
 import TaskTable from "../../components/tasks/board/TaskTable";
 import BoardSwitcher from "../../components/tasks/board/BoardSwitcher";
-import TaskGantt from "../../components/tasks/gantt/TaskGantt";
 import TaskFlow from "../../components/tasks/flow/TaskFlow";
-import TaskTypeBoard from "../../components/tasks/kanban/TaskTypeBoard";
 import TemplatePickerModal from "../../components/tasks/templates/TemplatePickerModal";
-import ZoneBar from "../../components/tasks/zones/ZoneBar";
-import ImportTasksDialog from "../../components/tasks/zones/ImportTasksDialog";
 import AddZoneRefsDialog from "../../components/tasks/zones/AddZoneRefsDialog";
 import { useFlowRefs } from "../../hooks/tasks/useFlowRefs";
-import ChainZonesDialog from "../../components/tasks/zones/ChainZonesDialog";
 import { useSpaceZones } from "../../hooks/tasks/useZones";
 import CopyToZonesDialog from "../../components/tasks/zones/CopyToZonesDialog";
 import { TemplateModeProvider } from "../../components/tasks/TemplateModeContext";
@@ -28,7 +23,7 @@ import PushToBoardsModal from "../../components/tasks/templates/PushToBoardsModa
 import TemplateChangesModal from "../../components/tasks/templates/TemplateChangesModal";
 import { useTemplateSyncActions, useTemplateSyncStatus } from "../../hooks/tasks/useTemplateSync";
 import { NO_CAPS, taskRowCaps, useMyTaskAccess, useSpaceCaps } from "../../hooks/tasks/useTaskAccess";
-import { HIGHLIGHT_FILL, useFlowState } from "../../hooks/tasks/useFlowState";
+import { useFlowState } from "../../hooks/tasks/useFlowState";
 import { archiveTasks } from "../../hooks/tasks/taskArchive";
 import { BoardAccessProvider } from "../../components/tasks/BoardAccessContext";
 import { TaskListPageSkeleton } from "../../components/tasks/TasksSkeletons";
@@ -41,19 +36,15 @@ import { useDependencyEdit } from "../../hooks/tasks/dependencyEdit";
 // see TemplateModeContext.tsx for what that changes.
 //
 // `view` comes from the route (TasksRoutes.tsx): board/:id is the list,
-// board/:id/gantt the Gantt, board/:id/flow the link diagram and
-// board/:id/types the board by task type — the last two (and the Gantt's
-// 2026-10-17 redesign) after Construction Flow, the tool a client gave us as
-// the model (plans/construction-flow-comparison/). All four read the same
-// useTaskBoard query, so switching is instant and edits made in one show up
-// in the others.
-export type BoardView = "list" | "gantt" | "flow" | "types";
+// board/:id/flow the link diagram (after Construction Flow, the tool a client
+// gave us as the model — plans/construction-flow-comparison/). Both read the
+// same useTaskBoard query, so switching is instant. The Gantt and the
+// by-type board views were removed on 2026-12-28.
+export type BoardView = "list" | "flow";
 
 const VIEW_TABS: { view: BoardView; path: string; label: string; Icon: typeof List }[] = [
   { view: "list", path: "", label: "قائمة", Icon: List },
-  { view: "gantt", path: "/gantt", label: "مخطط زمني", Icon: ChartGantt },
   { view: "flow", path: "/flow", label: "مخطط الروابط", Icon: Workflow },
-  { view: "types", path: "/types", label: "الأنواع", Icon: SquareKanban },
 ];
 
 export default function TaskBoardPage({ view }: { view: BoardView }) {
@@ -71,7 +62,6 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
     updateTitle,
     updateStartDate,
     updateDueDate,
-    updateTaskDates,
     updateDuration,
     updateLag,
     setAssignees,
@@ -90,8 +80,6 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
   const { openCreateTask } = useCreateTaskDialog();
   const { link, unlink, reverse, setLinkType } = useDependencyEdit(boardId);
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
-  const [showImport, setShowImport] = useState(false);
-  const [showChainZones, setShowChainZones] = useState(false);
   // "نسخ إلى مناطق أخرى": the tasks the dialog copies.
   const [copyTaskIds, setCopyTaskIds] = useState<string[] | null>(null);
   // The free diagram's shared layout + the tasks' highlight colours (every view shows them).
@@ -146,9 +134,6 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
   // Per task: an assignee may edit their own task even without space rights.
   const canEditTask = (taskId: string) =>
     taskRowCaps(spaceCaps, access?.assignee_caps, !!userId && (data.assigneesByTask.get(taskId) ?? []).includes(userId)).edit;
-  const highlightFills = new Map(
-    Array.from(flowState.state.highlights, ([taskId, color]) => [taskId, HIGHLIGHT_FILL[color]]),
-  );
   const deleteTasks = (taskIds: string[]) => {
     const titles = taskIds.map((id) => data.tasks.find((t) => t.id === id)?.title ?? "");
     void archiveTasks(taskIds, taskIds.length > 1 ? `حذف ${taskIds.length} مهام` : `حذف «${titles[0]}»`);
@@ -354,37 +339,6 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
             )}
           </div>
 
-          {/* Row 2 (تحتهن): Zone Tools */}
-          {!isTemplate && (
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setShowChainZones(true)}
-                className="flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-bold text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-all cursor-pointer shadow-2xs"
-                title="ربط مناطق المشروع تسلسلياً"
-              >
-                <Link2 className="h-3.5 w-3.5 text-gray-500" />
-                <span>ربط المناطق</span>
-              </button>
-
-              <button
-                onClick={() => setShowImport(true)}
-                className="flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-bold text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-all cursor-pointer shadow-2xs"
-                title="استيراد مهام من منطقة أخرى أو من قالب"
-              >
-                <Download className="h-3.5 w-3.5 text-gray-500" />
-                <span>استيراد مهام</span>
-              </button>
-
-              <Link
-                to={`/tasks/space/${data.board.space_id}/zones`}
-                className="flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-bold text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-all cursor-pointer shadow-2xs"
-                title="عرض المخطط الزمني الشامل للمناطق"
-              >
-                <ArrowLeftRight className="h-3.5 w-3.5 text-gray-500" />
-                <span>الخط الزمني للمناطق</span>
-              </Link>
-            </div>
-          )}
         </div>
       </div>
 
@@ -461,37 +415,6 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
                   }
                 : undefined
             }
-          />
-        ) : view === "types" ? (
-          <TaskTypeBoard
-            key={boardId}
-            tasks={boardTasks}
-            statuses={data.statuses}
-            taskTypes={data.taskTypes}
-            assigneesByTask={data.assigneesByTask}
-            employeesById={employeesById}
-            dependencyFlags={data.dependencyFlags}
-            onOpenTask={(taskId) => navigate(`/tasks/board/${data.board.id}/types/task/${taskId}`)}
-            onChangeTaskType={(taskId, taskTypeId) => updateTaskType({ taskId, taskTypeId })}
-            canAddType={!!access?.edit_all}
-            highlights={highlightFills}
-          />
-        ) : view === "gantt" ? (
-          <TaskGantt
-            key={boardId}
-            tasks={boardTasks}
-            highlights={highlightFills}
-            onOpenTask={(taskId) => navigate(`/tasks/board/${data.board.id}/gantt/task/${taskId}`)}
-            statuses={data.statuses}
-            taskTypes={data.taskTypes}
-            dependencies={data.dependencies}
-            dependencyFlags={data.dependencyFlags}
-            onChangeDates={(taskId, change) => updateTaskDates({ taskId, ...change })}
-            onLink={(pair) => link(pair)}
-            onUnlink={(pair) => unlink([pair])}
-            onReverseLink={(pair) => reverse(pair)}
-            onAddTask={spaceCaps.create ? () => addTask("", null) : undefined}
-            readOnly={!spaceCaps.edit}
           />
         ) : (
           <TaskTable
@@ -599,25 +522,6 @@ export default function TaskBoardPage({ view }: { view: BoardView }) {
           onClose={() => setRefPickAt(null)}
         />
       )}
-      {showImport && (
-        <ImportTasksDialog
-          spaceId={data.board.space_id}
-          targetBoardId={data.board.id}
-          targetZoneName={data.zoneName ?? data.board.name}
-          targetTasks={data.tasks}
-          onClose={() => setShowImport(false)}
-        />
-      )}
-
-      {showChainZones && (
-        <ChainZonesDialog
-          spaceId={data.board.space_id}
-          zones={zones}
-          onClose={() => setShowChainZones(false)}
-          onApplied={() => setShowChainZones(false)}
-        />
-      )}
-
       {copyTaskIds && copyTaskIds.length > 0 && (
         <CopyToZonesDialog
           spaceId={data.board.space_id}

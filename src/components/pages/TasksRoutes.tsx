@@ -1,4 +1,4 @@
-import { Routes, Route } from "react-router-dom";
+import { Navigate, Routes, Route, useParams } from "react-router-dom";
 import TasksLayout from "../sidebar/TasksLayout";
 import TasksPage from "../../pages/tasks/TasksPage";
 import TaskBoardPage from "../../pages/tasks/TaskBoardPage";
@@ -19,6 +19,22 @@ import PerformancePage from "../../pages/tasks/PerformancePage";
 import DashboardPage from "../../pages/tasks/DashboardPage";
 import TaskLogPage from "../../pages/tasks/TaskLogPage";
 import SiteWorkersPage from "../../pages/tasks/SiteWorkersPage";
+import MeetingsPage from "../../pages/tasks/meetings/MeetingsPage";
+import MeetingRunPage from "../../pages/tasks/meetings/MeetingRunPage";
+
+/** /tasks/board/:id/gantt[/task/:taskId] (and /types) → the same on the list. */
+function BoardListRedirect() {
+  const { boardId, "*": rest } = useParams();
+  const tail = rest ? `/${rest}` : "";
+  return <Navigate to={`/tasks/board/${boardId}${tail}`} replace />;
+}
+
+/** /tasks/space/:id/gantt[/task/:taskId] (and /zones) → the same on the list. */
+function SpaceListRedirect() {
+  const { spaceId, "*": rest } = useParams();
+  const tail = rest ? `/${rest}` : "";
+  return <Navigate to={`/tasks/space/${spaceId}${tail}`} replace />;
+}
 
 // App.tsx gates the whole /tasks/* mount point behind one section-level
 // permission (view_tasks_section: the menu entry). Inside it, access to
@@ -42,7 +58,7 @@ import SiteWorkersPage from "../../pages/tasks/SiteWorkersPage";
 // TasksPage.tsx's space cards — separate from space/:id/settings (D9,
 // which also holds D10's automations tab; react-router matches the more
 // specific path so the two bare/`/settings` routes don't collide).
-// board/:id/gantt (and space/:id/gantt, space/:id/zones) is the same page in another view — a path
+// board/:id/gantt is the same page in another view — a path
 // segment rather than ?view=gantt because TaskDetailPanel's base path is
 // built from pathname alone, so a query param would be dropped every
 // time the panel opened or closed. board/:id/flow (the link diagram) and
@@ -60,13 +76,10 @@ export default function TasksRoutes() {
         <Route path="board/:boardId" element={<TaskBoardPage view="list" />}>
           <Route path="task/:taskId" element={<TaskDetailPanel />} />
         </Route>
-        <Route path="board/:boardId/gantt" element={<TaskBoardPage view="gantt" />}>
-          <Route path="task/:taskId" element={<TaskDetailPanel />} />
-        </Route>
+        {/* the board's "مخطط زمني" and "الأنواع" views were removed (2026-12-28): old links land on the list */}
+        <Route path="board/:boardId/gantt/*" element={<BoardListRedirect />} />
+        <Route path="board/:boardId/types/*" element={<BoardListRedirect />} />
         <Route path="board/:boardId/flow" element={<TaskBoardPage view="flow" />}>
-          <Route path="task/:taskId" element={<TaskDetailPanel />} />
-        </Route>
-        <Route path="board/:boardId/types" element={<TaskBoardPage view="types" />}>
           <Route path="task/:taskId" element={<TaskDetailPanel />} />
         </Route>
         <Route element={<RequireTaskAccess scope="browse" />}>
@@ -101,19 +114,21 @@ export default function TasksRoutes() {
         <Route element={<RequirePermission permission="view_task_logs" />}>
           <Route path="activity" element={<TaskLogPage />} />
         </Route>
+        {/* «الاجتماعات» (database: meetings schema, egc-api 20261228100000) */}
+        <Route element={<RequirePermission permission="manage_task_meetings" />}>
+          <Route path="meetings" element={<MeetingsPage />} />
+          <Route path="meetings/:meetingId" element={<MeetingRunPage />} />
+        </Route>
         <Route element={<RequireTaskAccess scope="space" />}>
           <Route path="space/:spaceId/settings" element={<SpaceSettingsPage />} />
         </Route>
         <Route element={<RequireTaskAccess scope="space-view" />}>
-          <Route path="space/:spaceId" element={<SpaceTasksPage view="list" />}>
+          <Route path="space/:spaceId" element={<SpaceTasksPage />}>
             <Route path="task/:taskId" element={<TaskDetailPanel />} />
           </Route>
-          <Route path="space/:spaceId/gantt" element={<SpaceTasksPage view="gantt" />}>
-            <Route path="task/:taskId" element={<TaskDetailPanel />} />
-          </Route>
-          <Route path="space/:spaceId/zones" element={<SpaceTasksPage view="zones" />}>
-            <Route path="task/:taskId" element={<TaskDetailPanel />} />
-          </Route>
+          {/* the space's old "مخطط زمني" and "المناطق" views were removed: old links land on the list */}
+          <Route path="space/:spaceId/gantt/*" element={<SpaceListRedirect />} />
+          <Route path="space/:spaceId/zones/*" element={<SpaceListRedirect />} />
         </Route>
         {/* عمال المواقع — the server shows each one what is his */}
         <Route path="site-workers" element={<SiteWorkersPage />} />

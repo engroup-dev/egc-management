@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Tooltip from "../../ui/Tooltip";
 import { useTemplateMode } from "../TemplateModeContext";
 import { workingDaysLabel } from "./workingDays";
+import { QUIET_CELL, QUIET_HOVER } from "./quietCell";
 
 // "Days needed" — tasks.duration_days, the number of working days a task
 // takes (Friday excluded). The due date is computed from it, so changing it
@@ -19,6 +20,8 @@ interface DurationCellProps {
   isSummary?: boolean;
   /** Wider input, for the detail panel. */
   size?: "sm" | "md";
+  /** Plain text instead of a box (the task tree, see quietCell.ts). */
+  quiet?: boolean;
 }
 
 export default function DurationCell({
@@ -27,6 +30,7 @@ export default function DurationCell({
   readOnly = false,
   isSummary = false,
   size = "sm",
+  quiet = false,
 }: DurationCellProps) {
   const isTemplate = useTemplateMode();
   const [editing, setEditing] = useState(false);
@@ -88,7 +92,7 @@ export default function DurationCell({
         setDraft(days ? String(days) : "1");
         setEditing(true);
       }}
-      className={`inline-flex items-center justify-center whitespace-nowrap rounded-lg px-2.5 py-1 text-[13px] font-bold transition-all shadow-2xs ${
+      className={quiet ? `${QUIET_CELL} ${locked ? "cursor-default" : QUIET_HOVER}` : `inline-flex items-center justify-center whitespace-nowrap rounded-lg px-2.5 py-1 text-[13px] font-bold transition-all shadow-2xs ${
         days
           ? "border border-slate-200 bg-slate-50 text-slate-700 hover:border-primary/40 hover:bg-primary-superLight/20 hover:text-primary"
           : "text-slate-400 hover:text-slate-600 hover:bg-slate-100"
@@ -102,7 +106,7 @@ export default function DurationCell({
     <div
       ref={containerRef}
       data-duration-cell={!locked ? "true" : undefined}
-      className="inline-flex items-center justify-center"
+      className={quiet ? "flex items-center" : "inline-flex items-center justify-center"}
     >
       {editing ? (
         <input

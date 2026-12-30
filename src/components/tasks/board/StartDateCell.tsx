@@ -6,6 +6,7 @@ import { useTemplateMode } from "../TemplateModeContext";
 import { dateToDayOffset, dayOffsetLabel } from "./templateDates";
 import Tooltip from "../../ui/Tooltip";
 import { formatSlashDate } from "./taskDates";
+import { QUIET_CELL, QUIET_HOVER } from "./quietCell";
 
 // Same popover as DateCell (due date), but no overdue/soon coloring —
 // a start date is neutral, there's no "late" concept for it. The pill
@@ -48,6 +49,8 @@ interface StartDateCellProps {
   isSummary?: boolean;
   /** Linked task with a wait gap: offer to remove it. */
   onClearLag?: () => void;
+  /** Plain text instead of a box (the task tree, see quietCell.ts). */
+  quiet?: boolean;
 }
 
 export default function StartDateCell({
@@ -59,6 +62,7 @@ export default function StartDateCell({
   lagDays = 0,
   isSummary = false,
   onClearLag,
+  quiet = false,
 }: StartDateCellProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -131,9 +135,13 @@ export default function StartDateCell({
         <Tooltip label={tooltip}>
           <button
             onClick={() => !locked && setOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-100 border border-slate-200/80 px-3 py-1.5 text-[13px] font-bold text-slate-700 ${
-              locked ? "cursor-default" : "hover:bg-slate-200"
-            }`}
+            className={
+              quiet
+                ? `${QUIET_CELL} ${locked ? "cursor-default" : QUIET_HOVER}`
+                : `inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-100 border border-slate-200/80 px-3 py-1.5 text-[13px] font-bold text-slate-700 ${
+                    locked ? "cursor-default" : "hover:bg-slate-200"
+                  }`
+            }
           >
             {linked && !isSummary && <Link2 className="h-3.5 w-3.5 shrink-0 text-primary" />}
             {formatSlashDate(startDate)}
@@ -145,7 +153,11 @@ export default function StartDateCell({
       ) : (
         <button
           onClick={() => setOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-[13px] font-bold text-slate-500 hover:border-slate-400 hover:text-slate-700"
+          className={
+            quiet
+              ? `${QUIET_CELL} ${QUIET_HOVER} !text-slate-400`
+              : "inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-[13px] font-bold text-slate-500 hover:border-slate-400 hover:text-slate-700"
+          }
           title="المهمة غير مجدولة — اختر تاريخ البدء"
         >
           <CalendarDays className="h-3.5 w-3.5" />

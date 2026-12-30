@@ -33,6 +33,8 @@ interface AssigneeCellProps {
   /** Display only: the popover never opens (no edit rights). */
   readOnly?: boolean;
   variant?: "stack" | "button";
+  /** One calm colour for every avatar (the task tree). */
+  quiet?: boolean;
   /** Trigger content for variant="button". */
   buttonContent?: ReactNode;
   buttonClassName?: string;
@@ -48,6 +50,7 @@ export default function AssigneeCell({
   projectId,
   align = "right", readOnly = false,
   variant = "stack",
+  quiet = false,
   buttonContent,
   buttonClassName,
 }: AssigneeCellProps) {
@@ -119,8 +122,10 @@ export default function AssigneeCell({
             return (
               <Tooltip key={id} label={label}>
                 <span
-                  className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-[10px] font-semibold text-white"
-                  style={{ background: colorFor(id) }}
+                  className={`flex items-center justify-center rounded-full border-2 border-white text-[10px] font-semibold ${
+                    quiet ? "h-7 w-7 bg-primary-superLight text-primary-dark" : "h-6 w-6 text-white"
+                  }`}
+                  style={quiet ? undefined : { background: colorFor(id) }}
                 >
                   {employee ? initials(employee) : "?"}
                 </span>

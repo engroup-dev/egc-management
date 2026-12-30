@@ -25,7 +25,7 @@ export interface BoardColumnWidths {
 }
 
 export const DEFAULT_BOARD_COLUMN_WIDTHS: BoardColumnWidths = {
-  title: 340,
+  title: 400,
   status: 130,
   priority: 95,
   team: 110,

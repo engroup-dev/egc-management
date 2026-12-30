@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from "react-router-dom";
 import {
   Users,
   UserCog,
+  CalendarClock,
   Building2,
   FolderKanban,
   Building,
@@ -33,6 +34,7 @@ import { useTaskDirectory } from "../../hooks/tasks/useTaskDirectory";
 import DirectoryTaskRow, { directoryRowGridStyle } from "../../components/tasks/board/DirectoryTaskRow";
 import { matchSpaceNode, searchSidebarEntities } from "../../hooks/tasks/tasksSidebarSearch";
 import { useMyTaskAccess, useSpaceCaps } from "../../hooks/tasks/useTaskAccess";
+import { useCan } from "../../hooks/permissions/useCan";
 import NewBoardModal from "../../components/sidebar/NewBoardModal";
 import { SpaceCardsPageSkeleton } from "../../components/tasks/TasksSkeletons";
 
@@ -609,6 +611,7 @@ export default function TasksPage() {
   };
 
   const canBrowse = !!access && (access.view_all || Object.keys(access.spaces).length > 0);
+  const { can: canMeetings } = useCan("manage_task_meetings");
 
   const spaceGroups = useMemo(() => {
     if (!data) return [];
@@ -653,11 +656,11 @@ export default function TasksPage() {
 
   return (
     <div className="h-full overflow-y-auto p-6 lg:p-8" dir="rtl">
-      {/* Top Header & Search Bar */}
-      <div className="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Top Header */}
+      <div className="mb-6">
         <div>
           <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
-            <span>إدارة المهام والمشاريع</span>
+            <span>إدارة المشروعات</span>
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
               {filterCounts.all} مساحة
             </span>
@@ -666,9 +669,105 @@ export default function TasksPage() {
             متابعة إنجاز مشاريع الشركة ومناطق العمل والمهام اليومية
           </p>
         </div>
+      </div>
 
-        {/* Search & Layout Toggle */}
-        <div className="flex items-center gap-2.5 w-full md:w-auto">
+      {/* Quick View Hub (أعمالي & حسب الموظف & الاجتماعات) */}
+      {!searching && (
+        <div className="mb-6">
+          <div className={`grid grid-cols-1 gap-3 ${canMeetings ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+            <ViewCard
+              to="/tasks/my-work"
+              icon={Users}
+              label="أعمالي اليومية"
+              subtitle="المهام المسندة إليك مباشرة عبر جميع مشاريع الشركة"
+              badge={<CountBadge count={data?.myWorkCount ?? 0} />}
+            />
+            {canBrowse && (
+              <ViewCard
+                to="/tasks/by-assignee"
+                icon={UserCog}
+                label="حسب الموظف المسؤول"
+                subtitle="استعراض وتوزيع المهام المفتوحة مجمعة بحسب أعضاء الفريق"
+              />
+            )}
+            {canMeetings && (
+              <ViewCard
+                to="/tasks/meetings"
+                icon={CalendarClock}
+                label="الاجتماعات"
+                subtitle="الحضور، مراجعة الأسبوع الماضي، والتخطيط للأسبوع القادم"
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Quick Filter Tabs */}
+      <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3">
+        {!searching && (
+          <>
+            <button
+              onClick={() => setFilterMode("all")}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                filterMode === "all"
+                  ? "bg-primary text-white shadow-xs"
+                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              }`}
+            >
+              كل المشاريع ({filterCounts.all})
+            </button>
+            <button
+              onClick={() => setFilterMode("urgent")}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                filterMode === "urgent"
+                  ? "bg-red-600 text-white shadow-xs"
+                  : filterCounts.urgent > 0
+                  ? "bg-red-50 text-red-700 hover:bg-red-100 border border-red-200/80"
+                  : "bg-gray-100 text-gray-400"
+              }`}
+            >
+              <Flame className="h-3.5 w-3.5 fill-current" />
+              <span>عاجل ({filterCounts.urgent})</span>
+            </button>
+            <button
+              onClick={() => setFilterMode("overdue")}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                filterMode === "overdue"
+                  ? "bg-rose-600 text-white shadow-xs"
+                  : filterCounts.overdue > 0
+                  ? "bg-rose-50 text-rose-700 hover:bg-rose-100"
+                  : "bg-gray-100 text-gray-400"
+              }`}
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>بها متأخرات ({filterCounts.overdue})</span>
+            </button>
+            <button
+              onClick={() => setFilterMode("active")}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                filterMode === "active"
+                  ? "bg-slate-800 text-white shadow-xs"
+                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              }`}
+            >
+              قيد العمل ({filterCounts.active})
+            </button>
+            <button
+              onClick={() => setFilterMode("completed")}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                filterMode === "completed"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>مكتملة ({filterCounts.completed})</span>
+            </button>
+          </>
+        )}
+
+        {/* Search & Layout Toggle — beside the tabs */}
+        <div className="ms-auto flex items-center gap-2.5 w-full md:w-auto">
           {/* Autocomplete Search Container */}
           <div ref={searchContainerRef} className="relative flex-1 md:w-80">
             <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 shadow-xs transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/10">
@@ -777,92 +876,6 @@ export default function TasksPage() {
           <LayoutToggle value={layout} onChange={changeLayout} />
         </div>
       </div>
-
-      {/* Quick View Hub (أعمالي & حسب الموظف) */}
-      {!searching && (
-        <div className="mb-6">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <ViewCard
-              to="/tasks/my-work"
-              icon={Users}
-              label="أعمالي اليومية"
-              subtitle="المهام المسندة إليك مباشرة عبر جميع مشاريع الشركة"
-              badge={<CountBadge count={data?.myWorkCount ?? 0} />}
-            />
-            {canBrowse && (
-              <ViewCard
-                to="/tasks/by-assignee"
-                icon={UserCog}
-                label="حسب الموظف المسؤول"
-                subtitle="استعراض وتوزيع المهام المفتوحة مجمعة بحسب أعضاء الفريق"
-              />
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Quick Filter Tabs */}
-      {!searching && (
-        <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3">
-          <button
-            onClick={() => setFilterMode("all")}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
-              filterMode === "all"
-                ? "bg-primary text-white shadow-xs"
-                : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-            }`}
-          >
-            كل المشاريع ({filterCounts.all})
-          </button>
-          <button
-            onClick={() => setFilterMode("urgent")}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
-              filterMode === "urgent"
-                ? "bg-red-600 text-white shadow-xs"
-                : filterCounts.urgent > 0
-                ? "bg-red-50 text-red-700 hover:bg-red-100 border border-red-200/80"
-                : "bg-gray-100 text-gray-400"
-            }`}
-          >
-            <Flame className="h-3.5 w-3.5 fill-current" />
-            <span>عاجل ({filterCounts.urgent})</span>
-          </button>
-          <button
-            onClick={() => setFilterMode("overdue")}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
-              filterMode === "overdue"
-                ? "bg-rose-600 text-white shadow-xs"
-                : filterCounts.overdue > 0
-                ? "bg-rose-50 text-rose-700 hover:bg-rose-100"
-                : "bg-gray-100 text-gray-400"
-            }`}
-          >
-            <AlertTriangle className="h-3.5 w-3.5" />
-            <span>بها متأخرات ({filterCounts.overdue})</span>
-          </button>
-          <button
-            onClick={() => setFilterMode("active")}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
-              filterMode === "active"
-                ? "bg-slate-800 text-white shadow-xs"
-                : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-            }`}
-          >
-            قيد العمل ({filterCounts.active})
-          </button>
-          <button
-            onClick={() => setFilterMode("completed")}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
-              filterMode === "completed"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-            }`}
-          >
-            <Check className="h-3.5 w-3.5" />
-            <span>مكتملة ({filterCounts.completed})</span>
-          </button>
-        </div>
-      )}
 
       {/* Urgent Tasks Across All Projects View */}
       {!searching && filterMode === "urgent" && (

@@ -84,7 +84,7 @@ const MainMenu = () => {
       // only for now, while the module is in testing. Part 6's full
       // per-screen/per-action permission wiring inside the module is
       // still on hold (see task-module-build-plan.md Part 12).
-      label: "المهام",
+      label: "إدارة المشروعات",
       icon: ListTodo,
       path: "/tasks",
       permission: "view_tasks_section",

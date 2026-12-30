@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Flag } from "lucide-react";
 import Badge, { type BadgeVariant } from "../../ui/Badge";
 import AnchoredMenu from "./AnchoredMenu";
+import { QUIET_CELL, QUIET_HOVER } from "./quietCell";
 import type { Priority } from "../../../hooks/tasks/useTaskBoard";
 
 export const PRIORITY_LABELS: Record<Priority, string> = {
@@ -28,15 +29,26 @@ interface PriorityCellProps {
   align?: "left" | "right";
   /** Display only: the popover never opens (no edit rights). */
   readOnly?: boolean;
+  /** Plain text instead of a box (the task tree, see quietCell.ts). */
+  quiet?: boolean;
 }
 
-export default function PriorityCell({ priority, onChange, align = "right", readOnly = false }: PriorityCellProps) {
+export default function PriorityCell({ priority, onChange, align = "right", readOnly = false, quiet = false }: PriorityCellProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   return (
     <div ref={ref} className="relative">
-      {priority ? (
+      {priority && quiet ? (
+        <button
+          onClick={() => !readOnly && setOpen((v) => !v)}
+          className={`${QUIET_CELL} ${readOnly ? "cursor-default" : QUIET_HOVER} ${
+            priority === "urgent" ? "!font-bold !text-rose-700" : ""
+          }`}
+        >
+          {PRIORITY_LABELS[priority]}
+        </button>
+      ) : priority ? (
         <Badge
           label={PRIORITY_LABELS[priority]}
           variant={PRIORITY_VARIANTS[priority]}
@@ -46,7 +58,9 @@ export default function PriorityCell({ priority, onChange, align = "right", read
       ) : (
         <button
           onClick={() => !readOnly && setOpen((v) => !v)}
-          className={`rounded-full p-1 text-gray-300 hover:bg-gray-100 hover:text-gray-400 ${readOnly ? "hidden" : ""}`}
+          className={`rounded-full p-1 text-gray-300 hover:bg-gray-100 hover:text-gray-400 ${readOnly ? "hidden" : ""} ${
+            quiet && !open ? "opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100" : ""
+          }`}
           title="تعيين الأولوية"
         >
           <Flag className="h-3.5 w-3.5" />

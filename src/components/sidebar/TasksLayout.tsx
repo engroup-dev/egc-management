@@ -19,6 +19,7 @@ import {
   Trophy,
   LayoutDashboard,
   History,
+  CalendarClock,
   Plus,
   AlertTriangle,
   X,
@@ -145,6 +146,7 @@ const TasksLayoutInner = () => {
   const { can: canSeePerformance } = useCan("view_task_performance");
   const { can: canSeeDashboard } = useCan("view_task_dashboard");
   const { can: canSeeTaskLog } = useCan("view_task_logs");
+  const { can: canSeeMeetings } = useCan("manage_task_meetings");
   const navigate = useNavigate();
   const [showNewSpace, setShowNewSpace] = useState(false);
 
@@ -249,7 +251,7 @@ const TasksLayoutInner = () => {
               <ChevronLeft className="h-5 w-5 text-gray-600" />
             </button>
           </Tooltip>
-          <Tooltip label="المهام" side="left">
+          <Tooltip label="إدارة المشروعات" side="left">
             <Link to="/tasks" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
               <ListTodo className="h-5 w-5" />
             </Link>
@@ -286,6 +288,13 @@ const TasksLayoutInner = () => {
               </Link>
             </Tooltip>
           )}
+          {canSeeMeetings && (
+            <Tooltip label="الاجتماعات" side="left">
+              <Link to="/tasks/meetings" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
+                <CalendarClock className="h-5 w-5" />
+              </Link>
+            </Tooltip>
+          )}
           {canSeeTaskLog && (
             <Tooltip label="سجل المهام" side="left">
               <Link to="/tasks/activity" className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">
@@ -305,7 +314,7 @@ const TasksLayoutInner = () => {
     <div className="flex h-[calc(100vh-64px)] bg-gray-50">
       <aside className="fixed right-0 top-16 bottom-0 flex w-72 flex-col border-l border-gray-200 bg-white">
         <div className="relative flex-shrink-0 border-b border-gray-200 p-4">
-          <h2 className="text-lg font-semibold text-gray-900">المهام</h2>
+          <h2 className="text-lg font-semibold text-gray-900">إدارة المشروعات</h2>
           <p className="mt-1 text-sm text-gray-500">
             المساحات، اللوحات، وأعمالي
           </p>
@@ -492,6 +501,15 @@ const TasksLayoutInner = () => {
                   >
                     <Trophy className="h-3.5 w-3.5 shrink-0 text-gray-400" />
                     <span className="flex-1 truncate">أداء المهام</span>
+                  </Link>
+                )}
+                {canSeeMeetings && (
+                  <Link
+                    to="/tasks/meetings"
+                    className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-gray-600 hover:bg-gray-100"
+                  >
+                    <CalendarClock className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                    <span className="flex-1 truncate">الاجتماعات</span>
                   </Link>
                 )}
                 {canSeeTaskLog && (
