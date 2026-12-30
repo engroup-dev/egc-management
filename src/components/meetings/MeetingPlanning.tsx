@@ -359,7 +359,7 @@ function NewTask({ meetingId, plan, project }: { meetingId: string; plan: Meetin
     engineer_id: project.engineers.length === 1 ? project.engineers[0].id : "",
     start_date: plan.week_start,
     days: "1",
-    board_id: project.boards[0]?.id ?? null,
+    board_id: (project.boards[0]?.id ?? null) as string | null,
     contractor_id: null as string | null,
   });
   const [f, setF] = useState(blank);
