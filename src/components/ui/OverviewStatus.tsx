@@ -1,11 +1,23 @@
+/** A list shows one line each: the same figure in more than one currency. */
+type StatValue = string | number | string[];
+
 interface StatCard {
   label: string;
-  value: string | number;
+  value: StatValue;
   secondaryLabel?: string;
-  secondaryValue?: string | number;
+  secondaryValue?: StatValue;
   tertiaryLabel?: string;
-  tertiaryValue?: string | number;
+  tertiaryValue?: StatValue;
 }
+
+const show = (value: StatValue) =>
+  Array.isArray(value)
+    ? value.map((line) => (
+        <span key={line} className="block">
+          {line}
+        </span>
+      ))
+    : value;
 
 interface OverviewStatusProps {
   stats: StatCard[];
@@ -37,7 +49,7 @@ const OverviewStatus = ({ stats }: OverviewStatusProps) => {
                   <p
                     className={`font-bold text-gray-900 ${isCompact ? "text-lg" : "text-2xl"}`}
                   >
-                    {stat.value}
+                    {show(stat.value)}
                   </p>
 
                   {stat.secondaryValue !== undefined && (
@@ -46,7 +58,7 @@ const OverviewStatus = ({ stats }: OverviewStatusProps) => {
                         {stat.secondaryLabel ?? "Secondary"}
                       </span>
                       <span className="text-xs font-medium text-gray-700">
-                        {stat.secondaryValue}
+                        {show(stat.secondaryValue)}
                       </span>
                     </div>
                   )}
@@ -57,7 +69,7 @@ const OverviewStatus = ({ stats }: OverviewStatusProps) => {
                         {stat.tertiaryLabel ?? "Tertiary"}
                       </span>
                       <span className="text-xs font-medium text-gray-700">
-                        {stat.tertiaryValue}
+                        {show(stat.tertiaryValue)}
                       </span>
                     </div>
                   )}

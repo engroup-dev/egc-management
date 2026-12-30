@@ -34,6 +34,12 @@ import {
   type PaymentMethod,
   type RequestItem,
 } from "../../hooks/finance/useClientApp";
+import { useProjects } from "../../hooks/useProjects";
+import {
+  statementNotice,
+  statementNoticeFor,
+  totalsByCurrency,
+} from "../../utils/finance/currencyTotals";
 import ClientPaymentsTab from "./ClientPaymentsTab";
 
 // =====================================================================
@@ -97,6 +103,18 @@ export default function ClientAppPage() {
   const statementsQ = useStatementPaths(rows.map((r) => r.project_id));
   const statements = statementsQ.data;
   const templates = templatesQ.data ?? [];
+  // The ticked projects with deposits the statement leaves out (LYD only).
+  const { projects } = useProjects();
+  const lydOnlyNotice = statementNoticeFor(
+    projects
+      .filter((p) => checked.has(p.id))
+      .map((p) => ({
+        name: p.name,
+        notice: statementNotice(
+          totalsByCurrency(p.project_balances, (b) => b.total_transactions),
+        ),
+      })),
+  );
   const template = templates.find((t) => t.id === templateId) ?? templates[0];
 
   const shown = useMemo(() => {
@@ -203,7 +221,15 @@ export default function ClientAppPage() {
             (skipped.length ? ` لم يُحدَّث ${skipped.length}: ${names}` : "") +
             (failed.length
               ? ` تعذّر إنشاء كشف الحساب لـ ${failed.length}: ${failedNames}`
-              : ""),
+              : "") +
+            statementNoticeFor(
+              (res?.statement_notices ?? []).map((n) => ({
+                name:
+                  rows.find((r) => r.project_id === n.project_id)?.project_name ??
+                  n.project_id,
+                notice: n.notice,
+              })),
+            ),
         );
       },
       onError: () => setConfirmPublish(false),
@@ -397,7 +423,7 @@ export default function ClientAppPage() {
         onConfirm={doPublish}
         loading={publish.isPending}
         title="تحديث بيانات الزبائن"
-        message={`سيتم تحديث أرقام ${checked.size} مشروع في تطبيق الزبائن، وإرسال كشف حساب (نفس طباعة «كامل») لكل مشروع، وإشعار أصحابها. كشف الحساب يحتوي كل المصروفات والإيداعات ونسبة الشركة، حتى لو كانت مخفية في شاشة التطبيق. هل تريد المتابعة؟`}
+        message={`سيتم تحديث أرقام ${checked.size} مشروع في تطبيق الزبائن، وإرسال كشف حساب (نفس طباعة «كامل») لكل مشروع، وإشعار أصحابها. كشف الحساب يحتوي كل المصروفات والإيداعات ونسبة الشركة، حتى لو كانت مخفية في شاشة التطبيق.${lydOnlyNotice} هل تريد المتابعة؟`}
         confirmLabel="تحديث"
         cancelLabel="إلغاء"
         confirmVariant="primary"

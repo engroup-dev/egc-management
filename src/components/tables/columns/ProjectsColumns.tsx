@@ -1,13 +1,38 @@
 import { ColumnDef } from "@tanstack/react-table";
 import { Link } from "react-router-dom";
-import { Projects } from "../../../types/global.type";
+import { Account, Projects } from "../../../types/global.type";
 import { statusColor } from "../../../utils/colors/status";
+import { totalsByCurrency } from "../../../utils/finance/currencyTotals";
 import { formatCurrency } from "../../../utils/helpper";
 import { FullProject } from "../../../types/extended.type";
 import {
   createCountColumns,
   DynamicCountColumnConfig,
 } from "./createCountColumn";
+
+/** A project's total, one line per currency that has any (LYD first). */
+const AccountTotals = ({
+  accounts,
+  field,
+}: {
+  accounts: Account[] | null;
+  field: "total_transactions" | "balance";
+}) => {
+  const totals = totalsByCurrency(accounts, (a) => a[field]);
+  if (totals.length === 0) return "—";
+  return (
+    <div className={totals.length > 1 ? "flex flex-col" : "flex items-center gap-3"}>
+      {totals.map(({ currency, total }) => (
+        <div
+          key={currency}
+          className={`text-sm font-medium ${total < 0 ? "text-red-600" : ""}`}
+        >
+          {formatCurrency(total, currency)}
+        </div>
+      ))}
+    </div>
+  );
+};
 
 // Convert to a function that accepts the link path builder and version
 export const createProjectsColumns = (
@@ -143,29 +168,7 @@ export const createProjectsColumns = (
             .reduce((sum, item) => sum + (item.total_transactions ?? 0), 0) || 0
         );
       },
-      cell: ({ row }) => {
-        const accounts = row.original.accounts;
-        const lydItems = accounts?.filter(
-          (account) => account.currency === "LYD",
-        );
-        const totalIncome =
-          lydItems?.reduce(
-            (sum, item) => sum + (item.total_transactions ?? 0),
-            0,
-          ) || 0;
-
-        return totalIncome ? (
-          <div className="flex items-center gap-3">
-            <div
-              className={`text-sm font-medium ${totalIncome < 0 ? "text-red-600" : ""}`}
-            >
-              {formatCurrency(totalIncome, "LYD")}
-            </div>
-          </div>
-        ) : (
-          "—"
-        );
-      },
+      cell: ({ row }) => <AccountTotals accounts={row.original.accounts} field="total_transactions" />,
     },
     {
       accessorKey: "balance",
@@ -177,26 +180,7 @@ export const createProjectsColumns = (
             .reduce((sum, item) => sum + (item.balance ?? 0), 0) || 0
         );
       },
-      cell: ({ row }) => {
-        const accounts = row.original.accounts;
-        const lydItems = accounts?.filter(
-          (account) => account.currency === "LYD",
-        );
-        const totalBalance =
-          lydItems?.reduce((sum, item) => sum + (item.balance ?? 0), 0) || 0;
-
-        return totalBalance ? (
-          <div className="flex items-center gap-3">
-            <div
-              className={`text-sm font-medium ${totalBalance < 0 ? "text-red-600" : ""}`}
-            >
-              {formatCurrency(totalBalance, "LYD")}
-            </div>
-          </div>
-        ) : (
-          "—"
-        );
-      },
+      cell: ({ row }) => <AccountTotals accounts={row.original.accounts} field="balance" />,
     },
 
     ...createCountColumns<FullProject>(countColumns),

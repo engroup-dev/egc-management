@@ -4,6 +4,7 @@ import {
   translateFundSource,
   translatePaymentMethod,
 } from "../../../utils/translations";
+import { currencyOf } from "../../../utils/finance/currencyTotals";
 import { formatCurrency } from "../../../utils/helpper";
 import { IncomeActionsDialog } from "../actions/income/IncomeActionsDialog";
 
@@ -87,7 +88,7 @@ export const ProjectsIncomeColumns: ColumnDef<ProjectIncome>[] = [
     header: "المبلغ",
     cell: ({ row }) => (
       <div className="font-medium text-green-700">
-        {formatCurrency(row.original.amount, "LYD")}
+        {formatCurrency(row.original.amount, currencyOf(row.original))}
       </div>
     ),
     size: 120,

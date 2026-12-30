@@ -14,7 +14,8 @@ import {
   readManagementError,
 } from "../../lib/managementApiClient";
 import { buildInvoicePayload } from "../../utils/finance/invoicePayload";
-import { amountToArabicWords } from "../../utils/arabicNumberToWords";
+import { statementNotice } from "../../utils/finance/currencyTotals";
+import { incomeAmountInWords } from "../../utils/arabicNumberToWords";
 import { getUserData } from "../../lib/userStorage";
 import { bookProjectQueryOptions } from "../projects/useBookProjects";
 import { differsFromHeld, pairSignedUrls } from "./clientAppHelpers";
@@ -192,21 +193,25 @@ export interface PublishResult {
   skipped: { project: string; reason: string }[];
   /** Projects whose numbers were published but whose PDF failed. */
   statements_failed: { project_id: string; reason: string }[];
+  /** Projects whose statement leaves out deposits not in LYD, and what to say. */
+  statement_notices: { project_id: string; notice: string }[];
 }
 
 export function usePublishSnapshots() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (projectIds: string[]): Promise<PublishResult> => {
-      const res = await call<Omit<PublishResult, "statements_failed">>(
+      const res = await call<Omit<PublishResult, "statements_failed" | "statement_notices">>(
         "publish_client_snapshots",
         { p_project_ids: projectIds },
       );
       const statements_failed: PublishResult["statements_failed"] = [];
+      const statement_notices: PublishResult["statement_notices"] = [];
       // One at a time: each is a full invoice print on pdf-service.
       for (const id of res?.published_ids ?? []) {
         try {
-          await publishStatement(qc, id);
+          const notice = await publishStatement(qc, id);
+          if (notice) statement_notices.push({ project_id: id, notice });
         } catch (e) {
           statements_failed.push({
             project_id: id,
@@ -214,7 +219,7 @@ export function usePublishSnapshots() {
           });
         }
       }
-      return { ...res, statements_failed };
+      return { ...res, statements_failed, statement_notices };
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: [KEY] }),
   });
@@ -266,7 +271,8 @@ async function removePdf(path: string) {
 /**
  * Prints the project's full invoice exactly as the bookkeeping print
  * button does («كامل», original version), stores it, attaches it to the
- * snapshot just published and deletes the previous one.
+ * snapshot just published and deletes the previous one. Returns what to
+ * say about deposits the statement leaves out, if any.
  */
 async function publishStatement(qc: QueryClient, projectId: string) {
   // Fresh numbers: the cached book may be older than what was published.
@@ -296,6 +302,7 @@ async function publishStatement(qc: QueryClient, projectId: string) {
     p_path: path,
   });
   if (old) await removePdf(old);
+  return statementNotice(project.project_incomes);
 }
 
 /** Latest statement file of each project, for the 📄 icon. */
@@ -701,7 +708,7 @@ export async function issueCashReceipt(args: {
         income_date: income.income_date ?? "",
         client_name: income.client_name ?? "",
         reason: args.reason.trim(),
-        amount_in_word: amountToArabicWords(amount),
+        amount_in_word: incomeAmountInWords(amount, income.currency),
         note: "",
         project_name: income.projects?.name ?? "",
         created_by: user?.name ?? "",
