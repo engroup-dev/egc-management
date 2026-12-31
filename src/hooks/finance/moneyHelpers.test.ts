@@ -4,6 +4,7 @@ import { ApiError } from "../../lib/apiError";
 import {
   amountForKind,
   canChangeKind,
+  cleanMoneyText,
   differsFromSent,
   duplicateTitle,
   holdCore,
@@ -17,6 +18,7 @@ import {
   sendCore,
   shouldRemoveUploads,
 } from "./moneyHelpers";
+import { saveErrorText } from "../../utils/failedSave";
 
 test("reads amounts the way people type them", () => {
   for (const t of ["25000.50", "25,000.50", "٢٥٬٠٠٠٫٥٠", " ۲۵۰۰۰٫۵ "]) assert.equal(parseAmount(t), 25000.5);
@@ -167,4 +169,46 @@ test("a dinar amount stays through a switch of kind", () => {
   const v = { amountText: "500", currency: "LYD", dollars: null } as const;
   assert.deepEqual(amountForKind(v, "bank"), v);
   assert.deepEqual(amountForKind(v, "cash"), v);
+});
+
+// The same as public._money_text in egc-api's money_in.sql.
+test("text is cleaned the way the server stores it", () => {
+  // pasted control characters: C0, delete, C1, null
+  assert.equal(cleanMoneyText("a\u0001b\u0007c\u007Fd\u0085e\u009Ff\u0000g"), "abcdefg");
+  // a null byte between the two halves of a line end
+  assert.equal(cleanMoneyText("أ\r\u0000\nب", true), "أ\nب");
+  // one line: new lines and tabs, with the spaces around them, are one space
+  assert.equal(cleanMoneyText("  علي \r\n\t محمد\tسالم \n"), "علي محمد سالم");
+  // plain spaces inside a line are left alone
+  assert.equal(cleanMoneyText("علي  محمد"), "علي  محمد");
+  // the description keeps its lines and tabs
+  assert.equal(cleanMoneyText("\n سطر أول\r\nسطر\tثانٍ\rثالث\u000B \n", true), "سطر أول\nسطر\tثانٍ\nثالث");
+});
+
+test("Arabic text, joiners and direction marks stay", () => {
+  for (const t of ["دفعة أولى، ١٢٬٥٠٠ د.ل", "\u200Fعلي\u200E (ABC)", "می\u200Cخواهم", "\u2067نص\u2069", "عَلِيٌّ ـ"]) {
+    assert.equal(cleanMoneyText(t), t);
+    assert.equal(cleanMoneyText(t, true), t);
+  }
+});
+
+test("nothing left is null, and cleaning twice changes nothing", () => {
+  for (const t of [null, undefined, "", "  ", "\u0001\u0002", " \n\t "]) assert.equal(cleanMoneyText(t), null);
+  const once = cleanMoneyText(" \u0001 أ \u0002\n\u0003 ب ", true);
+  assert.equal(cleanMoneyText(once, true), once);
+});
+
+test("a resend of pasted text is the same entry, not a different one", () => {
+  const typed = { partyName: "علي\u0001\tسالم", transferNumber: "12\u0000\u009F3", description: "سطر\r\nثانٍ\u0007" };
+  const stored = { party_name: "علي سالم", transfer_number: "123", description: "سطر\nثانٍ", files: ["a"] };
+  assert.equal(differsFromSent(stored, typed, ["a"]), false);
+  assert.equal(differsFromSent({ ...stored, description: "سطر ثانٍ" }, typed, ["a"]), true);
+});
+
+test("a file the server refuses shows its own Arabic message, and nothing counts as sent", () => {
+  const refusal = new ApiError("نوع الملف غير مسموح، المسموح: JPEG أو PNG أو WebP أو PDF", 422);
+  assert.equal(saveErrorText(refusal), refusal.message);
+  const memory = newSendMemory();
+  assert.deepEqual(rememberFailure(memory, "core", refusal, false), []);
+  assert.equal(memory.unanswered.size, 0);
 });

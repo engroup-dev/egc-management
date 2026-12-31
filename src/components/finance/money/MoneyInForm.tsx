@@ -16,7 +16,15 @@ import {
   type MoneyMovement,
   type MoneyStatus,
 } from "../../../hooks/finance/useMoney";
-import { amountForKind, canChangeKind, duplicateTitle, isUsedKey, parseAmount, sendOutcome } from "../../../hooks/finance/moneyHelpers";
+import {
+  amountForKind,
+  canChangeKind,
+  cleanMoneyText,
+  duplicateTitle,
+  isUsedKey,
+  parseAmount,
+  sendOutcome,
+} from "../../../hooks/finance/moneyHelpers";
 import { KIND_LABEL } from "../../../hooks/finance/moneyReviewHelpers";
 import { libyaToday } from "../../../hooks/finance/clientAppHelpers";
 import { saveErrorText } from "../../../utils/failedSave";
@@ -127,10 +135,10 @@ export function MoneyInForm({
   const problem = (): string | null => {
     if (amount === null) return "اكتب مبلغاً أكبر من صفر، بخانتين عشريتين على الأكثر";
     if (!project) return "اختر المشروع أو «غير معروف»";
-    if (!partyName.trim()) return kind === "cash" ? "اكتب اسم من سلّم المبلغ" : "اكتب اسم المحوّل";
+    if (!cleanMoneyText(partyName)) return kind === "cash" ? "اكتب اسم من سلّم المبلغ" : "اكتب اسم المحوّل";
     if (!date) return "اكتب التاريخ";
     if (date > libyaToday()) return "التاريخ لا يمكن أن يكون في المستقبل";
-    if (unknown && !description.trim()) return "اكتب ملاحظة عن مصدر المبلغ";
+    if (unknown && !cleanMoneyText(description, true)) return "اكتب ملاحظة عن مصدر المبلغ";
     if (receiptNeeded && files.length === 0) return "إيصال التحويل مطلوب";
     return null;
   };
@@ -215,9 +223,9 @@ export function MoneyInForm({
         amount,
         projectId: unknown ? null : project,
         date,
-        partyName: partyName.trim(),
-        transferNumber: kind === "bank" ? transferNumber.trim() || null : null,
-        description: description.trim() || null,
+        partyName: cleanMoneyText(partyName) ?? "",
+        transferNumber: kind === "bank" ? cleanMoneyText(transferNumber) : null,
+        description: cleanMoneyText(description, true),
         files,
         edit: movement && { id: movement.id, version: movement.version },
       };

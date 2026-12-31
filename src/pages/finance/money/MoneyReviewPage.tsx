@@ -23,6 +23,7 @@ import {
 } from "../../../components/performance/PerfUi";
 import { useAuth } from "../../../hooks/useAuth";
 import { libyaToday } from "../../../hooks/finance/clientAppHelpers";
+import { cleanMoneyText } from "../../../hooks/finance/moneyHelpers";
 import { ApiError } from "../../../lib/apiClient";
 import {
   MONEY_STATUS,
@@ -342,6 +343,8 @@ const PROBLEM: Record<MoneyDifference["problem"], string> = {
   missing_income: "حركة مقبولة بلا إيراد",
   mismatch: "الإيراد لا يطابق الحركة",
   unreviewed_income: "إيراد سُجّل بلا مراجعة",
+  payment_not_received: "حركة مقبولة ودفعة الزبون غير مستلمة",
+  payment_received_early: "دفعة الزبون مستلمة والحركة غير مقبولة",
 };
 
 /** Silent when there are no differences, or the server has no check yet. */
@@ -689,7 +692,7 @@ function Detail({ id }: { id: string }) {
                   version: form.base.version,
                   project_id: form.project_id || null,
                   date: form.date,
-                  description: form.description.trim() || null,
+                  description: cleanMoneyText(form.description, true),
                 },
                 {
                   onSuccess: (version) => {
@@ -797,7 +800,7 @@ function ReviewEdit({
       label: `${m.project.name} (${m.project.code})`,
     });
   }
-  const needsNote = !form.project_id && !form.description.trim();
+  const needsNote = !form.project_id && !cleanMoneyText(form.description, true);
 
   return (
     <div className="space-y-3 rounded-lg border border-gray-200 p-3">

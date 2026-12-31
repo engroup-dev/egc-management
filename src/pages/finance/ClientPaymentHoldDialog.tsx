@@ -20,6 +20,7 @@ import {
 } from "../../hooks/finance/useClientApp";
 import { libyaToday } from "../../hooks/finance/clientAppHelpers";
 import {
+  cleanMoneyText,
   duplicateTitle,
   holdCore,
   isUsedKey,
@@ -139,7 +140,7 @@ function PaymentEntryForm({
     n !== null &&
     !!date &&
     date <= libyaToday() &&
-    !!partyName.trim() &&
+    !!cleanMoneyText(partyName) &&
     (!receiptNeeded || files.length > 0);
 
   // Escape on the duplicate warning closes only the warning.
@@ -169,9 +170,9 @@ function PaymentEntryForm({
       const input: Sending = {
         amount: n,
         date,
-        partyName: partyName.trim(),
-        transferNumber: isBank ? transferNumber.trim() || null : null,
-        description: description.trim() || null,
+        partyName: cleanMoneyText(partyName) ?? "",
+        transferNumber: isBank ? cleanMoneyText(transferNumber) : null,
+        description: cleanMoneyText(description, true),
         files,
         kind: method,
         // A client payment's project never changes.

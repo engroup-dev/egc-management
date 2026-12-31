@@ -111,7 +111,20 @@ export function rememberFailure(memory: SendMemory, core: string, error: unknown
   return paths;
 }
 
-const clean = (text: string | null | undefined) => text?.trim() || null;
+/**
+ * Money text as the server stores it (public._money_text in egc-api): control
+ * characters out, Arabic and direction marks kept. A one-line field gets a
+ * space for a new line or tab; `lines` keeps them, for descriptions. Null when
+ * nothing is left. Clean before sending, so a resend's answer still matches.
+ */
+export function cleanMoneyText(text: string | null | undefined, lines = false): string | null {
+  const kept = (text ?? "")
+    .replace(/\0/g, "")
+    .replace(/\r\n?/g, "\n")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0001-\u0008\u000B-\u001F\u007F-\u009F]/g, "");
+  return (lines ? kept : kept.replace(/\s*[\t\n]+\s*/g, " ")).trim() || null;
+}
 
 /**
  * A resend with the same one-time key is answered with the first entry, and
@@ -124,9 +137,9 @@ export function differsFromSent(
   paths: string[],
 ): boolean {
   return (
-    clean(saved.party_name) !== clean(sent.partyName) ||
-    clean(saved.transfer_number) !== clean(sent.transferNumber) ||
-    clean(saved.description) !== clean(sent.description) ||
+    cleanMoneyText(saved.party_name) !== cleanMoneyText(sent.partyName) ||
+    cleanMoneyText(saved.transfer_number) !== cleanMoneyText(sent.transferNumber) ||
+    cleanMoneyText(saved.description, true) !== cleanMoneyText(sent.description, true) ||
     saved.files.join("\n") !== paths.join("\n")
   );
 }

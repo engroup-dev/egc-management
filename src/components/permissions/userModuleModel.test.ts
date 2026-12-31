@@ -4,6 +4,7 @@ import type { PermissionCatalogRow } from "../../types/permissions.types";
 import {
   MODULE_DEFINITIONS,
   classifyPermissionAction,
+  departmentCatalog,
   getPermissionShortLabel,
   resolveModuleForPermission,
 } from "./userModuleModel";
@@ -52,4 +53,9 @@ test("money permissions are finance actions with Arabic labels, not gates", () =
     assert.equal(getPermissionShortLabel(permission), label);
     assert.notEqual(classifyPermissionAction(permission, finance), "gate");
   }
+});
+
+test("a department is not offered the money permissions", () => {
+  const catalog = ["money_in_cash", "view_treasury", "money_in_bank", "money_review", "view_payments"].map((n) => row(n, n));
+  assert.deepEqual(departmentCatalog(catalog).map((p) => p.name), ["view_treasury", "view_payments"]);
 });

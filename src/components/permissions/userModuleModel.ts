@@ -1,3 +1,4 @@
+import { MONEY_PERMISSIONS } from "../../config/navigation/finance";
 import type { LucideIcon } from "lucide-react";
 import {
   Award,
@@ -568,4 +569,9 @@ export function groupCatalogByModule(
       ],
     };
   }).filter((group) => group.allPermissions.length > 0);
+}
+
+/** What a department may be given: the server refuses it the money permissions. */
+export function departmentCatalog(catalog: PermissionCatalogRow[]): PermissionCatalogRow[] {
+  return catalog.filter((p) => !MONEY_PERMISSIONS.includes(p.name));
 }

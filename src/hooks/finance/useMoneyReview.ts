@@ -66,7 +66,12 @@ export type MoneyMovementDetail = MoneyMovement & {
 };
 
 export interface MoneyDifference {
-  problem: "missing_income" | "mismatch" | "unreviewed_income";
+  problem:
+    | "missing_income"
+    | "mismatch"
+    | "unreviewed_income"
+    | "payment_not_received"
+    | "payment_received_early";
   movement_id: string | null;
   income_id: string | null;
   project_name: string | null;

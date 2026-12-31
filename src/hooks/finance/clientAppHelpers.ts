@@ -1,5 +1,6 @@
 // Small pure helpers for the client app (unit-tested in clientAppHelpers.test.ts).
 
+import { cleanMoneyText } from "./moneyHelpers";
 import type { MoneyStatus } from "./useMoney";
 
 /** A receipt and its signed link, kept together. */
@@ -58,8 +59,6 @@ export function canConfirmPayment(
   return (p.status === "sent" || p.status === "seen") && (p.method === "cash" || moneyInOn);
 }
 
-const clean = (text: string | null) => text?.trim() || null;
-
 /**
  * A hold resent with the same one-time key is answered with the first entry.
  * True when that entry is not what was just sent.
@@ -88,9 +87,9 @@ export function differsFromHeld(
     saved.kind !== sent.method ||
     Number(saved.amount) !== sent.amount ||
     saved.date !== sent.date ||
-    clean(saved.party_name) !== clean(sent.partyName) ||
-    clean(saved.transfer_number) !== clean(sent.transferNumber) ||
-    clean(saved.description) !== clean(sent.description) ||
+    cleanMoneyText(saved.party_name) !== cleanMoneyText(sent.partyName) ||
+    cleanMoneyText(saved.transfer_number) !== cleanMoneyText(sent.transferNumber) ||
+    cleanMoneyText(saved.description, true) !== cleanMoneyText(sent.description, true) ||
     saved.files.join("\n") !== paths.join("\n")
   );
 }
