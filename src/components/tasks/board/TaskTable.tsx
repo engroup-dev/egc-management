@@ -9,6 +9,7 @@ import { withDescendants } from "../../../hooks/tasks/bulkSelection";
 import ColumnEditorModal from "./ColumnEditorModal";
 import { useTemplateMode } from "../TemplateModeContext";
 import { dateToDayOffset, dayOffsetLabel } from "./templateDates";
+import { formatSlashDate } from "./taskDates";
 import { useClickOutside } from "../../../hooks/tasks/useClickOutside";
 import { sortTasks, taskSortOption, TASK_SORT_OPTIONS, type SortDirection, type TaskSortKey } from "./directoryFilters";
 import type {
@@ -837,7 +838,7 @@ function TaskTableInner({
       {visibleTasks.length > 0 && (
         <div
           style={currentGridStyle}
-          className="sticky bottom-0 z-10 border-t-2 border-slate-200 bg-slate-50/95 px-3 py-2 text-xs font-bold text-slate-700 shadow-sm backdrop-blur-xs"
+          className="sticky bottom-0 z-10 border-t border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 shadow-sm backdrop-blur-xs"
         >
           <div className="flex items-center gap-2 font-bold text-slate-800 pr-8">
             <span>الإجمالي:</span>
@@ -848,21 +849,21 @@ function TaskTableInner({
           <div />
           {/* Start Date */}
           <div
-            className="flex items-center justify-center font-semibold text-slate-600 text-xs truncate"
+            className="truncate text-[13px] font-bold text-slate-700"
             title={startDisplay ? `تاريخ البدء: ${startDisplay}` : undefined}
           >
-            {startDisplay ? `البدء: ${startDisplay}` : "—"}
+            {startDisplay ? (isTemplate ? startDisplay : formatSlashDate(startDisplay)) : "—"}
           </div>
           {/* Duration */}
-          <div className="flex items-center justify-center font-black text-blue-700 bg-blue-100/90 border border-blue-200 rounded-md py-1 px-1.5 text-xs shadow-2xs">
+          <div className="truncate text-[13px] font-bold text-slate-700">
             {totalDurationDays} يوم
           </div>
           {/* Due date / End Date */}
           <div
-            className="flex items-center justify-center font-black text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md py-1 px-1.5 text-xs shadow-2xs truncate"
+            className="truncate text-[13px] font-bold text-slate-700"
             title={endDisplay ? `تاريخ الانتهاء: ${endDisplay}` : undefined}
           >
-            {endDisplay ? `الانتهاء: ${endDisplay}` : "—"}
+            {endDisplay ? (isTemplate ? endDisplay : formatSlashDate(endDisplay)) : "—"}
           </div>
           <div />
           {customColumns.map((col) => (
