@@ -507,7 +507,7 @@ export function getPermissionShortLabel(
 /** What a permission needs besides itself, shown under it in the editors. */
 export function getPermissionNote(name: string): string | null {
   return name === "manage_client_app"
-    ? "تأكيد استلام دفعة يحتاج أيضاً صلاحية «إيداع نقدي» أو «إيداع مصرفي» حسب طريقة الدفع."
+    ? "تأكيد استلام دفعة يحتاج أيضاً صلاحية مالية المشروع، وعند تشغيل نظام المالية الجديد صلاحية «إيداع نقدي» أو «إيداع مصرفي» حسب طريقة الدفع."
     : null;
 }
 

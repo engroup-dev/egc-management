@@ -62,6 +62,9 @@ test("a department is not offered the money permissions", () => {
 });
 
 test("the client app permission says what confirming a payment also needs", () => {
-  assert.match(getPermissionNote("manage_client_app") ?? "", /«إيداع نقدي» أو «إيداع مصرفي»/);
+  const note = getPermissionNote("manage_client_app") ?? "";
+  assert.match(note, /صلاحية مالية المشروع/);
+  // the deposit permissions only with the new money system on
+  assert.match(note, /وعند تشغيل نظام المالية الجديد .*«إيداع نقدي» أو «إيداع مصرفي»/);
   assert.equal(getPermissionNote("view_payments"), null);
 });
