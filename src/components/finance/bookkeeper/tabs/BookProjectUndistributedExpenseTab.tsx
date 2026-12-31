@@ -14,7 +14,10 @@ import { api, API_ENABLED } from "../../../../lib/apiClient";
 import { TIERS } from "../../../../lib/queryClient";
 import { translatePaymentMethod } from "../../../../utils/translations";
 import { fetchManagementApi } from "../../../../lib/managementApiClient";
-import { buildIncomesListPrint } from "../../../../utils/finance/currencyTotals";
+import {
+  buildIncomesListPrint,
+  lydRowsToPrint,
+} from "../../../../utils/finance/currencyTotals";
 import { formatCurrency, formatDate } from "../../../../utils/helpper";
 import { undistributedExpensePaymentsColumns } from "../../../tables/columns/finance/UndistributedExpensePaymentsColumns";
 import GenericTable from "../../../tables/table";
@@ -208,7 +211,10 @@ const BookProjectUndistributedExpenseTab = ({
   const toggle = (key: RangeKey) =>
     setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
   const [printError, setPrintError] = useState<string | null>(null);
-  const [printNotice, setPrintNotice] = useState<string | null>(null);
+  const [printNotice, setPrintNotice] = useState<{
+    section: RangeKey;
+    text: string | null;
+  } | null>(null);
   const [printing, setPrinting] = useState<SectionKey | "incomes" | null>(null);
   const projectName = useProjectName(projectId);
   const incomes = useProjectIncomes(projectId);
@@ -261,7 +267,10 @@ const BookProjectUndistributedExpenseTab = ({
   );
 
   const handlePrint = async (key: SectionKey, reportTitle: string) => {
-    const sectionRows = sections[key];
+    const { rows: sectionRows, notice } = lydRowsToPrint(sections[key]);
+    setPrintError(null);
+    setPrintNotice({ section: key, text: notice });
+    if (sectionRows.length === 0) return;
     const report: ExpensesReport = {
       report_title: reportTitle,
       report_date: new Date().toISOString().slice(0, 10),
@@ -281,7 +290,6 @@ const BookProjectUndistributedExpenseTab = ({
     };
 
     setPrinting(key);
-    setPrintError(null);
     try {
       const response = await fetchManagementApi(
         "/api/v1/egc/management/expenses/pdf",
@@ -318,7 +326,7 @@ const BookProjectUndistributedExpenseTab = ({
       new Date().toLocaleDateString("ar-LY"),
     );
     setPrintError(null);
-    setPrintNotice(notice);
+    setPrintNotice({ section: "incomes", text: notice });
     if (!payload) return;
     setPrinting("incomes");
     try {
@@ -347,6 +355,12 @@ const BookProjectUndistributedExpenseTab = ({
       setPrinting(null);
     }
   };
+
+  const noticeOf = (key: RangeKey) =>
+    printNotice?.section === key &&
+    printNotice.text && (
+      <p className="text-sm text-amber-700">{printNotice.text}</p>
+    );
 
   if (loading && rows.length === 0)
     return <div className="p-4 text-gray-500">جاري التحميل...</div>;
@@ -396,6 +410,7 @@ const BookProjectUndistributedExpenseTab = ({
               طباعة
             </Button>
           </div>
+          {noticeOf(key)}
           <div className={collapsed[key] ? "hidden" : undefined}>
             <GenericTable<UndistributedExpensePaymentRow>
               data={sections[key]}
@@ -451,7 +466,7 @@ const BookProjectUndistributedExpenseTab = ({
             طباعة
           </Button>
         </div>
-        {printNotice && <p className="text-sm text-amber-700">{printNotice}</p>}
+        {noticeOf("incomes")}
         <div className={collapsed.incomes ? "hidden" : undefined}>
           <GenericTable<IncomeRow>
             data={visibleIncomes}

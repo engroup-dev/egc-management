@@ -6,7 +6,8 @@
 // sheet: no currency, no percentage shown beside it, no thousands commas,
 // and a leading minus for negatives ("-LYD 2,400.00" → "-2400.00").
 // A cell with amounts in two currencies copies each with its currency.
-// Any other cell copies its text, on one line.
+// Any other cell copies its text, on one line. "$" counts only in a cell that
+// holds nothing but amounts: in "مشروع $5" it is part of the name.
 
 // An amount after a currency code or "$", with the minus on either side:
 // "LYD 383.90", "-LYD 2,400.00", "LYD 2,400.00-", "$500.00". A minus right
@@ -25,7 +26,9 @@ export function cellCopyText(rendered: string | null | undefined): string | null
   const text = (rendered ?? "").replace(BIDI_MARKS, "").replace(/\s+/g, " ").trim();
   if (!text || text === "—" || text === "-") return null;
 
-  const amounts = [...text.matchAll(AMOUNT)].map((m) => ({
+  const onlyAmounts = !text.replace(AMOUNT, "").replace(/\d+(?:\.\d+)?%/g, "").trim();
+  const found = [...text.matchAll(AMOUNT)].filter((m) => onlyAmounts || m[2] !== "$");
+  const amounts = found.map((m) => ({
     currency: m[2] === "$" ? "USD" : m[2],
     number: (m[1] || m[3] || m[5] ? "-" : "") + m[4].replace(/,/g, ""),
   }));

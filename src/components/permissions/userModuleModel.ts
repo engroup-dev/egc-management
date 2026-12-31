@@ -504,6 +504,13 @@ export function getPermissionShortLabel(
   return clean.length > 40 ? clean.slice(0, 38) + "..." : clean;
 }
 
+/** What a permission needs besides itself, shown under it in the editors. */
+export function getPermissionNote(name: string): string | null {
+  return name === "manage_client_app"
+    ? "تأكيد استلام دفعة يحتاج أيضاً صلاحية «إيداع نقدي» أو «إيداع مصرفي» حسب طريقة الدفع."
+    : null;
+}
+
 export interface GroupedModulePermissions {
   module: ModuleDefinition;
   gatePermissions: PermissionCatalogRow[];

@@ -18,19 +18,19 @@ const ExpensePaymentSummary = ({
       <div className="bg-white rounded-lg shadow-sm p-4">
         <p className="text-xs text-gray-500 mb-1">إجمالي قيمة المصروف</p>
         <p className="text-lg font-semibold text-gray-900">
-          {formatCurrency(expense.total_amount, "LYD")}
+          {formatCurrency(expense.total_amount, expense.currency ?? "LYD")}
         </p>
       </div>
       <div className="bg-white rounded-lg shadow-sm p-4">
         <p className="text-xs text-gray-500 mb-1">المدفوع حتى الآن</p>
         <p className="text-lg font-semibold text-green-600">
-          {formatCurrency(expense.amount_paid, "LYD")}
+          {formatCurrency(expense.amount_paid, expense.currency ?? "LYD")}
         </p>
       </div>
       <div className="bg-white rounded-lg shadow-sm p-4">
         <p className="text-xs text-gray-500 mb-1">المتبقي</p>
         <p className="text-lg font-semibold text-blue-600">
-          {formatCurrency(remaining, "LYD")}
+          {formatCurrency(remaining, expense.currency ?? "LYD")}
         </p>
       </div>
       <div className="bg-white rounded-lg shadow-sm p-4">

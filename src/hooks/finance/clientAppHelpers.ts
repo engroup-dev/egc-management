@@ -1,7 +1,7 @@
 // Small pure helpers for the client app (unit-tested in clientAppHelpers.test.ts).
 
 import { cleanMoneyText } from "./moneyHelpers";
-import type { MoneyStatus } from "./useMoney";
+import type { MoneyAccess, MoneyKind, MoneyStatus } from "./useMoney";
 
 /** A receipt and its signed link, kept together. */
 export interface ReceiptFile {
@@ -57,6 +57,16 @@ export function canConfirmPayment(
   if (isOnHold(p.movement)) return false;
   if (p.status === "submitted") return true;
   return (p.status === "sent" || p.status === "seen") && (p.method === "cash" || moneyInOn);
+}
+
+/**
+ * How this person may record a client's payment: with the money_in switch on,
+ * cash needs money_in_cash and bank money_in_bank. No answer counts as off:
+ * the server refuses by itself.
+ */
+export function recordableMethods(access: MoneyAccess | undefined): MoneyKind[] {
+  const all: MoneyKind[] = ["cash", "bank"];
+  return access?.in_enabled ? all.filter((kind) => access[kind]) : all;
 }
 
 /**

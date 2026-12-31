@@ -37,6 +37,13 @@ export function amountsByCurrency<T extends WithCurrency>(
   return texts[0] ?? formatCurrency(0);
 }
 
+/** An expense row's amount: "4,000 LYD" as always, or "$200.00". */
+export function amountLabel(amount: number, currency: string | null | undefined): string {
+  return (currency ?? "LYD") === "LYD"
+    ? `${amount.toLocaleString()} LYD`
+    : formatCurrency(amount, currency as string);
+}
+
 type IncomeRow = WithCurrency & { amount: number; payment_method: string };
 
 /** The income cards: everything, cash and bank. */
@@ -129,6 +136,50 @@ export function statementNoticeFor(projects: readonly { name: string; notice: st
     if (notice) names.set(notice, [...(names.get(notice) ?? []), name]);
   }
   return [...names].map(([notice, list]) => ` ${notice} (${list.join("، ")})`).join("");
+}
+
+/**
+ * What the client statement of these projects contains, as the publish question
+ * says it. `undefined` is a project whose balances aren't loaded.
+ */
+export function statementContents(
+  projects: readonly (
+    | { project_balances: readonly Pick<ProjectBalances, "currency" | "total_transactions" | "total_expense">[] }
+    | undefined
+  )[],
+): string {
+  const allInLyd = projects.every(
+    (p) =>
+      p &&
+      [
+        ...totalsByCurrency(p.project_balances, (b) => b.total_transactions),
+        ...totalsByCurrency(p.project_balances, (b) => b.total_expense),
+      ].every((t) => t.currency === "LYD"),
+  );
+  return allInLyd
+    ? "كل المصروفات والإيداعات ونسبة الشركة"
+    : "المصروفات والإيداعات بالدينار ونسبة الشركة";
+}
+
+// ─── The printed expenses report (pdf-service expenses/pdf) ──────────────
+
+/**
+ * That paper also adds everything up as "LYD" and takes no currency, so only
+ * LYD rows go on it. `notice` says what was left out.
+ */
+export function lydRowsToPrint<T extends WithCurrency>(rows: readonly T[]) {
+  const lyd = rows.filter((r) => currencyOf(r) === "LYD");
+  const foreign = rows.filter((r) => currencyOf(r) !== "LYD");
+  const names = foreignNames(foreign);
+  return {
+    rows: lyd,
+    notice:
+      foreign.length === 0
+        ? null
+        : lyd.length === 0
+          ? `لم يُطبع التقرير: كل الحركات ب${names}، والتقرير المطبوع بالدينار فقط.`
+          : `التقرير المطبوع بالدينار فقط: حركات ${names} (${foreign.length}) غير مشمولة فيه.`,
+  };
 }
 
 // ─── The printed incomes list (pdf-service incomes-list/pdf) ─────────────

@@ -5,6 +5,7 @@ import {
   translateExpenseType,
 } from "../../../utils/translations";
 
+import { amountLabel } from "../../../utils/finance/currencyTotals";
 import { getExpenseStatusColor } from "../../../utils/colors/status";
 import { Link } from "react-router-dom";
 import { ExpenseWithProject } from "../../../types/projects.type";
@@ -134,7 +135,7 @@ export const NotPiadExpenseColumns: ColumnDef<ExpenseWithProject>[] = [
     filterFn: "numberRangeFilter" as FilterFnOption<ExpenseWithProject>,
     cell: ({ row }) => (
       <div className="font-medium whitespace-nowrap">
-        {toNum(row.original.total_amount).toLocaleString()} LYD
+        {amountLabel(toNum(row.original.total_amount), row.original.currency)}
       </div>
     ),
     size: 120,
@@ -147,7 +148,7 @@ export const NotPiadExpenseColumns: ColumnDef<ExpenseWithProject>[] = [
     enableColumnFilter: false,
     cell: ({ row }) => (
       <div className="font-medium whitespace-nowrap">
-        {toNum(row.original.amount_paid).toLocaleString()} LYD
+        {amountLabel(toNum(row.original.amount_paid), row.original.currency)}
       </div>
     ),
     size: 120,
@@ -183,13 +184,13 @@ export const NotPiadExpenseColumns: ColumnDef<ExpenseWithProject>[] = [
           }`}
           title={
             isOverpaid
-              ? `تم الدفع بزيادة ${Math.abs(rawRemaining).toLocaleString()} LYD`
+              ? `تم الدفع بزيادة ${amountLabel(Math.abs(rawRemaining), row.original.currency)}`
               : ""
           }
         >
           {isOverpaid
-            ? `-${Math.abs(rawRemaining).toLocaleString()} LYD`
-            : `${remaining.toLocaleString()} LYD`}
+            ? `-${amountLabel(Math.abs(rawRemaining), row.original.currency)}`
+            : amountLabel(remaining, row.original.currency)}
         </div>
       );
     },

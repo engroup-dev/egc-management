@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  amountLabel,
+  lydRowsToPrint,
+  statementContents,
   amountsByCurrency,
   bookStats,
   buildIncomesListPrint,
@@ -173,4 +176,38 @@ test("LYD-only and empty lists print as before, with no notice", () => {
   const empty = buildIncomesListPrint("مشروع", [], "2026");
   assert.equal(empty.payload?.total_amount, 0);
   assert.equal(empty.notice, null);
+});
+
+test("an expense row's amount: dinars as before, others in their own currency", () => {
+  assert.equal(amountLabel(4000, "LYD"), "4,000 LYD");
+  assert.equal(amountLabel(1234.5, null), "1,234.5 LYD");
+  assert.equal(amountLabel(200, "USD"), "$200.00");
+  assert.equal(amountLabel(-200, "USD"), "-$200.00");
+});
+
+test("the expenses print holds dinar rows only, and says what it left out", () => {
+  const lyd = { currency: "LYD", id: 1 };
+  const old = { currency: null, id: 2 };
+  const usd = { currency: "USD", id: 3 };
+  assert.deepEqual(lydRowsToPrint([lyd, old]), { rows: [lyd, old], notice: null });
+  assert.deepEqual(lydRowsToPrint([lyd, usd, old]), {
+    rows: [lyd, old],
+    notice: "التقرير المطبوع بالدينار فقط: حركات الدولار (1) غير مشمولة فيه.",
+  });
+  assert.deepEqual(lydRowsToPrint([usd]), {
+    rows: [],
+    notice: "لم يُطبع التقرير: كل الحركات بالدولار، والتقرير المطبوع بالدينار فقط.",
+  });
+});
+
+test("the publish question claims every deposit only when all are known to be in dinars", () => {
+  const all = "كل المصروفات والإيداعات ونسبة الشركة";
+  const lydOnly = "المصروفات والإيداعات بالدينار ونسبة الشركة";
+  const balance = (currency: "LYD" | "USD", total_transactions: number, total_expense = 0) => ({ currency, total_transactions, total_expense });
+  const dinars = { project_balances: [balance("LYD", 500), balance("USD", 0)] };
+  assert.equal(statementContents([dinars, dinars]), all);
+  assert.equal(statementContents([dinars, { project_balances: [balance("USD", 10)] }]), lydOnly);
+  assert.equal(statementContents([{ project_balances: [balance("LYD", 5), balance("USD", 0, 10)] }]), lydOnly);
+  // a ticked project whose balances are not loaded
+  assert.equal(statementContents([dinars, undefined]), lydOnly);
 });

@@ -16,7 +16,7 @@ const AccountTotals = ({
   field,
 }: {
   accounts: Account[] | null;
-  field: "total_transactions" | "balance";
+  field: "total_transactions" | "total_expense" | "balance";
 }) => {
   const totals = totalsByCurrency(accounts, (a) => a[field]);
   if (totals.length === 0) return "—";
@@ -136,27 +136,7 @@ export const createProjectsColumns = (
             .reduce((sum, item) => sum + (item.total_expense ?? 0), 0) || 0
         );
       },
-      cell: ({ row }) => {
-        const accounts = row.original.accounts;
-        const lydItems = accounts?.filter(
-          (account) => account.currency === "LYD",
-        );
-        const totalExpense =
-          lydItems?.reduce((sum, item) => sum + (item.total_expense ?? 0), 0) ||
-          0;
-
-        return totalExpense ? (
-          <div className="flex items-center gap-3">
-            <div
-              className={`text-sm font-medium ${totalExpense < 0 ? "text-red-600" : ""}`}
-            >
-              {formatCurrency(totalExpense, "LYD")}
-            </div>
-          </div>
-        ) : (
-          "—"
-        );
-      },
+      cell: ({ row }) => <AccountTotals accounts={row.original.accounts} field="total_expense" />,
     },
     {
       accessorKey: "income",

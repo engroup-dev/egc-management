@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PermissionCatalogRow } from "../../types/permissions.types";
 import {
+  getPermissionNote,
   MODULE_DEFINITIONS,
   classifyPermissionAction,
   departmentCatalog,
@@ -58,4 +59,9 @@ test("money permissions are finance actions with Arabic labels, not gates", () =
 test("a department is not offered the money permissions", () => {
   const catalog = ["money_in_cash", "view_treasury", "money_in_bank", "money_review", "view_payments"].map((n) => row(n, n));
   assert.deepEqual(departmentCatalog(catalog).map((p) => p.name), ["view_treasury", "view_payments"]);
+});
+
+test("the client app permission says what confirming a payment also needs", () => {
+  assert.match(getPermissionNote("manage_client_app") ?? "", /«إيداع نقدي» أو «إيداع مصرفي»/);
+  assert.equal(getPermissionNote("view_payments"), null);
 });

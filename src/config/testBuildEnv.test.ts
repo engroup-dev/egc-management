@@ -66,6 +66,7 @@ test("production addresses are refused", () => {
     ["VITE_FILES_API_URL", "https://files.engroup.ly"],
     ["VITE_SUPABASE_URL", "https://bhcprgzqhvnymthgtvtw.supabase.co"],
     ["VITE_LOGS_API_URL", "http://102.203.200.52"],
+    ["VITE_API_URL", "https://217.76.51.227"],
     ["VITE_REVERB_URL", "wss://api.engroup.ly"],
   ]) {
     const problems = testBuildProblems({ ...good, [name]: value });
@@ -95,6 +96,7 @@ test("a production link is recognised however its host is written", () => {
     "https://pdf-service.engroup.ly:443/x",
     "wss://api.engroup.ly/app/key",
     "ws://102.203.200.52/",
+    "http://217.76.51.227:8080/x",
   ])
     assert.equal(isProductionAddress(address), true, address);
 

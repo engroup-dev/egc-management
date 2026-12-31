@@ -5,15 +5,23 @@ import { api, API_ENABLED, ApiError } from "../../../lib/apiClient";
 import { FullEmployee } from "../../../types/extended.type";
 import { useCan } from "../../../hooks/permissions/useCan";
 import { settingsRolesQueryOptions } from "../../../hooks/settings/useRoles";
+import { saveErrorText } from "../../../utils/failedSave";
 
 interface EmployeeRoleProps {
   employee: FullEmployee;
   onUpdated?: () => void | Promise<void>;
 }
 
+/** Why the role did not change. The server's 403 is in English. */
+const refusalText = (err: unknown) =>
+  err instanceof ApiError && err.status === 403
+    ? "ليست لديك صلاحية لتغيير هذا الدور."
+    : `${saveErrorText(err as { message?: string })}.`;
+
 const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
   const [selectedRole, setSelectedRole] = useState(employee.user_role?.role_id);
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   // PHASE 7B BATCH 2. Was: user?.role === "Admin" || user?.role === "Manager",
   // read off the role string the session happens to be carrying. Now the
@@ -35,6 +43,7 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
     if (!canEdit) return;
 
     setLoading(true);
+    setFailure(null);
 
     if (API_ENABLED) {
       // users.role_id and the user_roles row in one transaction.
@@ -45,6 +54,7 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
         if (!(err instanceof ApiError && err.status === 404)) {
           setLoading(false);
           console.error(err);
+          setFailure(refusalText(err));
           return;
         }
       }
@@ -69,10 +79,12 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
 
     if (error) {
       console.error(error);
+      setFailure(refusalText(error));
       return;
     }
     if (roleError) {
       console.error(roleError);
+      setFailure(refusalText(roleError));
       return;
     }
 
@@ -106,10 +118,12 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
 
           <select
             className="w-full border rounded p-2"
-            value={selectedRole}
+            // Moves only when the change is saved: a refused one goes back.
+            value={selectedRole ?? ""}
             disabled={loading}
             onChange={(e) => handleChangeRole(e.target.value)}
           >
+            {!selectedRole && <option value="">غير محدد</option>}
             {roles.map((role) => (
               <option key={role.id} value={role.id}>
                 {role.name}
@@ -119,6 +133,11 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
 
           {loading && (
             <p className="text-xs text-gray-500">جاري تحديث الدور...</p>
+          )}
+          {failure && (
+            <p role="alert" className="text-sm text-red-600">
+              لم يتغيّر الدور. {failure}
+            </p>
           )}
         </div>
       ) : (

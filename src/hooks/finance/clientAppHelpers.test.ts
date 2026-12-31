@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  recordableMethods,
   canConfirmPayment,
   libyaToday,
   pairSignedUrls,
@@ -124,4 +125,15 @@ test("confirming needs an open payment that is not already on hold", () => {
       assert.equal(canConfirmPayment({ status: "submitted", method, movement: { status: "declined" } }, on), true);
     }
   }
+});
+
+test("a client's payment is recorded only by the methods the person holds", () => {
+  const on = { in_enabled: true, review: false };
+  assert.deepEqual(recordableMethods({ ...on, cash: true, bank: true }), ["cash", "bank"]);
+  assert.deepEqual(recordableMethods({ ...on, cash: true, bank: false }), ["cash"]);
+  assert.deepEqual(recordableMethods({ ...on, cash: false, bank: true }), ["bank"]);
+  assert.deepEqual(recordableMethods({ ...on, cash: false, bank: false }), []);
+  // switch off, or no answer: as before, and the server decides
+  assert.deepEqual(recordableMethods({ ...on, in_enabled: false, cash: false, bank: false }), ["cash", "bank"]);
+  assert.deepEqual(recordableMethods(undefined), ["cash", "bank"]);
 });

@@ -5,6 +5,7 @@ import RefreshingBadge from "../../components/ui/RefreshingBadge";
 import ErrorPage from "../../components/ui/errorPage";
 import Button from "../../components/ui/Button";
 import ProjectExpensePaymentsGroup from "../../components/finance/undistributed/ProjectExpensePaymentsGroup";
+import { lydRowsToPrint } from "../../utils/finance/currencyTotals";
 import { formatCurrency } from "../../utils/helpper";
 import { useUndistributedExpensePayments } from "../../hooks/finance/distribution/useUndistributedExpensePayments";
 import { usePendingDistributionPrint } from "../../hooks/finance/distribution/usePendingDistributionPrint";
@@ -57,6 +58,7 @@ const UndistributedExpensePaymentsPage = () => {
     loading: printing,
     error: printError,
   } = usePendingDistributionPrint();
+  const [printNotice, setPrintNotice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [selectedProjectIds, setSelectedProjectIds] = useState<Set<string>>(
     new Set(),
@@ -126,8 +128,15 @@ const UndistributedExpensePaymentsPage = () => {
 
   async function handlePrintSelected() {
     if (selectedProjects.length === 0) return;
+    // The paper adds everything up as dinars, whatever the row's currency.
+    const { notice } = lydRowsToPrint(selectedProjects.flatMap((g) => g.rows));
+    setPrintNotice(notice);
+    const printable = selectedProjects
+      .map((g) => ({ ...g, rows: lydRowsToPrint(g.rows).rows }))
+      .filter((g) => g.rows.length > 0);
+    if (printable.length === 0) return;
     await generatePrint(
-      selectedProjects.map((g) => ({
+      printable.map((g) => ({
         project_name: g.projectName,
         expenses: g.rows.map((row) => ({
           serial_number:
@@ -197,6 +206,9 @@ const UndistributedExpensePaymentsPage = () => {
           <div className="flex items-center gap-3">
             {printError && (
               <span className="text-sm text-red-600">{printError}</span>
+            )}
+            {printNotice && (
+              <span className="text-sm text-amber-700">{printNotice}</span>
             )}
             <Button
               type="button"

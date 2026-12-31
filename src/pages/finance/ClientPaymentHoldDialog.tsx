@@ -18,7 +18,7 @@ import {
   type FinancePayment,
   type HoldAttempt,
 } from "../../hooks/finance/useClientApp";
-import { libyaToday } from "../../hooks/finance/clientAppHelpers";
+import { libyaToday, recordableMethods } from "../../hooks/finance/clientAppHelpers";
 import {
   cleanMoneyText,
   duplicateTitle,
@@ -28,7 +28,9 @@ import {
 } from "../../hooks/finance/moneyHelpers";
 import {
   checkDuplicates,
+  useMoneyAccess,
   useSendMoney,
+  type MoneyAccess,
   type MoneyCurrency,
   type MoneyEdit,
   type MoneyFile,
@@ -37,11 +39,29 @@ import {
   type MoneyMovement,
 } from "../../hooks/finance/useMoney";
 
+const METHODS: Record<MoneyKind, { option: string; needs: string }> = {
+  cash: { option: "نقداً", needs: "تحتاج إلى صلاحية «إيداع نقدي» لتسجيل هذه الدفعة" },
+  bank: { option: "عن طريق البنك", needs: "تحتاج إلى صلاحية «إيداع مصرفي» لتسجيل هذه الدفعة" },
+};
+
 interface Props {
   payment: FinancePayment;
   /** What the client uploaded, if anything. */
   receipts: ReactNode;
   onClose: () => void;
+}
+
+/** The form, or what the person is missing to use it. */
+function PaymentEntry(props: FormProps) {
+  const access = useMoneyAccess();
+  if (access.isPending && !access.errorUpdatedAt) {
+    return (
+      <Dialog isOpen onClose={props.onClose}>
+        <Loading />
+      </Dialog>
+    );
+  }
+  return <PaymentEntryForm {...props} access={access.data} />;
 }
 
 /** «تعديل» on a returned entry: loads it, then opens the same form. */
@@ -50,7 +70,7 @@ export function EditHeldPaymentDialog({
   ...props
 }: Props & { movementId: string }) {
   const { data, error } = useHeldEntry(movementId);
-  if (data) return <PaymentEntryForm {...props} entry={data} />;
+  if (data) return <PaymentEntry {...props} entry={data} />;
   return (
     <Dialog isOpen onClose={props.onClose}>
       <div dir="rtl">{error ? <ErrorLine error={error} /> : <Loading />}</div>
@@ -65,7 +85,7 @@ export function EditHeldPaymentDialog({
 export function HoldPaymentDialog(
   props: Props & { attempt: HoldAttempt; onSaved: () => void },
 ) {
-  return <PaymentEntryForm {...props} />;
+  return <PaymentEntry {...props} />;
 }
 
 type Sending = Omit<MoneyInput, "clientKey"> & {
@@ -82,6 +102,12 @@ const editOf = (
   clientKey: entry.id,
 });
 
+type FormProps = Props & {
+  entry?: MoneyMovement;
+  attempt?: HoldAttempt;
+  onSaved?: () => void;
+};
+
 /** One form: a new hold, or with `entry` the correction of a returned one. */
 function PaymentEntryForm({
   payment,
@@ -90,11 +116,11 @@ function PaymentEntryForm({
   entry,
   attempt,
   onSaved,
-}: Props & {
-  entry?: MoneyMovement;
-  attempt?: HoldAttempt;
-  onSaved?: () => void;
-}) {
+  access,
+}: FormProps & { access: MoneyAccess | undefined }) {
+  // As it was on opening: a later answer must not take away what was typed.
+  const [methods] = useState(() => recordableMethods(access));
+  const kind = entry?.kind ?? payment.method;
   const hold = useHoldPayment();
   const send = useSendMoney();
   const refreshPayments = useRefreshClientPayments();
@@ -111,8 +137,9 @@ function PaymentEntryForm({
   // The version these fields were filled from.
   const [version] = useState(entry?.version ?? 0);
   const [amount, setAmount] = useState(String(entry?.amount ?? payment.amount));
-  const [method, setMethod] = useState<MoneyKind>(
-    entry?.kind ?? payment.method,
+  // Not switched for the person: another method is theirs to choose.
+  const [method, setMethod] = useState<MoneyKind | null>(
+    methods.includes(kind) ? kind : null,
   );
   const [date, setDate] = useState(entry?.date ?? libyaToday());
   const [partyName, setPartyName] = useState(
@@ -138,6 +165,7 @@ function PaymentEntryForm({
   const receiptNeeded = isBank && payment.receipt_paths.length === 0;
   const valid =
     n !== null &&
+    !!method &&
     !!date &&
     date <= libyaToday() &&
     !!cleanMoneyText(partyName) &&
@@ -166,7 +194,7 @@ function PaymentEntryForm({
 
   const submit = () =>
     once(async () => {
-      if (n === null) return;
+      if (n === null || !method) return;
       const input: Sending = {
         amount: n,
         date,
@@ -241,6 +269,19 @@ function PaymentEntryForm({
       .finally(refreshPayments);
   };
 
+  if (methods.length === 0) {
+    return (
+      <Dialog isOpen onClose={onClose}>
+        <div className="space-y-4" dir="rtl">
+          <p className="text-sm text-gray-700">{METHODS[kind].needs}</p>
+          <Button variant="muted" onClick={onClose}>
+            رجوع
+          </Button>
+        </div>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog isOpen onClose={close}>
       <div className="space-y-4" dir="rtl">
@@ -251,7 +292,7 @@ function PaymentEntryForm({
           دفعة {payment.client_name} على مشروع <b>{payment.project_name}</b>{" "}
           تُرسَل إلى مراجعة المالية. لا يصل الزبونَ إشعار الاستلام إلا بعد
           القبول، ولا يُسجَّل الإيداع في المشروع قبل ذلك.
-          {!isBank && " إيصال الاستلام يُصدَر من كارت الدفعة بعد القبول."}
+          {method === "cash" && " إيصال الاستلام يُصدَر من كارت الدفعة بعد القبول."}
         </p>
         {entry?.reason && (
           <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -259,6 +300,11 @@ function PaymentEntryForm({
           </p>
         )}
         {payment.receipt_paths.length > 0 && receipts}
+        {!methods.includes(kind) && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            {METHODS[kind].needs}
+          </p>
+        )}
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <Field label="المبلغ (د.ل)">
@@ -272,11 +318,15 @@ function PaymentEntryForm({
           <Field label="طريقة الدفع">
             <select
               className={`${selectCls} w-full`}
-              value={method}
+              value={method ?? ""}
               onChange={(e) => setMethod(e.target.value as MoneyKind)}
             >
-              <option value="cash">نقداً</option>
-              <option value="bank">عن طريق البنك</option>
+              {!method && <option value="">اختر</option>}
+              {methods.map((m) => (
+                <option key={m} value={m}>
+                  {METHODS[m].option}
+                </option>
+              ))}
             </select>
           </Field>
           <Field label="التاريخ">

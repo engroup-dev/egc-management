@@ -40,6 +40,7 @@ import {
 } from "./permissionModel";
 import {
   classifyPermissionAction,
+  getPermissionNote,
   getPermissionShortLabel,
   GroupedModulePermissions,
   groupCatalogByModule,
@@ -996,6 +997,11 @@ export default function UserModulePermissionsEditor({
                                       >
                                         {getPermissionShortLabel(perm)}
                                       </p>
+                                      {getPermissionNote(perm.name) && (
+                                        <p className="mt-0.5 text-xs text-gray-500">
+                                          {getPermissionNote(perm.name)}
+                                        </p>
+                                      )}
                                       <p className="text-[10px] text-gray-400 font-mono mt-0.5 truncate">
                                         {perm.name}
                                         {baseline ? ` · ${baseline.text}` : ""}
