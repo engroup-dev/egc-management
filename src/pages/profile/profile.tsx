@@ -9,6 +9,7 @@ import {
 import LoadingPage from "../../components/ui/LoadingPage";
 import ErrorPage from "../../components/ui/errorPage";
 import EditableInfoCard from "../../components/profile/EditableInfoCard";
+import { roleLabel } from "../../utils/roles";
 
 const STATUS_LABELS: Record<string, string> = {
   active: "نشط",
@@ -48,7 +49,7 @@ const ProfilePage = () => {
             {profile.first_name} {profile.last_name}
           </h1>
           <p className="text-sm text-gray-500">
-            {user?.role} · {STATUS_LABELS[profile.status] ?? profile.status}
+            {roleLabel(user?.role)} · {STATUS_LABELS[profile.status] ?? profile.status}
           </p>
           <p className="text-sm text-gray-500">{profile.email}</p>
         </div>

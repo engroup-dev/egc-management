@@ -3,6 +3,7 @@ import { User } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { getCurrentVersion } from "../../contexts/Updateprovider";
+import { roleLabel } from "../../utils/roles";
 
 const ProfileDropdown = () => {
   const { user, logout } = useAuth();
@@ -50,7 +51,7 @@ const ProfileDropdown = () => {
           <div className="text-sm">
             <div className="font-medium">{user?.name || "اسم المستخدم"}</div>
             <div className="text-xs text-slate-400">
-              {user?.role || "الدور"}
+              {roleLabel(user?.role) || "الدور"}
             </div>
           </div>
         </button>

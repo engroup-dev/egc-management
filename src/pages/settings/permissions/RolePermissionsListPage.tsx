@@ -3,6 +3,7 @@ import { ShieldCheck, Users } from "lucide-react";
 import { useJobRoles } from "../../../hooks/permissions/useJobRoles";
 import LoadingPage from "../../../components/ui/LoadingPage";
 import ErrorPage from "../../../components/ui/errorPage";
+import { roleLabel } from "../../../utils/roles";
 
 // =====================================================================
 // Screen 2, list view — implementation guide section 4.2 steps 1-2.
@@ -59,7 +60,7 @@ export default function RolePermissionsListPage() {
                     </span>
                     <span>
                       <span className="block text-sm font-medium text-gray-900">
-                        {role.name}
+                        {roleLabel(role.name)}
                       </span>
                       {role.code && (
                         <span

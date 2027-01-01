@@ -17,6 +17,7 @@ import RoleImpactPreview from "../../../components/permissions/RoleImpactPreview
 import BackButton from "../../../components/ui/BackButton";
 import LoadingPage from "../../../components/ui/LoadingPage";
 import ErrorPage from "../../../components/ui/errorPage";
+import { roleLabel } from "../../../utils/roles";
 
 // =====================================================================
 // Screen 2, detail view — implementation guide section 4.2.
@@ -57,7 +58,7 @@ export default function RolePermissionsDetailPage() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <h1 className="text-xl font-semibold text-gray-900">
-                {role.name}
+                {roleLabel(role.name)}
               </h1>
               <p className="text-xs text-gray-600 mt-1">
                 الصلاحيات الأساسية لهذا الدور.
@@ -82,7 +83,7 @@ export default function RolePermissionsDetailPage() {
             <PermissionEditor
               catalog={catalog ?? []}
               savedGrants={grants ?? []}
-              subjectPhrase={`أي شخص يشغل دور ${role.name}`}
+              subjectPhrase={`أي شخص يشغل دور ${roleLabel(role.name)}`}
               saving={saveGrants.isPending}
               onConfirmOpen={(diff) => {
                 // Computed when the dialog opens rather than on every

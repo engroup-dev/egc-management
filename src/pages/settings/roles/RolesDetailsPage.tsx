@@ -9,6 +9,7 @@ import {
 } from "../../../types/schema/Role.schema";
 import LoadingPage from "../../../components/ui/LoadingPage";
 import ErrorPage from "../../../components/ui/errorPage";
+import { roleLabel } from "../../../utils/roles";
 
 const Field = ({
   label,
@@ -156,7 +157,7 @@ const RolesDetailsPage = () => {
 
             {!editing ? (
               <div className="grid gap-4">
-                <Field label="الاسم" value={role.name} />
+                <Field label="الاسم" value={roleLabel(role.name)} />
                 <Field label="الكود" value={role.code} />
               </div>
             ) : (

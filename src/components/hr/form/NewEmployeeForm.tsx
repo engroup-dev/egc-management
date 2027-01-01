@@ -21,6 +21,7 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { EMPLOYEE_TYPE } from "../../../enum/employee";
 import { linkHiredEmployee } from "../../../services/hr/applicantsService";
+import { roleLabel } from "../../../utils/roles";
 
 interface NewEmployeeFormProps {
   /** Prefills the form, e.g. when hiring a job applicant. */
@@ -311,7 +312,7 @@ const NewEmployeeForm: React.FC<NewEmployeeFormProps> = ({
                 )
                 .map((role) => ({
                   value: role.id,
-                  label: role.name,
+                  label: roleLabel(role.name),
                 }))}
               register={register("roleId")}
               error={errors.roleId}

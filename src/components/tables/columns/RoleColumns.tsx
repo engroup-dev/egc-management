@@ -2,6 +2,7 @@ import { ColumnDef } from "@tanstack/react-table";
 import { Roles } from "../../../types/global.type";
 import { Link } from "react-router-dom";
 import { Ellipsis } from "lucide-react";
+import { roleLabel } from "../../../utils/roles";
 
 export const RoleColumns: ColumnDef<Roles>[] = [
   // Selection column (first column)
@@ -43,7 +44,7 @@ export const RoleColumns: ColumnDef<Roles>[] = [
           to={`/settings/roles/${row.original.id}`}
           className="font-medium hover:underline"
         >
-          {row.original.name}
+          {roleLabel(row.original.name)}
         </Link>
       </div>
     ),

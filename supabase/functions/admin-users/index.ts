@@ -250,6 +250,19 @@ Deno.serve(async (req) => {
       if (typeof newPassword !== "string" || newPassword.length < MIN_NEW_PASSWORD || newPassword.length > 200) {
         return reply(400, { error: `password must be at least ${MIN_NEW_PASSWORD} characters` });
       }
+      // Setting a password is signing in as that person: for someone who can hand
+      // out access or handle money it needs manage_roles, as his role does. No
+      // clear answer (the function is not in the database yet) refuses too.
+      if (!(await can(userClient, "manage_roles"))) {
+        const { data: privileged, error: privilegedError } = await admin
+          .rpc("sec_user_is_privileged", { p_user_id: userId });
+        if (privilegedError || typeof privileged !== "boolean") {
+          return reply(500, { error: "تعذر التحقق من صلاحيات هذا الحساب، ولم تتغيّر كلمة المرور" });
+        }
+        if (privileged) {
+          return reply(403, { error: "هذا الحساب له صلاحيات حساسة، ولا يغيّر كلمة مروره إلا من لديه صلاحية إدارة الأدوار" });
+        }
+      }
       const { error: pwError } = await admin.auth.admin.updateUserById(userId, { password: newPassword });
       if (pwError) return reply(400, { error: pwError.message });
       const { error: flagError } = await admin.from("users").update({ first_login: true }).eq("id", userId);

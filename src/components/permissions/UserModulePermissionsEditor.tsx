@@ -47,6 +47,7 @@ import {
 } from "./userModuleModel";
 import Button from "../ui/Button";
 import LoadingPage from "../ui/LoadingPage";
+import { roleLabel, roleMatches } from "../../utils/roles";
 
 interface Props {
   selectedUser: PermissionUserSummary;
@@ -180,7 +181,7 @@ export default function UserModulePermissionsEditor({
       if (base) {
         const owner =
           base.layer === "role_baseline"
-            ? `دور ${base.ownerName}`
+            ? `دور ${roleLabel(base.ownerName)}`
             : `قسم ${base.ownerName}`;
         out[perm.id] = {
           allowed: base.allowed,
@@ -417,7 +418,7 @@ export default function UserModulePermissionsEditor({
           <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-gray-600">
             <span className="flex items-center gap-1">
               <Briefcase size={13} className="text-gray-400" />
-              الدور: <strong>{selectedUser.role_name || "بدون دور"}</strong>
+              الدور: <strong>{roleLabel(selectedUser.role_name) || "بدون دور"}</strong>
             </span>
             <span className="flex items-center gap-1">
               <Building2 size={13} className="text-gray-400" />
@@ -1143,7 +1144,7 @@ export default function UserModulePermissionsEditor({
                   if (!t) return true;
                   return (
                     u.full_name.toLowerCase().includes(t) ||
-                    (u.role_name ?? "").toLowerCase().includes(t)
+                    roleMatches(u.role_name, t)
                   );
                 })
                 .map((candidate) => (
@@ -1156,7 +1157,7 @@ export default function UserModulePermissionsEditor({
                         {candidate.full_name}
                       </div>
                       <div className="text-[11px] text-gray-500">
-                        الدور: {candidate.role_name || "بدون دور"} ·{" "}
+                        الدور: {roleLabel(candidate.role_name) || "بدون دور"} ·{" "}
                         {candidate.total_override_count > 0
                           ? `${candidate.total_override_count} مخصصة`
                           : "افتراضي الدور"}
