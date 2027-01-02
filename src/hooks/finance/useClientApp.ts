@@ -14,10 +14,18 @@ import {
   readManagementError,
 } from "../../lib/managementApiClient";
 import { buildInvoicePayload } from "../../utils/finance/invoicePayload";
-import { amountToArabicWords } from "../../utils/arabicNumberToWords";
+import { statementNotice } from "../../utils/finance/currencyTotals";
+import { incomeAmountInWords } from "../../utils/arabicNumberToWords";
 import { getUserData } from "../../lib/userStorage";
 import { bookProjectQueryOptions } from "../projects/useBookProjects";
-import { pairSignedUrls } from "./clientAppHelpers";
+import { differsFromHeld, pairSignedUrls } from "./clientAppHelpers";
+import { holdCore, newSendMemory, rememberFailure, type SendMemory } from "./moneyHelpers";
+import {
+  uploadMoneyFiles,
+  type MoneyFile,
+  type MoneyKind,
+  type MoneyMovement,
+} from "./useMoney";
 
 // =====================================================================
 // "تطبيق الزبائن" (finance) — rows per project with a client, sending
@@ -185,21 +193,25 @@ export interface PublishResult {
   skipped: { project: string; reason: string }[];
   /** Projects whose numbers were published but whose PDF failed. */
   statements_failed: { project_id: string; reason: string }[];
+  /** Projects whose statement leaves out deposits not in LYD, and what to say. */
+  statement_notices: { project_id: string; notice: string }[];
 }
 
 export function usePublishSnapshots() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (projectIds: string[]): Promise<PublishResult> => {
-      const res = await call<Omit<PublishResult, "statements_failed">>(
+      const res = await call<Omit<PublishResult, "statements_failed" | "statement_notices">>(
         "publish_client_snapshots",
         { p_project_ids: projectIds },
       );
       const statements_failed: PublishResult["statements_failed"] = [];
+      const statement_notices: PublishResult["statement_notices"] = [];
       // One at a time: each is a full invoice print on pdf-service.
       for (const id of res?.published_ids ?? []) {
         try {
-          await publishStatement(qc, id);
+          const notice = await publishStatement(qc, id);
+          if (notice) statement_notices.push({ project_id: id, notice });
         } catch (e) {
           statements_failed.push({
             project_id: id,
@@ -207,7 +219,7 @@ export function usePublishSnapshots() {
           });
         }
       }
-      return { ...res, statements_failed };
+      return { ...res, statements_failed, statement_notices };
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: [KEY] }),
   });
@@ -259,7 +271,8 @@ async function removePdf(path: string) {
 /**
  * Prints the project's full invoice exactly as the bookkeeping print
  * button does («كامل», original version), stores it, attaches it to the
- * snapshot just published and deletes the previous one.
+ * snapshot just published and deletes the previous one. Returns what to
+ * say about deposits the statement leaves out, if any.
  */
 async function publishStatement(qc: QueryClient, projectId: string) {
   // Fresh numbers: the cached book may be older than what was published.
@@ -289,6 +302,7 @@ async function publishStatement(qc: QueryClient, projectId: string) {
     p_path: path,
   });
   if (old) await removePdf(old);
+  return statementNotice(project.project_incomes);
 }
 
 /** Latest statement file of each project, for the 📄 icon. */
@@ -435,6 +449,14 @@ export interface FinancePayment {
   submitted_at: string | null;
   decided_at: string | null;
   decided_by_name: string | null;
+  /** The «المالية» entry on this payment, if any. An older server omits it. */
+  movement?:
+    | (Pick<
+        MoneyMovement,
+        "id" | "status" | "version" | "reason" | "created_by"
+      > &
+        Partial<Pick<MoneyMovement, "amount" | "currency" | "kind">>)
+    | null;
 }
 
 export function useClientPayments() {
@@ -516,6 +538,110 @@ export function useReceivePayment() {
   });
 }
 
+/**
+ * One hold, from the first press of send until it is saved: the dialog may be
+ * closed and opened again in between.
+ */
+export interface HoldAttempt extends SendMemory {
+  /** The server makes one entry however often this is sent. */
+  clientKey: string;
+}
+
+export const newHoldAttempt = (): HoldAttempt => ({
+  clientKey: crypto.randomUUID(),
+  ...newSendMemory(),
+});
+
+export interface HoldPaymentInput {
+  paymentId: string;
+  attempt: HoldAttempt;
+  amount: number;
+  method: MoneyKind;
+  date: string;
+  partyName: string;
+  transferNumber: string | null;
+  description: string | null;
+  files: MoneyFile[];
+}
+
+/**
+ * With the money_in switch on, receiving is recording an entry that waits for
+ * review (client_payment_hold): no income yet, and the client isn't told.
+ */
+export function useHoldPayment() {
+  const qc = useQueryClient();
+  return useMutation({
+    // Offline, fail at once and say so: the dialog can't be closed while busy.
+    networkMode: "always",
+    mutationFn: async (v: HoldPaymentInput) => {
+      const { stored, clientKey } = v.attempt;
+      let sending = false;
+      try {
+        const paths: string[] = [];
+        for (const item of v.files) {
+          if ("path" in item) {
+            paths.push(item.path);
+            continue;
+          }
+          let path = stored.get(item.file);
+          if (!path) {
+            path = (await uploadMoneyFiles([item])).paths[0];
+            stored.set(item.file, path);
+          }
+          paths.push(path);
+        }
+        sending = true;
+        const { data } = await api.post<{ data: MoneyMovement }>(
+          `/client-app/payments/${v.paymentId}/hold`,
+          {
+            client_key: clientKey,
+            amount: v.amount,
+            method: v.method,
+            date: v.date,
+            party_name: v.partyName,
+            transfer_number: v.transferNumber,
+            description: v.description,
+            files: paths,
+          },
+        );
+        // `differs`: a resend answered with the first, older entry.
+        return { ...data, differs: differsFromHeld(data, v, paths) };
+      } catch (e) {
+        // Kept when the server may have saved the entry with them.
+        const unused = rememberFailure(v.attempt, holdCore(clientKey, v), e, sending);
+        if (unused.length > 0) {
+          await api
+            .delete("/storage/money-files", { body: { paths: unused } })
+            .catch((): void => undefined);
+        }
+        throw e;
+      }
+    },
+    // Also after a failure: the server may have saved it, or someone else did.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: [KEY] });
+      void qc.invalidateQueries({ queryKey: ["money"] });
+    },
+  });
+}
+
+/** The whole entry holding a payment, read afresh each time it is opened. */
+export function useHeldEntry(movementId: string) {
+  return useQuery({
+    queryKey: ["money", "held", movementId],
+    gcTime: 0,
+    queryFn: async () =>
+      (await api.get<{ data: MoneyMovement }>(`/money/movements/${movementId}`))
+        .data,
+  });
+}
+
+/** After an entry was changed by something that only refreshes ["money"]. */
+export function useRefreshClientPayments() {
+  const qc = useQueryClient();
+  return () => void qc.invalidateQueries({ queryKey: [KEY] });
+}
+
 export const useRejectPayment = () =>
   usePaymentAction((v: { paymentId: string; reason: string }) =>
     call<void>("client_payment_reject", {
@@ -582,7 +708,7 @@ export async function issueCashReceipt(args: {
         income_date: income.income_date ?? "",
         client_name: income.client_name ?? "",
         reason: args.reason.trim(),
-        amount_in_word: amountToArabicWords(amount),
+        amount_in_word: incomeAmountInWords(amount, income.currency),
         note: "",
         project_name: income.projects?.name ?? "",
         created_by: user?.name ?? "",

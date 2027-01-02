@@ -41,3 +41,20 @@ test("gives nothing to copy for an empty cell or a dash placeholder", () => {
   assert.equal(cellCopyText(" - "), null);
   assert.equal(cellCopyText(null), null);
 });
+
+test("copies a dollar amount as just the number", () => {
+  assert.equal(cellCopyText("$500.00"), "500.00");
+  assert.equal(cellCopyText("-$1,500.00"), "-1500.00");
+});
+
+test("copies both amounts of a cell in two currencies, each with its currency", () => {
+  assert.equal(cellCopyText("LYD 1,000.00\n$500.00"), "LYD 1000.00 USD 500.00");
+  assert.equal(cellCopyText("LYD 1,000.00\n-$500.00"), "LYD 1000.00 USD -500.00");
+  assert.equal(cellCopyText("-LYD 1,000.00\n$500.00"), "LYD -1000.00 USD 500.00");
+});
+
+test("a dollar sign inside a name is text, not an amount", () => {
+  assert.equal(cellCopyText("دفعة $500 من علي"), "دفعة $500 من علي");
+  assert.equal(cellCopyText("مشروع $5"), "مشروع $5");
+  assert.equal(cellCopyText("$500.00 10%"), "500.00");
+});

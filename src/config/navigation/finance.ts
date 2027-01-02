@@ -1,8 +1,11 @@
 import {
+  Banknote,
   BookOpen,
   Building2,
+  ClipboardCheck,
   ClipboardList,
   CreditCard,
+  Landmark,
   PieChart,
   Receipt,
   Smartphone,
@@ -10,6 +13,11 @@ import {
   Wallet,
 } from "lucide-react";
 import type { NavItem } from "./types";
+
+export const MONEY_PERMISSIONS = ["money_in_cash", "money_in_bank", "money_review"];
+
+/** Any of these opens «المالية»: the section itself, or one of the money screens. */
+export const FINANCE_SECTION_PERMISSIONS = ["view_finance_section", ...MONEY_PERMISSIONS];
 
 export const FINANCE_ITEMS: NavItem[] = [
   {
@@ -87,4 +95,36 @@ export const FINANCE_ITEMS: NavItem[] = [
     description: "فواتير المحلات التي يرسلها المهندسون — قبول أو رفض وطباعة",
     permission: "view_payments",
   },
+  {
+    label: "إيداع نقدي",
+    icon: Banknote,
+    path: "/finance/money-in/cash",
+    description: "تسجيل مبلغ نقدي مستلم",
+    permission: "money_in_cash",
+  },
+  {
+    label: "إيداع مصرفي",
+    icon: Landmark,
+    path: "/finance/money-in/bank",
+    description: "تسجيل تحويل إلى الحساب المصرفي",
+    permission: "money_in_bank",
+  },
+  {
+    label: "مراجعة الحركات المالية",
+    icon: ClipboardCheck,
+    path: "/finance/money-review",
+    description: "قبول الإيداعات أو إرجاعها أو رفضها",
+    permission: "money_review",
+  },
 ];
+
+/**
+ * Without view_finance_section only the money screens can be opened
+ * (FinanceRoutes), so only those are offered, whatever else is held.
+ */
+export function financeItemsFor(hasFinanceSection: boolean): NavItem[] {
+  if (hasFinanceSection) return FINANCE_ITEMS;
+  return FINANCE_ITEMS.filter((item) =>
+    MONEY_PERMISSIONS.some((name) => item.permission === name),
+  );
+}

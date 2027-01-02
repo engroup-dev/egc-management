@@ -3,6 +3,7 @@ import type {
   GrantScope,
   PermissionCatalogRow,
 } from "../../types/permissions.types";
+import { getPermissionNote } from "./userModuleModel";
 import {
   GrantDraft,
   PermissionState,
@@ -139,6 +140,11 @@ export default function PermissionRow({
           <code className="text-[11px] text-gray-400" dir="ltr">
             {permission.name}
           </code>
+          {getPermissionNote(permission.name) && (
+            <p className="mt-1 text-xs text-gray-500">
+              {getPermissionNote(permission.name)}
+            </p>
+          )}
 
           {inherited && (
             <div

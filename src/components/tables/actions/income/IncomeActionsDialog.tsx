@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import Button from "../../../ui/Button";
 import { useIncome } from "../../../../hooks/projects/useIncome";
 import PrintDepositButton from "../../../PrintDepositButton";
+import { ApiError } from "../../../../lib/apiClient";
 
 type Props = {
   projectId: string;
@@ -77,7 +78,12 @@ export function IncomeActionsDialog({ projectId, incomeId }: Props) {
       setOpen(false);
       window.location.reload();
     } else {
-      setLocalMsg("فشل حذف الدخل");
+      // Only what is written for the person: a refusal, or no connection.
+      const err: unknown = res.error;
+      const readable =
+        (err instanceof ApiError && err.status >= 400 && err.status < 500) ||
+        res.error.message === "تعذر الاتصال بالخادم";
+      setLocalMsg(readable ? res.error.message : "فشل حذف الدخل");
     }
   };
 

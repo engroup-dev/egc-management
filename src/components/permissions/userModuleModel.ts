@@ -1,3 +1,4 @@
+import { MONEY_PERMISSIONS } from "../../config/navigation/finance";
 import type { LucideIcon } from "lucide-react";
 import {
   Award,
@@ -262,6 +263,9 @@ const EXPLICIT_MODULE_BY_PERMISSION: Record<string, ModuleId> = {
   print_project_expense_range: "finance",
   create_agreement_payment: "finance",
   create_penalty: "finance",
+  money_in_cash: "finance",
+  money_in_bank: "finance",
+  money_review: "finance",
 
   // HR
   view_hr_section: "hr",
@@ -402,6 +406,9 @@ const SHORT_PERMISSION_LABELS: Record<string, string> = {
   print_project_expense_range: "طباعة تقارير المصروفات",
   create_agreement_payment: "تسجيل دفعة اتفاقية",
   create_penalty: "تسجيل غرامة مالية",
+  money_in_cash: "إيداع نقدي",
+  money_in_bank: "إيداع مصرفي",
+  money_review: "مراجعة الحركات المالية",
   view_finance_logs: "سجلات الحركات المالية",
 
   // Projects
@@ -497,6 +504,13 @@ export function getPermissionShortLabel(
   return clean.length > 40 ? clean.slice(0, 38) + "..." : clean;
 }
 
+/** What a permission needs besides itself, shown under it in the editors. */
+export function getPermissionNote(name: string): string | null {
+  return name === "manage_client_app"
+    ? "تأكيد استلام دفعة يحتاج أيضاً صلاحية مالية المشروع، وعند تشغيل نظام المالية الجديد صلاحية «إيداع نقدي» أو «إيداع مصرفي» حسب طريقة الدفع."
+    : null;
+}
+
 export interface GroupedModulePermissions {
   module: ModuleDefinition;
   gatePermissions: PermissionCatalogRow[];
@@ -562,4 +576,9 @@ export function groupCatalogByModule(
       ],
     };
   }).filter((group) => group.allPermissions.length > 0);
+}
+
+/** What a department may be given: the server refuses it the money permissions. */
+export function departmentCatalog(catalog: PermissionCatalogRow[]): PermissionCatalogRow[] {
+  return catalog.filter((p) => !MONEY_PERMISSIONS.includes(p.name));
 }

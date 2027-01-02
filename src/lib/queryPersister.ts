@@ -75,7 +75,7 @@ export function createIDBPersister(userId: string) {
 
 // Persist everything except feeds whose keys depend on UI filters or
 // that page through history (they would rarely match on relaunch and
-// can be large), and ephemeral form previews. Money is persisted like
+// can be large), and ephemeral form previews. Other finance data is persisted like
 // everything else: it paints instantly from disk and is revalidated
 // in the background straight away (tier C staleTime is 0).
 const NEVER_PERSIST: ReadonlySet<string> = new Set(["logs", "schedule-preview"]);
@@ -87,6 +87,9 @@ export function shouldPersistQuery(query: Query): boolean {
   const head = key[0];
   if (typeof head !== "string") return false;
   if (NEVER_PERSIST.has(head)) return false;
+  // Money entries, totals and receipt links are only of use fresh. The access
+  // answer stays: the menu is built from it at launch.
+  if (head === "money" && key[1] !== "access") return false;
   // Notification feed is infinite and per filter; the unread count is
   // tiny and worth keeping so the bell paints instantly.
   if (head === "notify" && key[1] === "list") return false;

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import Button from "./ui/Button";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../hooks/useAuth";
@@ -17,9 +18,14 @@ const fetchIncomeFromApi = (incomeId: string) =>
 
 interface PrintDepositButtonProps {
   incomeId: string;
+  /** For a host that would trap the dialog, such as a sticky panel. */
+  overlayOnBody?: boolean;
 }
 
-const PrintDepositButton = ({ incomeId }: PrintDepositButtonProps) => {
+const PrintDepositButton = ({
+  incomeId,
+  overlayOnBody,
+}: PrintDepositButtonProps) => {
   const [loading, setLoading] = useState(false);
 
   // Dialog state
@@ -32,6 +38,7 @@ const PrintDepositButton = ({ incomeId }: PrintDepositButtonProps) => {
 
   // Amount preview
   const [amount, setAmount] = useState<number>(0);
+  const [currency, setCurrency] = useState("LYD");
   const { user } = useAuth();
 
   /**
@@ -43,7 +50,7 @@ const PrintDepositButton = ({ incomeId }: PrintDepositButtonProps) => {
         ? await fetchIncomeFromApi(incomeId)
         : await supabase
             .from("project_incomes")
-            .select("amount")
+            .select("amount, currency")
             .eq("id", incomeId)
             .single();
 
@@ -53,6 +60,7 @@ const PrintDepositButton = ({ incomeId }: PrintDepositButtonProps) => {
       }
 
       setAmount(Number(data.amount ?? 0));
+      setCurrency(data.currency ?? "LYD");
       setOpenDialog(true);
     } catch (err) {
       console.error(err);
@@ -187,76 +195,86 @@ const PrintDepositButton = ({ incomeId }: PrintDepositButtonProps) => {
     }
   };
 
+  const dialog = openDialog && (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+      dir={overlayOnBody ? "rtl" : undefined}
+    >
+      <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-lg">
+        <h2 className="mb-4 text-lg font-bold">بيانات إضافية</h2>
+
+        {/* Reason */}
+        <div className="mb-4">
+          <label className="mb-1 block text-sm font-medium">السبب</label>
+          <input
+            type="text"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            className="w-full rounded border p-2"
+            placeholder="أدخل السبب"
+          />
+        </div>
+
+        {/* Amount Display */}
+        <div className="mb-4 rounded bg-gray-100 p-3">
+          <p className="text-sm text-gray-600">المبلغ:</p>
+          <p className="text-lg font-bold">{amount}{" "}
+            {currency === "LYD"
+              ? "دينار"
+              : currency === "USD"
+                ? "دولار"
+                : currency}
+          </p>
+        </div>
+
+        {/* Amount In Words */}
+        <div className="mb-4">
+          <label className="mb-1 block text-sm font-medium">
+            المبلغ كتابة <span className="text-red-500">*</span>
+          </label>
+          <textarea
+            value={amountInWords}
+            onChange={(e) => setAmountInWords(e.target.value)}
+            className="w-full rounded border p-2"
+            rows={3}
+            placeholder="أدخل المبلغ كتابة"
+          />
+        </div>
+
+        {/* Note */}
+        <div className="mb-4">
+          <label className="mb-1 block text-sm font-medium">ملاحظة</label>
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className="w-full rounded border p-2"
+            rows={2}
+            placeholder="أدخل ملاحظة"
+          />
+        </div>
+
+        {/* Actions */}
+        <div className="flex justify-end gap-2">
+          <Button onClick={() => setOpenDialog(false)} disabled={loading}>
+            إلغاء
+          </Button>
+          <Button
+            onClick={handlePrint}
+            disabled={loading || !amountInWords.trim()}
+          >
+            {loading ? "جارٍ إنشاء الإيصال..." : "تأكيد وطباعة"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <>
       {/* Main Button */}
       <Button onClick={openPrintDialog}>طباعة إيصال</Button>
 
-      {/* Dialog */}
-      {openDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-lg">
-            <h2 className="mb-4 text-lg font-bold">بيانات إضافية</h2>
-
-            {/* Reason */}
-            <div className="mb-4">
-              <label className="mb-1 block text-sm font-medium">السبب</label>
-              <input
-                type="text"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                className="w-full rounded border p-2"
-                placeholder="أدخل السبب"
-              />
-            </div>
-
-            {/* Amount Display */}
-            <div className="mb-4 rounded bg-gray-100 p-3">
-              <p className="text-sm text-gray-600">المبلغ:</p>
-              <p className="text-lg font-bold">{amount} دينار</p>
-            </div>
-
-            {/* Amount In Words */}
-            <div className="mb-4">
-              <label className="mb-1 block text-sm font-medium">
-                المبلغ كتابة <span className="text-red-500">*</span>
-              </label>
-              <textarea
-                value={amountInWords}
-                onChange={(e) => setAmountInWords(e.target.value)}
-                className="w-full rounded border p-2"
-                rows={3}
-                placeholder="أدخل المبلغ كتابة"
-              />
-            </div>
-
-            {/* Note */}
-            <div className="mb-4">
-              <label className="mb-1 block text-sm font-medium">ملاحظة</label>
-              <textarea
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                className="w-full rounded border p-2"
-                rows={2}
-                placeholder="أدخل ملاحظة"
-              />
-            </div>
-
-            {/* Actions */}
-            <div className="flex justify-end gap-2">
-              <Button onClick={() => setOpenDialog(false)} disabled={loading}>
-                إلغاء
-              </Button>
-              <Button
-                onClick={handlePrint}
-                disabled={loading || !amountInWords.trim()}
-              >
-                {loading ? "جارٍ إنشاء الإيصال..." : "تأكيد وطباعة"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      {overlayOnBody ? createPortal(dialog, document.body) : dialog}
     </>
   );
 };

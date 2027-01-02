@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { HardHat, Search, User, UserPlus, X } from "lucide-react";
 import { useMeetingPeople, type PersonRef } from "../../hooks/meetings/useMeetings";
+import { roleLabel } from "../../utils/roles";
 
 /** A chosen invitee, with what the list shows for it. */
 export interface PickedPerson {
@@ -33,7 +34,7 @@ export default function PeoplePicker({
     const t = q.trim();
     return people
       .filter((p) => !chosen.has(`${p.kind === "user" ? "u" : "c"}:${p.id}`))
-      .filter((p) => !t || p.name.includes(t) || (p.role ?? "").includes(t))
+      .filter((p) => !t || p.name.includes(t) || (p.role ?? "").includes(t) || roleLabel(p.role).includes(t))
       .slice(0, 40);
   }, [people, q, chosen]);
 
@@ -91,7 +92,7 @@ export default function PeoplePicker({
                 if (matches[0]) {
                   const p = matches[0];
                   const ref = p.kind === "user" ? { user_id: p.id } : { contractor_id: p.id };
-                  add({ key: personKey(ref), ref, name: p.name, sub: p.role });
+                  add({ key: personKey(ref), ref, name: p.name, sub: roleLabel(p.role) });
                 } else addOther();
               }
             }}
@@ -109,7 +110,7 @@ export default function PeoplePicker({
                   key={`${p.kind}:${p.id}`}
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => add({ key: personKey(ref), ref, name: p.name, sub: p.role })}
+                  onClick={() => add({ key: personKey(ref), ref, name: p.name, sub: roleLabel(p.role) })}
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-right hover:bg-slate-50"
                 >
                   {p.kind === "contractor" ? (
@@ -118,7 +119,7 @@ export default function PeoplePicker({
                     <User className="h-4 w-4 shrink-0 text-slate-400" />
                   )}
                   <span className="flex-1 truncate text-sm font-medium text-slate-800">{p.name}</span>
-                  {p.role && <span className="shrink-0 text-xs text-slate-400">{p.role}</span>}
+                  {p.role && <span className="shrink-0 text-xs text-slate-400">{roleLabel(p.role)}</span>}
                   <span
                     className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
                       p.projects > 1 ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"

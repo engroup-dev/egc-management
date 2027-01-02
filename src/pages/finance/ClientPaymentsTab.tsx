@@ -1,17 +1,12 @@
 import {
   Ban,
   CheckCircle2,
-  FileText,
   Receipt,
-  Image as ImageIcon,
+  Pencil,
   Wallet,
   XCircle,
-  ChevronLeft,
-  ChevronRight,
-  X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
+import { useMemo, useRef, useState } from "react";
 import Button from "../../components/ui/Button";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
 import Dialog from "../../components/ui/Dialog";
@@ -29,6 +24,7 @@ import {
 import {
   METHOD_LABEL,
   defaultReceiptReason,
+  newHoldAttempt,
   openStatement,
   useCashReceipts,
   useIssueCashReceipt,
@@ -36,12 +32,27 @@ import {
   useClientPayments,
   useReceivePayment,
   useReceiptUrls,
+  useRefreshClientPayments,
   useRejectPayment,
   type FinancePayment,
+  type HoldAttempt,
   type PaymentMethod,
   type PaymentStatus,
 } from "../../hooks/finance/useClientApp";
-import { libyaToday } from "../../hooks/finance/clientAppHelpers";
+import {
+  canConfirmPayment,
+  isOnHold,
+  libyaToday,
+} from "../../hooks/finance/clientAppHelpers";
+import { isRefusal } from "../../hooks/finance/moneyHelpers";
+import { useMoneyAccess } from "../../hooks/finance/useMoney";
+import { useAuthUserId } from "../../lib/authUser";
+import { ReceiptGallery } from "../../components/finance/money/ReceiptGallery";
+import { MoneyStatusPill } from "../../components/finance/money/MoneyStatusPill";
+import {
+  EditHeldPaymentDialog,
+  HoldPaymentDialog,
+} from "./ClientPaymentHoldDialog";
 
 // =====================================================================
 // "الدفعات" in تطبيق الزبائن — finance reviews what clients paid:
@@ -49,6 +60,8 @@ import { libyaToday } from "../../hooks/finance/clientAppHelpers";
 //                 or «رفض» with a reason (the client uploads again)
 //   cash request → «تأكيد الاستلام» directly when the client pays at the office
 //   any open request → «إلغاء» if sent by mistake
+// With the money_in switch on, «تأكيد الاستلام» only sends the money to review
+// (ClientPaymentHoldDialog); the income is recorded when a reviewer accepts.
 // =====================================================================
 
 const STATUS: Record<
@@ -78,11 +91,51 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
   const cancel = useCancelPayment();
   const reject = useRejectPayment();
   const [tab, setTab] = useState<Tab>("review");
-  const [confirming, setConfirming] = useState<FinancePayment | null>(null);
+  // Which dialog is chosen on opening, so an open form is never swapped out:
+  // with `hold`, the send to review; without, the old receive.
+  const [confirming, setConfirming] = useState<{
+    payment: FinancePayment;
+    hold: HoldAttempt | null;
+  } | null>(null);
+  // Holds not yet saved, by payment id.
+  const attempts = useRef(new Map<string, HoldAttempt>());
   const [rejecting, setRejecting] = useState<FinancePayment | null>(null);
   const [cancelling, setCancelling] = useState<FinancePayment | null>(null);
   const [issuing, setIssuing] = useState<FinancePayment | null>(null);
   const [openErr, setOpenErr] = useState<unknown>(null);
+  const [editing, setEditing] = useState<FinancePayment | null>(null);
+  // A failed check (or an older server) counts as off: the server refuses the
+  // old receive by itself when the switch is on.
+  const access = useMoneyAccess();
+  const { userId } = useAuthUserId();
+  // No answer yet, offline included. After a failure the old screens stay.
+  const checking = access.isPending && !access.errorUpdatedAt;
+
+  const refreshPayments = useRefreshClientPayments();
+  // The switch was turned on after the old dialog's access answer.
+  const [pressAgain, setPressAgain] = useState(false);
+
+  /** After a refused receive: true when the switch turned out to be on. */
+  const switchedOn = async () => {
+    const on = !!(await access.refetch()).data?.in_enabled;
+    if (on) {
+      // The payment itself may have changed too.
+      refreshPayments();
+      setConfirming(null);
+      setPressAgain(true);
+    }
+    return on;
+  };
+
+  const confirm = (payment: FinancePayment) => {
+    setPressAgain(false);
+    let hold: HoldAttempt | null = null;
+    if (access.data?.in_enabled) {
+      hold = attempts.current.get(payment.id) ?? newHoldAttempt();
+      attempts.current.set(payment.id, hold);
+    }
+    setConfirming({ payment, hold });
+  };
 
   const all = data ?? [];
   const groups = useMemo(() => {
@@ -109,6 +162,12 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
   return (
     <div className="space-y-3">
       <ErrorLine error={error ?? cancel.error ?? openErr} />
+      {pressAgain && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          لم يُسجَّل شيء بهذه المحاولة: أصبح الاستلام يمر بمراجعة المالية. اضغط
+          «تأكيد الاستلام» مرة أخرى لإرسال الدفعة للمراجعة.
+        </p>
+      )}
       <SegTabs<Tab>
         value={tab}
         onChange={setTab}
@@ -137,7 +196,15 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
             <PaymentCard
               key={p.id}
               p={p}
-              onConfirm={() => setConfirming(p)}
+              onConfirm={() => confirm(p)}
+              moneyInOn={!!access.data?.in_enabled}
+              confirmDisabled={checking}
+              onEdit={
+                p.movement?.status === "returned" &&
+                p.movement.created_by === userId
+                  ? () => setEditing(p)
+                  : undefined
+              }
               onReject={() => setRejecting(p)}
               onCancel={() => setCancelling(p)}
               receiptPath={receiptsQ.data?.get(p.id) ?? null}
@@ -151,10 +218,28 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
         </div>
       )}
 
-      {confirming && (
-        <ConfirmReceiveDialog
-          payment={confirming}
-          onClose={() => setConfirming(null)}
+      {confirming &&
+        (confirming.hold ? (
+          <HoldPaymentDialog
+            payment={confirming.payment}
+            attempt={confirming.hold}
+            receipts={<Receipts paths={confirming.payment.receipt_paths} />}
+            onSaved={() => attempts.current.delete(confirming.payment.id)}
+            onClose={() => setConfirming(null)}
+          />
+        ) : (
+          <ConfirmReceiveDialog
+            payment={confirming.payment}
+            switchedOn={switchedOn}
+            onClose={() => setConfirming(null)}
+          />
+        ))}
+      {editing?.movement && (
+        <EditHeldPaymentDialog
+          payment={editing}
+          movementId={editing.movement.id}
+          receipts={<Receipts paths={editing.receipt_paths} />}
+          onClose={() => setEditing(null)}
         />
       )}
       {issuing && (
@@ -210,6 +295,9 @@ export default function ClientPaymentsTab({ search }: { search: string }) {
 function PaymentCard({
   p,
   onConfirm,
+  moneyInOn,
+  confirmDisabled,
+  onEdit,
   onReject,
   onCancel,
   receiptPath,
@@ -218,6 +306,11 @@ function PaymentCard({
 }: {
   p: FinancePayment;
   onConfirm: () => void;
+  /** The money_in switch: confirming sends the payment to review. */
+  moneyInOn: boolean;
+  confirmDisabled: boolean;
+  /** Set on a returned entry, for the person who sent it. */
+  onEdit?: () => void;
   onReject: () => void;
   onCancel: () => void;
   /** Cash receipt PDF given to the client, if issued. */
@@ -226,11 +319,13 @@ function PaymentCard({
   onOpenReceipt: (path: string) => void;
 }) {
   const st = STATUS[p.status];
-  const canConfirm =
-    p.status === "submitted" ||
-    ((p.status === "sent" || p.status === "seen") && p.method === "cash");
-  const canReject = p.status === "submitted";
-  const canCancel = p.status !== "received" && p.status !== "cancelled";
+  const held = isOnHold(p.movement);
+  // While an entry is active, show what was typed into it.
+  const entry = p.movement?.status === "declined" ? null : p.movement;
+  const canConfirm = canConfirmPayment(p, moneyInOn);
+  const canReject = !held && p.status === "submitted";
+  const canCancel =
+    !held && p.status !== "received" && p.status !== "cancelled";
   // handed_by is only set when the money was received in cash.
   const cashReceived = p.status === "received" && !!p.handed_by && !!p.income_id;
 
@@ -242,10 +337,13 @@ function PaymentCard({
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-lg font-bold tabular-nums text-gray-900">
-              {money(p.amount)} د.ل
+              {money(entry?.amount ?? p.amount)}{" "}
+              {entry?.currency === "USD" ? "$" : "د.ل"}
             </span>
-            <Pill tone={st.tone}>{st.label}</Pill>
-            <Pill tone="gray">{METHOD_LABEL[p.method]}</Pill>
+            {/* On hold the payment is "submitted", receipt or not. */}
+            {!held && <Pill tone={st.tone}>{st.label}</Pill>}
+            {p.movement && <MoneyStatusPill status={p.movement.status} />}
+            <Pill tone="gray">{METHOD_LABEL[entry?.kind ?? p.method]}</Pill>
             {p.kind === "client" && <Pill tone="blue">دفعة من الزبون</Pill>}
           </div>
           <div className="text-sm text-gray-700">
@@ -274,6 +372,11 @@ function PaymentCard({
               ملاحظة الزبون: {p.client_note}
             </div>
           )}
+          {held && p.movement?.reason && (
+            <div className="text-sm text-red-600">
+              ملاحظة المراجع: {p.movement.reason}
+            </div>
+          )}
           {p.reject_reason && (
             <div className="text-sm text-red-600">
               سبب الرفض: {p.reject_reason}
@@ -297,8 +400,19 @@ function PaymentCard({
                 إصدار إيصال الاستلام
               </Button>
             ))}
+          {onEdit && (
+            <Button size="sm" variant="primary-light" onClick={onEdit}>
+              <Pencil className="ml-1 h-4 w-4" />
+              تعديل
+            </Button>
+          )}
           {canConfirm && (
-            <Button size="sm" variant="success" onClick={onConfirm}>
+            <Button
+              size="sm"
+              variant="success"
+              onClick={onConfirm}
+              disabled={confirmDisabled}
+            >
               <CheckCircle2 className="ml-1 h-4 w-4" />
               تأكيد الاستلام
             </Button>
@@ -322,164 +436,16 @@ function PaymentCard({
   );
 }
 
-/** Bank receipts may be PDF files; everything else is a photo. */
-const isPdfPath = (path: string) => /\.pdf$/i.test(path);
-
 function Receipts({ paths }: { paths: string[] }) {
   const { data, isLoading, error } = useReceiptUrls(paths);
-  const [open, setOpen] = useState<number | null>(null);
-  // Each link travels with its own receipt; one whose link failed is left out.
-  const files = data ?? [];
-  const urls = files.map((f) => f.url);
-  const shownPaths = files.map((f) => f.path);
-  if (error) return <ErrorLine error={error} />;
   return (
-    <div className="mt-3 flex flex-wrap gap-2">
-      {isLoading
-        ? paths.map((x) => (
-            <div
-              key={x}
-              className="flex h-20 w-20 items-center justify-center rounded-lg bg-gray-100"
-            >
-              <ImageIcon className="h-5 w-5 text-gray-300" />
-            </div>
-          ))
-        : urls.map((url, i) => (
-            <button
-              key={url}
-              type="button"
-              onClick={() => setOpen(i)}
-              title={`إيصال ${i + 1}`}
-            >
-              {isPdfPath(shownPaths[i] ?? "") ? (
-                <div className="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:opacity-80">
-                  <FileText className="h-7 w-7" />
-                  <span className="text-xs font-semibold">PDF</span>
-                </div>
-              ) : (
-                <img
-                  src={url}
-                  alt={`إيصال ${i + 1}`}
-                  className="h-20 w-20 rounded-lg border border-gray-200 object-cover hover:opacity-80"
-                />
-              )}
-            </button>
-          ))}
-      {!isLoading && files.length < paths.length && (
-        <p className="w-full text-xs text-amber-700">
-          تعذّر تحميل {paths.length - files.length} من الإيصالات.
-        </p>
-      )}
-      {open !== null && urls[open] && (
-        <Lightbox
-          urls={urls}
-          paths={shownPaths}
-          index={open}
-          onIndex={setOpen}
-          onClose={() => setOpen(null)}
-        />
-      )}
-    </div>
-  );
-}
-
-/** A receipt full screen: ✕ / Esc / click outside closes, arrows move between photos. */
-function Lightbox({
-  urls,
-  paths,
-  index,
-  onIndex,
-  onClose,
-}: {
-  urls: string[];
-  paths: string[];
-  index: number;
-  onIndex: (i: number) => void;
-  onClose: () => void;
-}) {
-  const many = urls.length > 1;
-  const prev = () => onIndex((index - 1 + urls.length) % urls.length);
-  const next = () => onIndex((index + 1) % urls.length);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      else if (many && e.key === "ArrowLeft") next();
-      else if (many && e.key === "ArrowRight") prev();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-6"
-      onClick={onClose}
-      dir="rtl"
-    >
-      <button
-        type="button"
-        onClick={onClose}
-        className="absolute left-5 top-5 rounded-full bg-white/15 p-2 text-white hover:bg-white/30"
-        aria-label="إغلاق"
-      >
-        <X className="h-6 w-6" />
-      </button>
-      <a
-        href={urls[index]}
-        target="_blank"
-        rel="noreferrer"
-        onClick={(e) => e.stopPropagation()}
-        className="absolute right-5 top-5 rounded-full bg-white/15 px-3 py-2 text-sm text-white hover:bg-white/30"
-      >
-        فتح في نافذة جديدة
-      </a>
-      {many && (
-        <>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              prev();
-            }}
-            className="absolute right-5 top-1/2 -translate-y-1/2 rounded-full bg-white/15 p-2 text-white hover:bg-white/30"
-            aria-label="السابق"
-          >
-            <ChevronRight className="h-7 w-7" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              next();
-            }}
-            className="absolute left-5 top-1/2 -translate-y-1/2 rounded-full bg-white/15 p-2 text-white hover:bg-white/30"
-            aria-label="التالي"
-          >
-            <ChevronLeft className="h-7 w-7" />
-          </button>
-          <div className="absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full bg-white/15 px-3 py-1 text-sm text-white">
-            {index + 1} / {urls.length}
-          </div>
-        </>
-      )}
-      {isPdfPath(paths[index] ?? "") ? (
-        <iframe
-          src={urls[index]}
-          title={`إيصال ${index + 1}`}
-          onClick={(e) => e.stopPropagation()}
-          className="h-[85vh] w-[min(900px,85vw)] rounded-lg bg-white shadow-2xl"
-        />
-      ) : (
-        <img
-          src={urls[index]}
-          alt={`إيصال ${index + 1}`}
-          onClick={(e) => e.stopPropagation()}
-          className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
-        />
-      )}
-    </div>,
-    document.body,
+    <ReceiptGallery
+      paths={paths}
+      files={data ?? []}
+      isLoading={isLoading}
+      error={error}
+      className="mt-3 flex flex-wrap gap-2"
+    />
   );
 }
 
@@ -490,9 +456,12 @@ function Lightbox({
  */
 function ConfirmReceiveDialog({
   payment,
+  switchedOn,
   onClose,
 }: {
   payment: FinancePayment;
+  /** Asked after a refusal; when true the tab has closed this dialog. */
+  switchedOn: () => Promise<boolean>;
   onClose: () => void;
 }) {
   const receive = useReceivePayment();
@@ -570,6 +539,9 @@ function ConfirmReceiveDialog({
       }
       onClose();
     } catch (e) {
+      // The switch may have come on since the dialog opened: then the refusal
+      // points at the wrong page. Any other refusal keeps its reason here.
+      if (isRefusal(e) && (await switchedOn())) return;
       setErr(e);
     } finally {
       setBusy(false);

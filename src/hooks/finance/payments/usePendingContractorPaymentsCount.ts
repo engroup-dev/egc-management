@@ -33,7 +33,7 @@ export const pendingContractorPaymentsCountQueryOptions = () =>
   });
 
 /** Lightweight count (no row data) of contractor payments awaiting review. */
-export function usePendingContractorPaymentsCount() {
-  const query = useQuery(pendingContractorPaymentsCountQueryOptions());
+export function usePendingContractorPaymentsCount(enabled = true) {
+  const query = useQuery({ ...pendingContractorPaymentsCountQueryOptions(), enabled });
   return { count: query.data ?? 0, loading: query.isPending };
 }

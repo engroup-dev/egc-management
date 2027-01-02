@@ -38,6 +38,7 @@ import { usePermissionCatalog } from "../../hooks/permissions/usePermissionCatal
 import { permissionsDb } from "../../lib/permissionsDb";
 import { api, API_ENABLED, asResult } from "../../lib/apiClient";
 import type { GrantScope } from "../../types/permissions.types";
+import { roleLabel, roleMatches } from "../../utils/roles";
 
 interface Props {
   selectedUser: PermissionUserSummary | null;
@@ -398,7 +399,7 @@ export default function MobileBuilderPermissionsTab({
         (u.full_name || "").toLowerCase().includes(term) ||
         (u.email ?? "").toLowerCase().includes(term) ||
         (u.phone ?? "").toLowerCase().includes(term) ||
-        (u.role_name ?? "").toLowerCase().includes(term) ||
+        roleMatches(u.role_name, term) ||
         (u.department_name ?? "").toLowerCase().includes(term),
     );
   }, [allUsers, userSearchQuery]);
@@ -1115,7 +1116,7 @@ export default function MobileBuilderPermissionsTab({
                 </span>
               </div>
               <div className="text-[11px] text-slate-500 truncate flex items-center gap-1.5 mt-0.5">
-                <span className="text-slate-700 font-medium">{activeUser?.role_name || "بدون دور"}</span>
+                <span className="text-slate-700 font-medium">{roleLabel(activeUser?.role_name) || "بدون دور"}</span>
                 <span>·</span>
                 <span>{activeUser?.department_name || "بدون قسم"}</span>
                 <span>·</span>
@@ -1166,7 +1167,7 @@ export default function MobileBuilderPermissionsTab({
                         <div className="truncate">
                           <div className="truncate font-semibold text-xs">{u.full_name || "مستخدم"}</div>
                           <div className="text-[10px] text-slate-400 truncate">
-                            {u.role_name || "بدون دور"} · {u.department_name || "بدون قسم"}
+                            {roleLabel(u.role_name) || "بدون دور"} · {u.department_name || "بدون قسم"}
                           </div>
                         </div>
                       </div>

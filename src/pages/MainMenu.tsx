@@ -18,6 +18,7 @@ import {
 import { ComponentType } from "react";
 import { useVisibleMenuItems } from "../hooks/permissions/useMenuPermissions";
 import { LOG_PERMISSIONS } from "../config/logs";
+import { FINANCE_SECTION_PERMISSIONS } from "../config/navigation/finance";
 
 const MainMenu = () => {
   const menuItems = [
@@ -52,8 +53,9 @@ const MainMenu = () => {
       icon: DollarSign,
       path: "/finance",
       // Issue #19 gap 2: was view_bookkeeping, a proxy that missed anyone
-      // holding only e.g. view_treasury. Real section permission now.
-      permission: "view_finance_section",
+      // holding only e.g. view_treasury. Real section permission now,
+      // or one of the money permissions.
+      permission: FINANCE_SECTION_PERMISSIONS,
     },
     {
       label: "الشركة",

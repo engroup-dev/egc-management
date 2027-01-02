@@ -1,16 +1,23 @@
 import MenuGrid from "../../components/ui/MenuGrid";
-import { FINANCE_ITEMS } from "../../config/navigation/finance";
+import { financeItemsFor } from "../../config/navigation/finance";
 import { usePendingContractorPaymentsCount } from "../../hooks/finance/payments/usePendingContractorPaymentsCount";
 import { usePendingOrdersCount } from "../../hooks/finance/orders/usePendingOrdersCount";
+import { useCan } from "../../hooks/permissions/useCan";
 
 const FinancePage = () => {
+  const { can: hasFinanceSection } = useCan("view_finance_section");
+  const { can: canViewPayments } = useCan("view_payments");
+  const showPending = hasFinanceSection && canViewPayments;
   const { count: pendingContractorPaymentsCount } =
-    usePendingContractorPaymentsCount();
-  const { count: pendingOrdersCount } = usePendingOrdersCount();
+    usePendingContractorPaymentsCount(showPending);
+  const { count: pendingOrdersCount } = usePendingOrdersCount(showPending);
 
-  const trackingBadgeCount = pendingContractorPaymentsCount + pendingOrdersCount;
+  // A disabled query still hands back what it has cached.
+  const trackingBadgeCount = showPending
+    ? pendingContractorPaymentsCount + pendingOrdersCount
+    : 0;
 
-  const menuItems = FINANCE_ITEMS.filter(
+  const menuItems = financeItemsFor(hasFinanceSection).filter(
     (item) => item.showInMenuGrid !== false,
   ).map((item) =>
     item.path === "/finance/tracking"

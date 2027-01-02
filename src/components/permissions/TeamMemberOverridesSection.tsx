@@ -22,6 +22,7 @@ import {
 import PermissionEditor from "./PermissionEditor";
 import { InheritedContext } from "./PermissionRow";
 import type { GrantDiff } from "./permissionModel";
+import { roleLabel } from "../../utils/roles";
 
 // =====================================================================
 // "Specific people on this project" — layer 1
@@ -278,7 +279,7 @@ function PersonEditor({
       }
       map[permission.id] = {
         label: entry.allowed ? "مسموح" : "ممنوع",
-        sourceLabel: `${INHERITED_LAYER_LABELS[entry.layer]} (${entry.ownerName})`,
+        sourceLabel: `${INHERITED_LAYER_LABELS[entry.layer]} (${entry.layer === "role_baseline" ? roleLabel(entry.ownerName) : entry.ownerName})`,
         tone: entry.allowed ? "granted" : "denied",
       };
     }

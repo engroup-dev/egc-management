@@ -1,13 +1,14 @@
 import fs from "fs";
 import path from "path";
-import { defineConfig } from "vite";
+import { defineConfig, mergeConfig } from "vite";
+import { testBuildConfig } from "./vite.test-build";
 
 const pkg = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, "package.json"), "utf8"),
 ) as { version: string };
 
 // https://vitejs.dev/config
-export default defineConfig({
+export default defineConfig(() => mergeConfig(testBuildConfig(), {
   define: {
     // Used as the on-disk query cache buster: each release starts from a
     // clean cache instead of hydrating data shaped for the previous one.
@@ -18,4 +19,4 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
-});
+}));

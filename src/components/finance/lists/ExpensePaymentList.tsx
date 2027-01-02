@@ -7,6 +7,8 @@ import GenericTable from "../../tables/table";
 interface ExpensePaymentListProps {
   payment: projectExpensePayments[];
   totalPayments: number;
+  /** The expense's: its payments are in the same one. */
+  currency: string;
   deletePayment: (
     id: string,
   ) => Promise<{ success: boolean; error?: string | null }>;
@@ -16,6 +18,7 @@ interface ExpensePaymentListProps {
 const ExpensePaymentList = ({
   payment,
   totalPayments,
+  currency,
   onEdit,
   deletePayment,
 }: ExpensePaymentListProps) => {
@@ -39,7 +42,7 @@ const ExpensePaymentList = ({
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-xl font-semibold text-gray-900">سجل المدفوعات</h2>
         <div className="text-sm text-gray-600">
-          إجمالي المدفوعات المسجلة: {formatCurrency(totalPayments, "LYD")}
+          إجمالي المدفوعات المسجلة: {formatCurrency(totalPayments, currency)}
         </div>
       </div>
 

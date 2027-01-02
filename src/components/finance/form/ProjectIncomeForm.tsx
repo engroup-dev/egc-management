@@ -1,6 +1,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
+import { Link } from "react-router-dom";
+import { useMoneyAccess } from "../../../hooks/finance/useMoney";
 import {
   ProjectIncomeFormValues,
   ProjectIncomeSchema,
@@ -11,6 +13,7 @@ import { NumberField } from "../../ui/inputs/NumberField";
 import Button from "../../ui/Button";
 import { DateField } from "../../ui/inputs/DateField";
 import { useBookProject } from "../../../hooks/projects/useBookProjects";
+import { ApiError } from "../../../lib/apiClient";
 
 interface ProjectIncomeFormProps {
   projectId: string;
@@ -20,6 +23,9 @@ const ProjectIncomeForm = ({ projectId }: ProjectIncomeFormProps) => {
   const [success, setSuccess] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const { addIncome } = useBookProject(projectId);
+  // A failed check (or an older server) keeps the form: the server refuses
+  // the income by itself when the switch is on.
+  const access = useMoneyAccess();
 
   const {
     register,
@@ -55,7 +61,11 @@ const ProjectIncomeForm = ({ projectId }: ProjectIncomeFormProps) => {
       const { error } = await addIncome(data);
 
       if (error) {
-        setSubmitError("حدث خطأ أثناء إضافة الدخل");
+        const refused =
+          error instanceof ApiError && error.status >= 400 && error.status < 500;
+        setSubmitError(refused ? error.message : "حدث خطأ أثناء إضافة الدخل");
+        // The switch may have turned on since the check, or the check failed.
+        if (refused) void access.refetch();
         return;
       }
 
@@ -68,6 +78,28 @@ const ProjectIncomeForm = ({ projectId }: ProjectIncomeFormProps) => {
       setSubmitError("حدث خطأ أثناء إضافة الدخل");
     }
   };
+
+  // First answer only: after a failure the form stays while the check is retried.
+  // Pending, not loading: an offline check is paused and has no answer either.
+  if (access.isPending && !access.errorUpdatedAt) return null;
+
+  if (access.data?.in_enabled) {
+    return (
+      <div className="m-2 flex flex-wrap items-center gap-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">
+        <span>الإيداع أصبح من صفحتي «إيداع نقدي» و«إيداع مصرفي»</span>
+        {access.data.cash && (
+          <Link to="/finance/money-in/cash" className="font-semibold underline">
+            إيداع نقدي
+          </Link>
+        )}
+        {access.data.bank && (
+          <Link to="/finance/money-in/bank" className="font-semibold underline">
+            إيداع مصرفي
+          </Link>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="p-2 text-sm">

@@ -12,6 +12,7 @@ import {
 import PermissionEditor from "./PermissionEditor";
 import { InheritedContext } from "./PermissionRow";
 import LoadingPage from "../ui/LoadingPage";
+import { roleLabel } from "../../utils/roles";
 
 // =====================================================================
 // Screen 3 — implementation guide section 4.3.
@@ -139,7 +140,7 @@ export default function EmployeeOverridesTab({
         <div className="flex flex-wrap items-center gap-4">
           <span className="flex items-center gap-1.5 text-gray-700">
             <Briefcase size={15} className="text-gray-400" />
-            الدور: <strong>{roleName || "غير محدد"}</strong>
+            الدور: <strong>{roleLabel(roleName) || "غير محدد"}</strong>
           </span>
           <span className="flex items-center gap-1.5 text-gray-700">
             <Building2 size={15} className="text-gray-400" />
@@ -190,7 +191,7 @@ function sourceLabelFor(
   ownerName: string,
 ): string {
   return layer === "role_baseline"
-    ? `من دور ${ownerName}`
+    ? `من دور ${roleLabel(ownerName)}`
     : `من قسم ${ownerName}`;
 }
 

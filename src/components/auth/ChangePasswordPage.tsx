@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { Eye, EyeOff, Lock } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { api, API_AUTH } from "../../lib/apiClient";
+import { changePasswordErrorText } from "../../utils/failedSave";
 
 export default function ChangePasswordPage() {
   const [password, setPassword] = useState("");
@@ -78,7 +79,7 @@ export default function ChangePasswordPage() {
       navigate("/", { replace: true });
     } catch (err) {
       console.error(err);
-      setError("حدث خطأ أثناء تغيير كلمة المرور");
+      setError(changePasswordErrorText(err));
     } finally {
       setLoading(false);
     }

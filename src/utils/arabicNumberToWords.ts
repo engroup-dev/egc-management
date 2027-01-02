@@ -206,6 +206,15 @@ export interface AmountToArabicWordsOptions {
   suffix?: string;
 }
 
+const DOLLAR_WORDS: AmountToArabicWordsOptions = {
+  unit: { singular: "دولار", dual: "دولاران", plural: "دولارات" },
+  subUnit: { singular: "سنت", dual: "سنتان", plural: "سنتات" },
+};
+
+/** An income's amount in words, in its own currency. No currency is LYD. */
+export const incomeAmountInWords = (amount: number, currency: string | null) =>
+  amountToArabicWords(amount, currency === "USD" ? DOLLAR_WORDS : {});
+
 /**
  * Spells out a currency amount in Arabic words, e.g. 3500.5 (LYD) ->
  * "فقط ثلاثة آلاف وخمسمائة دينار ليبي وخمسون درهما لا غير".

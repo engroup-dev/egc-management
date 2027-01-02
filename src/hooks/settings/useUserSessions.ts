@@ -119,6 +119,9 @@ export const useUserSessions = () => {
       });
     }
 
+    // No Supabase behind a test build: the poll below still refreshes the list.
+    if (__TEST_BUILD__) return;
+
     const channel = supabase
       .channel("user-sessions-changes")
       .on(

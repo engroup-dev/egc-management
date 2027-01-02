@@ -13,6 +13,7 @@ import {
   type MeetingFreq,
 } from "../../hooks/meetings/useMeetings";
 import { clockLabel } from "./summaryModel";
+import { roleLabel } from "../../utils/roles";
 
 // Three uses of one form:
 //   create — a new meeting "process" (from «الاجتماعات», or a project's page)
@@ -88,7 +89,7 @@ export default function MeetingFormDialog({
       .filter((p) => (p.project_ids ?? []).includes(id))
       .map((p) => {
         const ref = p.kind === "user" ? { user_id: p.id } : { contractor_id: p.id };
-        return { key: personKey(ref), ref, name: p.name, sub: p.role };
+        return { key: personKey(ref), ref, name: p.name, sub: roleLabel(p.role) };
       });
   // project id -> the people keys it added
   const brought = useRef<Map<string, Set<string>>>(

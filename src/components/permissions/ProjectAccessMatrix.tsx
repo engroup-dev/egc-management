@@ -25,6 +25,7 @@ import { useAllProjectTeams, ProjectWithTeam } from "../../hooks/team/useAllProj
 import { usePermissionCatalog } from "../../hooks/permissions/usePermissionCatalog";
 import type { GrantScope } from "../../types/permissions.types";
 import LoadingPage from "../ui/LoadingPage";
+import { roleLabel, roleMatches } from "../../utils/roles";
 
 // Permissions specifically suited for project-level access auditing
 export const AUDIT_PERMISSIONS = [
@@ -384,7 +385,7 @@ export default function ProjectAccessMatrix({
       return (
         u.full_name.toLowerCase().includes(term) ||
         (u.email ?? "").toLowerCase().includes(term) ||
-        (u.role_name ?? "").toLowerCase().includes(term) ||
+        roleMatches(u.role_name, term) ||
         (u.department_name ?? "").toLowerCase().includes(term)
       );
     });
@@ -606,7 +607,7 @@ export default function ProjectAccessMatrix({
               <option value="all">كل الأدوار الوظيفية</option>
               {roleOptions.map((r) => (
                 <option key={r} value={r}>
-                  {r}
+                  {roleLabel(r)}
                 </option>
               ))}
             </select>
@@ -783,9 +784,9 @@ export default function ProjectAccessMatrix({
                           </div>
                           <div
                             className="text-[10px] text-gray-400 truncate mt-0.5"
-                            title={`${user.role_name || "بدون دور"} · ${user.department_name || "بدون قسم"}`}
+                            title={`${roleLabel(user.role_name) || "بدون دور"} · ${user.department_name || "بدون قسم"}`}
                           >
-                            {user.role_name || "بدون دور"}
+                            {roleLabel(user.role_name) || "بدون دور"}
                             {user.department_name ? ` · ${user.department_name}` : ""}
                           </div>
                         </div>

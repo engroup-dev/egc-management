@@ -5,15 +5,27 @@ import { api, API_ENABLED, ApiError } from "../../../lib/apiClient";
 import { FullEmployee } from "../../../types/extended.type";
 import { useCan } from "../../../hooks/permissions/useCan";
 import { settingsRolesQueryOptions } from "../../../hooks/settings/useRoles";
+import { saveErrorText } from "../../../utils/failedSave";
+import { asksBeforeRoleChange, roleLabel } from "../../../utils/roles";
+import ConfirmDialog from "../../ui/ConfirmDialog";
 
 interface EmployeeRoleProps {
   employee: FullEmployee;
   onUpdated?: () => void | Promise<void>;
 }
 
+/** Why the role did not change. The server's 403 is in English. */
+const refusalText = (err: unknown) =>
+  err instanceof ApiError && err.status === 403
+    ? "ليست لديك صلاحية لتغيير هذا الدور."
+    : `${saveErrorText(err as { message?: string })}.`;
+
 const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
   const [selectedRole, setSelectedRole] = useState(employee.user_role?.role_id);
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  // A role chosen but not confirmed yet.
+  const [askingRole, setAskingRole] = useState<string | null>(null);
 
   // PHASE 7B BATCH 2. Was: user?.role === "Admin" || user?.role === "Manager",
   // read off the role string the session happens to be carrying. Now the
@@ -35,6 +47,7 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
     if (!canEdit) return;
 
     setLoading(true);
+    setFailure(null);
 
     if (API_ENABLED) {
       // users.role_id and the user_roles row in one transaction.
@@ -45,6 +58,7 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
         if (!(err instanceof ApiError && err.status === 404)) {
           setLoading(false);
           console.error(err);
+          setFailure(refusalText(err));
           return;
         }
       }
@@ -69,10 +83,12 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
 
     if (error) {
       console.error(error);
+      setFailure(refusalText(error));
       return;
     }
     if (roleError) {
       console.error(roleError);
+      setFailure(refusalText(roleError));
       return;
     }
 
@@ -83,6 +99,14 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
   };
 
   const currentRole = roles.find((r) => r.id === selectedRole);
+  const askedRole = roles.find((r) => r.id === askingRole);
+
+  const chooseRole = (roleId: string) => {
+    setFailure(null);
+    const from = selectedRole ? (currentRole ?? {}) : undefined;
+    if (asksBeforeRoleChange(from, roles.find((r) => r.id === roleId))) setAskingRole(roleId);
+    else void handleChangeRole(roleId);
+  };
 
   return (
     <div className="bg-white p-6 rounded-lg shadow-sm space-y-4">
@@ -92,7 +116,7 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
       <div className="text-sm text-gray-600">
         الدور الحالي:{" "}
         <span className="font-semibold text-primary">
-          {currentRole?.name || "غير محدد"}
+          {roleLabel(currentRole?.name) || "غير محدد"}
         </span>
       </div>
 
@@ -106,13 +130,15 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
 
           <select
             className="w-full border rounded p-2"
-            value={selectedRole}
+            // Moves only when the change is saved: a refused one goes back.
+            value={selectedRole ?? ""}
             disabled={loading}
-            onChange={(e) => handleChangeRole(e.target.value)}
+            onChange={(e) => chooseRole(e.target.value)}
           >
+            {!selectedRole && <option value="">غير محدد</option>}
             {roles.map((role) => (
               <option key={role.id} value={role.id}>
-                {role.name}
+                {roleLabel(role.name)}
               </option>
             ))}
           </select>
@@ -120,10 +146,27 @@ const EmployeeRole = ({ employee, onUpdated }: EmployeeRoleProps) => {
           {loading && (
             <p className="text-xs text-gray-500">جاري تحديث الدور...</p>
           )}
+          {failure && (
+            <p role="alert" className="text-sm text-red-600">
+              لم يتغيّر الدور. {failure}
+            </p>
+          )}
         </div>
       ) : (
         <p className="text-sm text-gray-400">لا يمكنك تعديل هذا الحقل</p>
       )}
+
+      <ConfirmDialog
+        open={!!askedRole}
+        title="استبدال دور الموظف؟"
+        message={`الدور الجديد «${roleLabel(askedRole?.name)}» يحلّ محل الدور الحالي${currentRole ? ` «${roleLabel(currentRole.name)}»` : ""} وكل صلاحياته. للإبقاء على الدور الوظيفي، يمكن لمسؤول النظام (Admin) أن يعطي الشخص صلاحية المالية بدلًا من تغيير دوره.`}
+        confirmLabel="استبدال الدور"
+        onCancel={() => setAskingRole(null)}
+        onConfirm={() => {
+          setAskingRole(null);
+          if (askedRole) void handleChangeRole(askedRole.id);
+        }}
+      />
     </div>
   );
 };

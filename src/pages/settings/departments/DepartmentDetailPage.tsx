@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useAuth } from "../../../hooks/useAuth";
 import {
@@ -8,6 +8,7 @@ import {
 import { usePermissionCatalog } from "../../../hooks/permissions/usePermissionCatalog";
 import { useGrants, useSaveGrants } from "../../../hooks/permissions/useGrants";
 import PermissionEditor from "../../../components/permissions/PermissionEditor";
+import { departmentCatalog } from "../../../components/permissions/userModuleModel";
 import DepartmentMembersTab from "../../../components/permissions/DepartmentMembersTab";
 import BackButton from "../../../components/ui/BackButton";
 import LoadingPage from "../../../components/ui/LoadingPage";
@@ -28,6 +29,8 @@ export default function DepartmentDetailPage() {
   const { data: department, isLoading, error } = useDepartment(departmentId);
   const { data: members } = useDepartmentMembers(departmentId);
   const { data: catalog, isLoading: catalogLoading } = usePermissionCatalog();
+  // Kept between renders: a new list would reset the editor's unsaved changes.
+  const offered = useMemo(() => departmentCatalog(catalog ?? []), [catalog]);
   const { data: grants, isLoading: grantsLoading } = useGrants(
     "department",
     departmentId,
@@ -89,11 +92,14 @@ export default function DepartmentDetailPage() {
 
             {tab === "permissions" && (
               <>
+                <p className="mb-3 text-sm text-gray-600">
+                  صلاحيات المالية تُعطى لشخص أو دور فقط، وليس لقسم.
+                </p>
                 {catalogLoading || grantsLoading ? (
                   <LoadingPage label="جاري تحميل الصلاحيات..." />
                 ) : (
                   <PermissionEditor
-                    catalog={catalog ?? []}
+                    catalog={offered}
                     savedGrants={grants ?? []}
                     subjectPhrase={`أي شخص في قسم ${displayName}`}
                     saving={saveGrants.isPending}

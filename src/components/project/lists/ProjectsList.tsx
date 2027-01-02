@@ -4,7 +4,7 @@ import { useProjects } from "../../../hooks/useProjects";
 import { createProjectsColumns } from "../../tables/columns/ProjectsColumns";
 import GenericTable from "../../tables/table";
 import OverviewStatus from "../../ui/OverviewStatus";
-import { formatCurrency } from "../../../utils/helpper";
+import { amountsByCurrency } from "../../../utils/finance/currencyTotals";
 import {
   ProjectCountSource,
   useProjectCounts,
@@ -78,33 +78,14 @@ const ProjectsList = ({
     0,
   );
 
-  const totalBalance = allAccounts.reduce(
-    (acc, a) => acc + (a.balance || 0),
-    0,
-  );
-
-  const totalCashBalance = allAccounts
-    .filter((a) => a.type === "cash")
-    .reduce((acc, a) => acc + (a.balance || 0), 0);
-
-  const totalBankBalance = allAccounts
-    .filter((a) => a.type === "bank")
-    .reduce((acc, a) => acc + (a.balance || 0), 0);
-
-  const totalIncome = allAccounts.reduce(
-    (acc, a) => acc + (a.total_transactions || 0),
-    0,
-  );
-
-  const totalExpense = allAccounts.reduce(
-    (acc, a) => acc + (a.total_expense || 0),
-    0,
-  );
-
-  const totalPercentages = allAccounts.reduce(
-    (acc, a) => acc + (a.total_percentage || 0),
-    0,
-  );
+  const total = (
+    field: "balance" | "total_transactions" | "total_expense" | "total_percentage",
+    type?: "cash" | "bank",
+  ) =>
+    amountsByCurrency(
+      allAccounts.filter((a) => !type || a.type === type),
+      (a) => a[field],
+    );
 
   return (
     <div>
@@ -117,21 +98,21 @@ const ProjectsList = ({
             },
             {
               label: "اجمالي المصاريف",
-              value: formatCurrency(totalExpense),
+              value: total("total_expense"),
               secondaryLabel: "النسبة",
-              secondaryValue: formatCurrency(totalPercentages),
+              secondaryValue: total("total_percentage"),
             },
             {
               label: "اجمالي المدفوع",
-              value: formatCurrency(totalIncome),
+              value: total("total_transactions"),
             },
             {
               label: "الرصيد المتاح",
-              value: formatCurrency(totalBalance),
+              value: total("balance"),
               secondaryLabel: "كاش",
-              secondaryValue: formatCurrency(totalCashBalance),
+              secondaryValue: total("balance", "cash"),
               tertiaryLabel: "بنك",
-              tertiaryValue: formatCurrency(totalBankBalance),
+              tertiaryValue: total("balance", "bank"),
             },
           ]}
         />

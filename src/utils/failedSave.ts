@@ -13,3 +13,10 @@ export function dropSaved(
     Object.entries(drafts).filter(([id, text]) => sent[id] !== text),
   );
 }
+
+/** The API and Supabase give the same code when the password isn't a new one. */
+export function changePasswordErrorText(error: unknown): string {
+  return (error as { code?: string } | null)?.code === "same_password"
+    ? "اختر كلمة مرور جديدة تختلف عن الحالية"
+    : "حدث خطأ أثناء تغيير كلمة المرور";
+}

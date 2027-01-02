@@ -9,6 +9,7 @@ import { PublisherGithub } from "@electron-forge/publisher-github";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
 import { MakerDMG } from "@electron-forge/maker-dmg";
 import path from "node:path";
+import { isTestBuildSwitch } from "./src/config/testBuildEnv";
 
 if (!process.env.CHOKIDAR_USEPOLLING) {
   process.env.CHOKIDAR_USEPOLLING = "true";
@@ -18,11 +19,22 @@ const isMac = process.platform === "darwin";
 const isWindows = process.platform === "win32";
 const isLinux = process.platform === "linux";
 
+// A test build (see .env.test.example) has its own identity everywhere the
+// installers would otherwise take the real app's, and publishes nowhere.
+const isTestBuild = isTestBuildSwitch(process.env.VITE_TEST_BUILD);
+const testLinuxOptions = {
+  options: { name: "egc-test", productName: "EGC Test", bin: "egc-test" },
+};
+
 const makers = [
   ...(isWindows
     ? [
         new MakerSquirrel({
           setupIcon: path.resolve(__dirname, "assets", "icons", "icon.ico"),
+          ...(isTestBuild && {
+            name: "egc_test",
+            setupExe: "EGC Test Setup.exe",
+          }),
         }),
       ]
     : []),
@@ -36,27 +48,40 @@ const makers = [
       ]
     : []),
 
-  ...(isLinux ? [new MakerDeb({}), new MakerRpm({})] : []),
+  ...(isLinux
+    ? [
+        new MakerDeb(isTestBuild ? testLinuxOptions : {}),
+        new MakerRpm(isTestBuild ? testLinuxOptions : {}),
+      ]
+    : []),
 ];
 
 const config: ForgeConfig = {
   packagerConfig: {
     icon: path.resolve(__dirname, "assets", "icons", "icon"),
     asar: true,
+    ...(isTestBuild && {
+      name: "EGC Test",
+      executableName: "egc-test",
+      appBundleId: "ly.engroup.egc.test",
+    }),
   },
   rebuildConfig: {},
   makers,
 
-  publishers: [
-    new PublisherGithub({
-      repository: {
-        owner: "engroup-dev",
-        name: "egc-management",
-      },
-      draft: false,
-      prerelease: false,
-    }),
-  ],
+  // The production app updates itself from these releases.
+  publishers: isTestBuild
+    ? []
+    : [
+        new PublisherGithub({
+          repository: {
+            owner: "engroup-dev",
+            name: "egc-management",
+          },
+          draft: false,
+          prerelease: false,
+        }),
+      ],
 
   plugins: [
     new VitePlugin({

@@ -29,6 +29,7 @@ import { useAddTeamMember, useRemoveTeamMember } from "../../hooks/team/useTeamA
 import { usePermissionCatalog } from "../../hooks/permissions/usePermissionCatalog";
 import type { GrantScope } from "../../types/permissions.types";
 import LoadingPage from "../ui/LoadingPage";
+import { roleLabel, roleMatches } from "../../utils/roles";
 
 // The 6 Primary Rights pillars for project-level access
 export const CORE_PROJECT_RIGHTS = [
@@ -220,7 +221,7 @@ export default function EngineerProjectsAccess({
         return (
           u.full_name.toLowerCase().includes(term) ||
           (u.email ?? "").toLowerCase().includes(term) ||
-          (u.role_name ?? "").toLowerCase().includes(term) ||
+          roleMatches(u.role_name, term) ||
           (u.department_name ?? "").toLowerCase().includes(term)
         );
       });
@@ -772,7 +773,7 @@ export default function EngineerProjectsAccess({
                               {u.full_name}
                             </div>
                             <div className="text-[10px] text-gray-400 truncate">
-                              {u.role_name || "بدون دور"} · {u.department_name || "بدون قسم"}
+                              {roleLabel(u.role_name) || "بدون دور"} · {u.department_name || "بدون قسم"}
                             </div>
                           </div>
                         </div>
@@ -831,7 +832,7 @@ export default function EngineerProjectsAccess({
                     {activeUser.full_name}
                   </h2>
                   <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold border border-slate-200">
-                    {activeUser.role_name || "بدون دور"}
+                    {roleLabel(activeUser.role_name) || "بدون دور"}
                   </span>
                   {activeUser.total_override_count > 0 && (
                     <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
@@ -888,13 +889,13 @@ export default function EngineerProjectsAccess({
               <div className="font-bold text-xs text-amber-950 flex items-center gap-1.5">
                 <span>بطاقة إيضاح: وصول إداري شامل عبر كل المشاريع</span>
                 <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-200/60 text-amber-900 font-semibold">
-                  {activeUser.role_name || "Admin"}
+                  {roleLabel(activeUser.role_name) || "Admin"}
                 </span>
               </div>
               <p className="text-xs text-amber-900/90 mt-1 leading-relaxed">
                 هذا المستخدم يملك وصولاً شاملاً لكافة مشاريع الشركة (
                 <strong>{(allProjectsWithTeams ?? []).length || 69} مشروعاً</strong>
-                ) بحكم دوره الإداري ({activeUser.role_name || "Admin"})، ويمكنه
+                ) بحكم دوره الإداري ({roleLabel(activeUser.role_name) || "Admin"})، ويمكنه
                 مراجعة أي مشروع عبر <strong>مصفوفة المشاريع</strong> حتى دون
                 تكليفه رسمياً بكادر موقع ميداني محدد.
               </p>

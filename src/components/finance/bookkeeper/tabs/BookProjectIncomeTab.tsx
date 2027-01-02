@@ -5,7 +5,10 @@ import { ProjectsIncomeColumns } from "../../../tables/columns/ProjectIncomeColu
 import GenericTable from "../../../tables/table";
 import OverviewStatus from "../../../ui/OverviewStatus";
 import ProjectIncomeForm from "../../form/ProjectIncomeForm";
-import { formatCurrency } from "../../../../utils/helpper";
+import {
+  amountsByCurrency,
+  incomeStats,
+} from "../../../../utils/finance/currencyTotals";
 import IncomesListPdfButton from "../../../pdf-buttons/IncomesListPdfButton";
 
 interface BookProjectIncomeTabProps {
@@ -32,13 +35,7 @@ const BookProjectIncomeTab = ({ project }: BookProjectIncomeTabProps) => {
       return true;
     }) || [];
 
-  const totalBalance =
-    project?.project_balances?.reduce(
-      (acc, balance) => acc + (balance.balance || 0),
-      0,
-    ) || 0;
-
-  const totalAvailable = totalBalance;
+  const income = incomeStats(project?.project_incomes);
   return (
     <div className="space-y-4">
       <IncomesListPdfButton projectId={project?.id ?? ""} />
@@ -52,37 +49,20 @@ const BookProjectIncomeTab = ({ project }: BookProjectIncomeTabProps) => {
         stats={[
           {
             label: "إجمالي الدخل",
-            value: formatCurrency(
-              project?.project_incomes?.reduce(
-                (acc, income) => acc + income.amount,
-                0,
-              ) ?? 0,
-            ),
+            value: income.total,
             secondaryLabel: "عدد الوداعات",
             secondaryValue: project?.project_incomes?.length || 0,
           },
           {
             label: "إجمالي الدخل (نقدي)",
-            value: formatCurrency(
-              project?.project_incomes?.reduce(
-                (acc, income) =>
-                  income.payment_method === "cash" ? acc + income.amount : acc,
-                0,
-              ) ?? 0,
-            ),
+            value: income.cash,
             secondaryLabel: "إجمالي الدخل (بنكي)",
-            secondaryValue: formatCurrency(
-              project?.project_incomes?.reduce(
-                (acc, income) =>
-                  income.payment_method === "bank" ? acc + income.amount : acc,
-                0,
-              ) ?? 0,
-            ),
+            secondaryValue: income.bank,
           },
 
           {
             label: "الرصيد المتاح",
-            value: formatCurrency(totalAvailable),
+            value: amountsByCurrency(project?.project_balances, (b) => b.balance),
           },
         ]}
       />

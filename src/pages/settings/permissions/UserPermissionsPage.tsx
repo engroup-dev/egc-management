@@ -13,6 +13,7 @@ import MobileBuilderPermissionsTab from "../../../components/permissions/MobileB
 import Button from "../../../components/ui/Button";
 import LoadingPage from "../../../components/ui/LoadingPage";
 import ErrorPage from "../../../components/ui/errorPage";
+import { roleLabel, roleMatches } from "../../../utils/roles";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -123,7 +124,7 @@ export default function UserPermissionsPage() {
         u.full_name.toLowerCase().includes(term) ||
         (u.email ?? "").toLowerCase().includes(term) ||
         (u.phone ?? "").toLowerCase().includes(term) ||
-        (u.role_name ?? "").toLowerCase().includes(term)
+        roleMatches(u.role_name, term)
       );
     });
   }, [users, userSearch, roleFilter, departmentFilter, onlyCustomized]);
@@ -296,7 +297,7 @@ export default function UserPermissionsPage() {
                 <option value="__none__">بدون دور</option>
                 {roleOptions.map((r) => (
                   <option key={r} value={r}>
-                    {r}
+                    {roleLabel(r)}
                   </option>
                 ))}
               </select>
@@ -373,7 +374,7 @@ export default function UserPermissionsPage() {
                           </div>
 
                           <div className="text-[11px] text-gray-500 mt-0.5 truncate">
-                            {person.role_name || "بدون دور"}
+                            {roleLabel(person.role_name) || "بدون دور"}
                             {person.department_name
                               ? ` · ${person.department_name}`
                               : ""}

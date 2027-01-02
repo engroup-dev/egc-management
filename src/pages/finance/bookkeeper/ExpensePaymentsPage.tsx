@@ -139,6 +139,7 @@ const ExpensePaymentsPage = () => {
           />
           {/* Payments Table */}
           <ExpensePaymentList
+            currency={expense.currency ?? "LYD"}
             payment={payment}
             totalPayments={totalPayments}
             deletePayment={deletePayment}

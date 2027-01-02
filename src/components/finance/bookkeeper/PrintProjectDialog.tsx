@@ -12,6 +12,7 @@ import {
   buildInvoicePayload,
   buildSummedInvoicePayload,
 } from "../../../utils/finance/invoicePayload";
+import { statementNotice } from "../../../utils/finance/currencyTotals";
 
 // One print button for a project's expenses. The dialog picks what to print:
 // materials, labor or maps only, everything, or the admin print (the summed
@@ -78,6 +79,12 @@ export default function PrintProjectDialog({
       maps: payload.maps.length,
     };
   }, [project]);
+
+  // Only these two list the deposits.
+  const notice =
+    choice === "all" || choice === "admin"
+      ? statementNotice(project?.project_incomes)
+      : null;
 
   const choices = CHOICES.filter(
     (c) => c.value !== "admin" || (!permissionLoading && canAdminPrint),
@@ -221,6 +228,7 @@ export default function PrintProjectDialog({
             </div>
           )}
 
+          {notice && <p className="text-sm text-amber-700">{notice}</p>}
           {error && <p className="text-sm text-red-600">{error}</p>}
 
           <div className="flex justify-end gap-2">

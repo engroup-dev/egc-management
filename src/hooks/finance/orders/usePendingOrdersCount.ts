@@ -40,7 +40,7 @@ export const pendingOrdersCountQueryOptions = () =>
   });
 
 /** Lightweight count (no row data) of purchase orders awaiting review. */
-export function usePendingOrdersCount() {
-  const query = useQuery(pendingOrdersCountQueryOptions());
+export function usePendingOrdersCount(enabled = true) {
+  const query = useQuery({ ...pendingOrdersCountQueryOptions(), enabled });
   return { count: query.data ?? 0, loading: query.isPending };
 }

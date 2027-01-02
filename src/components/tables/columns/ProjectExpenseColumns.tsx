@@ -6,6 +6,7 @@ import {
   translatePhase,
 } from "../../../utils/translations";
 
+import { amountLabel } from "../../../utils/finance/currencyTotals";
 import { getExpenseStatusColor } from "../../../utils/colors/status";
 import { Link } from "react-router-dom";
 import { Expense } from "../../../types/projects.type";
@@ -121,7 +122,7 @@ export const ProjectsExpensesColumns: ColumnDef<Expense>[] = [
     filterFn: "numberRangeFilter" as FilterFnOption<Expense>,
     cell: ({ row }) => (
       <div className="font-medium whitespace-nowrap">
-        {toNum(row.original.total_amount).toLocaleString()} LYD
+        {amountLabel(toNum(row.original.total_amount), row.original.currency)}
       </div>
     ),
     size: 120,
@@ -134,7 +135,7 @@ export const ProjectsExpensesColumns: ColumnDef<Expense>[] = [
     enableColumnFilter: false,
     cell: ({ row }) => (
       <div className="font-medium whitespace-nowrap">
-        {toNum(row.original.amount_paid).toLocaleString()} LYD
+        {amountLabel(toNum(row.original.amount_paid), row.original.currency)}
       </div>
     ),
     size: 120,
@@ -164,13 +165,13 @@ export const ProjectsExpensesColumns: ColumnDef<Expense>[] = [
           }`}
           title={
             isOverpaid
-              ? `تم الدفع بزيادة ${Math.abs(rawRemaining).toLocaleString()} LYD`
+              ? `تم الدفع بزيادة ${amountLabel(Math.abs(rawRemaining), row.original.currency)}`
               : ""
           }
         >
           {isOverpaid
-            ? `-${Math.abs(rawRemaining).toLocaleString()} LYD`
-            : `${remaining.toLocaleString()} LYD`}
+            ? `-${amountLabel(Math.abs(rawRemaining), row.original.currency)}`
+            : amountLabel(remaining, row.original.currency)}
         </div>
       );
     },
@@ -185,7 +186,7 @@ export const ProjectsExpensesColumns: ColumnDef<Expense>[] = [
     cell: ({ row }) => (
       <div className="whitespace-nowrap">
         {row.original.discounting
-          ? `${toNum(row.original.discounting).toLocaleString()} LYD`
+          ? `${amountLabel(toNum(row.original.discounting), row.original.currency)}`
           : "N/A"}
       </div>
     ),

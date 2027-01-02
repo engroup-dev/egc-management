@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./components/App";
+import TestBanner from "./components/TestBanner";
 import { createQueryClient } from "./lib/queryClient";
 import { PersistedQueryProvider } from "./components/providers/PersistedQueryProvider";
 import { preloadAuthUser } from "./hooks/useAuth";
@@ -32,6 +33,7 @@ async function boot() {
     <React.StrictMode>
       <PersistedQueryProvider client={queryClient}>
         <App />
+        <TestBanner />
       </PersistedQueryProvider>
     </React.StrictMode>,
   );

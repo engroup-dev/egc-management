@@ -3,24 +3,7 @@ import { supabase } from "../../lib/supabaseClient";
 import { fetchManagementApi } from "../../lib/managementApiClient";
 import { api, API_ENABLED } from "../../lib/apiClient";
 import type { ProjectIncome } from "../../types/global.type";
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-interface IncomeItem {
-  name: string;
-  serial_number: string;
-  description: string;
-  method: string;
-  date: string;
-  amount: number;
-}
-
-interface IncomesListReportPayload {
-  project_name: string;
-  report_date: string;
-  incomes: IncomeItem[];
-  total_amount: number;
-}
+import { buildIncomesListPrint } from "../../utils/finance/currencyTotals";
 
 interface Props {
   projectId: string;
@@ -28,9 +11,8 @@ interface Props {
 
 // ─── Data Fetching ────────────────────────────────────────────────────────────
 
-async function fetchPayload(
-  projectId: string,
-): Promise<IncomesListReportPayload> {
+async function fetchPrint(projectId: string) {
+  const reportDate = new Date().toLocaleDateString("ar-LY");
   if (API_ENABLED) {
     const [{ data: project }, { data: incomes }] = await Promise.all([
       api.get<{ data: { name: string } }>(`/projects/${projectId}`),
@@ -40,7 +22,7 @@ async function fetchPayload(
     const sorted = [...incomes].sort((a, b) =>
       (a.income_date ?? "").localeCompare(b.income_date ?? ""),
     );
-    return buildPayload(project.name, sorted);
+    return buildIncomesListPrint(project.name, sorted, reportDate);
   }
 
   // 1. Fetch project name
@@ -63,40 +45,7 @@ async function fetchPayload(
 
   if (incomesError) throw new Error(incomesError.message);
 
-  return buildPayload(project.name, incomes ?? []);
-}
-
-function buildPayload(
-  projectName: string,
-  incomes: Pick<
-    ProjectIncome,
-    | "serial_number"
-    | "amount"
-    | "payment_method"
-    | "fund"
-    | "description"
-    | "client_name"
-    | "income_date"
-  >[],
-): IncomesListReportPayload {
-  const incomeItems: IncomeItem[] = incomes.map((i) => ({
-    name: i.client_name ?? i.fund ?? "—",
-    serial_number: i.serial_number?.toString() ?? "—",
-    description: i.description ?? "",
-    method: i.payment_method ?? "",
-    date: i.income_date,
-    amount: Number(i.amount ?? 0),
-  }));
-
-  const total_amount =
-    Math.round(incomeItems.reduce((sum, i) => sum + i.amount, 0) * 100) / 100;
-
-  return {
-    project_name: projectName,
-    report_date: new Date().toLocaleDateString("ar-LY"),
-    incomes: incomeItems,
-    total_amount,
-  };
+  return buildIncomesListPrint(project.name, incomes ?? [], reportDate);
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -104,12 +53,16 @@ function buildPayload(
 const IncomesListPdfButton = ({ projectId }: Props) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   async function handleGenerate() {
     setLoading(true);
     setError(null);
+    setNotice(null);
     try {
-      const payload = await fetchPayload(projectId);
+      const { payload, notice } = await fetchPrint(projectId);
+      setNotice(notice);
+      if (!payload) return;
 
       const res = await fetchManagementApi(
         "/api/v1/egc/management/incomes-list/pdf",
@@ -154,6 +107,7 @@ const IncomesListPdfButton = ({ projectId }: Props) => {
         {loading ? "جاري الإنشاء..." : "طباعة كشف الإيرادات"}
       </button>
       {error && <p className="text-red-500 text-sm mt-1">{error}</p>}
+      {notice && <p className="text-amber-700 text-sm mt-1">{notice}</p>}
     </div>
   );
 };

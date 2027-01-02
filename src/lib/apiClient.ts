@@ -1,4 +1,7 @@
+import { ApiError } from "./apiError";
 import { supabase } from "./supabaseClient";
+
+export { ApiError };
 
 const API_URL =
   (import.meta.env.VITE_API_URL as string | undefined) ??
@@ -56,26 +59,6 @@ export function onApiUnauthorized(listener: () => void): () => void {
   return () => {
     unauthorizedListeners.delete(listener);
   };
-}
-
-/**
- * Client for the EGC Laravel API (egc-api), which is taking over from direct
- * Supabase queries one module at a time. Every request carries the user's
- * Supabase access token, or with API_AUTH the API's own token; the API runs
- * its queries as that user, so the same RLS rules apply.
- */
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    /** Laravel validation errors, keyed by field. */
-    readonly errors?: Record<string, string[]>,
-    /** Postgres error code (e.g. "23505"), when the database refused. */
-    readonly code?: string,
-  ) {
-    super(message);
-    this.name = "ApiError";
-  }
 }
 
 type Query = Record<string, string | number | boolean | null | undefined>;
@@ -176,6 +159,12 @@ async function request<T>(
   return json as T;
 }
 
+/**
+ * Client for the EGC Laravel API (egc-api), which is taking over from direct
+ * Supabase queries one module at a time. Every request carries the user's
+ * Supabase access token, or with API_AUTH the API's own token; the API runs
+ * its queries as that user, so the same RLS rules apply.
+ */
 export const api = {
   get: <T>(path: string, options?: Omit<RequestOptions, "body">) =>
     request<T>("GET", path, options),

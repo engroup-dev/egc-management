@@ -15,7 +15,7 @@ export const fetchManagementApi = async (
 ) => {
   const user = await getUserData();
 
-  return fetch(`${MANAGEMENT_API_URL}${path}`, {
+  const response = fetch(`${MANAGEMENT_API_URL}${path}`, {
     ...init,
     headers: {
       "X-System-Name": "egc-dashboard",
@@ -23,6 +23,18 @@ export const fetchManagementApi = async (
       "X-Requester-Name": encodeURIComponent(user?.name ?? "unknown"),
       ...init.headers,
     },
+  });
+  if (!__TEST_BUILD__) return response;
+
+  // Instead of the browser's "Failed to fetch". An address ending in .invalid
+  // (https://pdf.invalid) means the test system has no printing service.
+  return response.catch((err): Response => {
+    console.error("pdf-service", err);
+    throw new Error(
+      new URL(MANAGEMENT_API_URL).hostname.endsWith(".invalid")
+        ? "خدمة الطباعة غير متوفرة في النسخة التجريبية"
+        : "تعذر الوصول إلى خدمة الطباعة",
+    );
   });
 };
 

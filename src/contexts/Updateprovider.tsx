@@ -96,6 +96,12 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   const check = useCallback(async () => {
     setStatus("checking");
 
+    // The forced-update overlay links to the production release.
+    if (__TEST_BUILD__) {
+      setStatus("up_to_date");
+      return;
+    }
+
     try {
       const { data, error } = API_ENABLED
         ? await fetchUpdateFromApi()
